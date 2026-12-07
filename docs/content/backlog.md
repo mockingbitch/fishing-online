@@ -1,0 +1,70 @@
+# Backlog nội dung
+
+Nội dung ngoài phạm vi phase hiện tại. Không đưa vào `packages/game-data` cho tới khi tới phase tương ứng và đã qua `/content-design`.
+
+| Tên | Loại | Phase dự kiến | Phụ thuộc | Trạng thái |
+|---|---|---|---|---|
+| Hồ dịch vụ (`service_pond`) | Khu vực | Phase 6 | Interest management, 24 vị trí câu, quản lý loài và mật độ cá | Đã chốt sức chứa tối đa 24 người/hồ (PLAN.md mục 2.2, 7.4, 16); chưa thiết kế |
+| Câu đáy | Kỹ thuật câu | Phase 6 | Bộ chỉ báo tín hiệu đầu cần | Chưa thiết kế |
+| Hộp lưỡi: lưỡi chuyên dụng đổi loài cắn (tác động của cỡ lưỡi) | Thiết bị | Sau playtest | Fish AI: cá nhớ mồi đã chê hoặc lọc ở bước phát hiện; lưỡi phải có cái giá lên chính loài mục tiêu | Bản v1 bị review bác 2026-12-03 (lưỡi to vẫn 57 % rô phi ở bến, lưỡi cơ bản bị lấn át, lưỡi nhỏ xóa khoảnh khắc của rô phi); xem `docs/content/progression/phase-5-journal-and-hooks.md` mục 8 |
+| Economy, cửa hàng, bán cá, nâng cấp thiết bị | Tiến trình | Sau Phase 7 | Chống bot (PLAN 12.4); fight có thể thua | Dời khỏi Phase 5 theo quyết định người dùng 2026-12-03 |
+| Bảng kỷ lục của hồ, bảng xếp hạng | Tiến trình | Sau Phase 7 | Chống bot | Dời khỏi Phase 5 |
+| Thành tích kỹ năng (đỡ cú bùng nổ của trắm, giật trúng liên tiếp) | Tiến trình | Sau playtest | Ghi sự kiện ngoài lúc cá lên bờ; fight cân bằng lại | Chưa thiết kế |
+| Mồi theo loài | Thiết bị | Phase 3 | Fish AI phát hiện mồi | Chưa thiết kế; `baits[].attraction` trong game-data đang là giữ chỗ |
+| Việc làm trong lúc chờ cắn (thả thính, đổi vị trí, đọc bọt tăm) | Cơ chế | Phase 3 | Mật độ cá theo vùng | Chưa thiết kế |
+| Thả thính: điểm tụ cá tạm thời do người chơi tạo | Cơ chế | Sau Phase 3 | vùng `circle` trong `habitats` của Fish AI; input và vật phẩm mới | Chưa thiết kế; ý tưởng từ `docs/content/fish-ai/phase-3-fish-ai.md` |
+| Chỉnh độ sâu phao (rô phi ăn lửng, chép ăn đáy) | Cơ chế | Sau MVP | Tầng nước theo loài, UI chỉnh phao | Chưa thiết kế; ý tưởng từ `docs/content/fish-ai/phase-3-fish-ai.md` |
+| Mật độ cá đổi theo buổi và thời tiết | Cân bằng | Phase 6 | Weather & Time (PLAN.md mục 6.3), `habitats` của Fish AI | Chưa thiết kế; ý tưởng từ `docs/content/fish-ai/phase-3-fish-ai.md` |
+| Mật độ cá cạn theo áp lực câu rồi hồi lại | Cân bằng | Sau MVP | Fish AI Phase 3; quyết định cá chung hay riêng (PLAN.md mục 16.1) | Chưa thiết kế; Phase 3 cố ý không làm |
+| Vùng lặng: chỗ vừa giật hoặc vừa kéo cá im một lúc | Cơ chế | Sau playtest | Fish AI Phase 3 | Cắt khỏi Fish AI Phase 3 (v3, 2026-12-02); xét lại sau playtest |
+| Trận kéo cá làm hoảng cá gần đó | Cơ chế | Sau playtest | Fish AI Phase 3 | Cắt khỏi Fish AI Phase 3 (v3, 2026-12-02); xét lại sau playtest |
+| Rô phi đi theo đàn, cắn theo đợt | Loài cá | Sau playtest | Fish AI Phase 3 | Cắt khỏi Fish AI Phase 3 (v3, 2026-12-02); xét lại sau playtest |
+| Gốc cây chìm: điểm có tên nhiều cá chép | Khu vực | Sau playtest | Fish AI Phase 3; client đặt đồ vật theo dữ liệu | Cắt khỏi Fish AI Phase 3 (v3, 2026-12-02); xét lại sau playtest |
+| Cá không theo mồi ra vùng nước nó không ưa (`suitability`) | Cân bằng | Sau playtest | Fish AI Phase 3 | Cắt khỏi Fish AI Phase 3 (v3, 2026-12-02); xét lại sau playtest |
+| Cá chép cũng nghi mồi vừa ném | Cân bằng | Sau playtest | Fish AI Phase 3 | Cắt khỏi Fish AI Phase 3 (v3, 2026-12-02); xét lại sau playtest |
+| Dấu hiệu khi cá chê mồi và khi cá bắt đầu kiểm tra mồi; ba mức cường độ | Cơ chế | Sau playtest | Dấu hiệu mặt nước của Phase 3 | Cắt khỏi Fish AI Phase 3 (v3, 2026-12-02); xét lại sau playtest |
+| Cá nhớ mồi đã chê, cá thể được giữ lại sau khi thu cần, chọn mồi theo độ hấp dẫn và khoảng cách | Cơ chế | Sau playtest | Fish AI Phase 3; mồi theo loài | Cắt khỏi Fish AI Phase 3 (v3, 2026-12-02); xét lại sau playtest |
+
+## Vấn đề cân bằng đã biết (chờ playtest, chưa sửa)
+
+Phát hiện bởi review đối kháng của Phase 2, ngày 2026-12-02. Mọi con số cân bằng vẫn ở trạng thái `assumed`.
+
+| Vấn đề | Bằng chứng | Hướng xử lý dự kiến |
+|---|---|---|
+| Một chính sách một dòng thắng mọi trận | "Thu dây trừ khi hãm đang trượt" bắt được 400/400 con ở cả ba loài | Cân bằng lại sau playtest của Phase −1 |
+| Khoảnh khắc đặc trưng của trắm cỏ bỏ qua được | Không thu dây cho tới khi cá kiệt sức rồi mới kéo: 104/114 con lên bờ mà không có lần bùng nổ nào | Cá ngoan không nên tự cạn sức; xét lại thứ tự "kiệt sức" và "bùng nổ" |
+| Fight cá rô phi không có quyết định | Mọi mức hãm cho cùng kết quả | Có thể chấp nhận nếu rô phi là cá "dễ" |
+| Cân nặng cá nhẹ suy ra được từ lực căng đầu trận | Ước lượng đúng trong 5 g ở 157/157 con rô phi | Chấp nhận, hoặc bỏ phụ thuộc cân nặng trong lực giật |
+
+## Nợ thiết kế về bot (chấp nhận tới khi có economy hoặc bảng xếp hạng, PLAN.md mục 12.4)
+
+Xác nhận bởi hai vòng review đối kháng của Phase 2, ngày 2026-12-02. Server chặn được việc giả kết quả và việc đoán trước, nhưng không chặn được một bot chỉ phản ứng với thứ nó thấy.
+
+| Vấn đề | Bằng chứng |
+|---|---|
+| Đọc phao quá dễ với máy | Bot dùng ba ngưỡng đơn giản trên tư thế phao giật trúng 100% cả ba loài với độ trễ tới 0,5 giây; chỉ rô phi phạt phản ứng chậm hơn |
+| Chọn loài gần như miễn phí | Hình dạng chuyển động của phao lộ loài trước cửa sổ giật; thu cần về chỉ tốn khoảng nghỉ 1 giây |
+| Chọn cân nặng rẻ với cá nhẹ | Lực căng ở tick đầu của trận lộ cân nặng; nới hết hãm và không thu dây là bỏ được con cá sau vài giây |
+| Bot chọn cá nặng để săn Cúp | Lực căng tick đầu lộ cân nặng rô phi; dây kéo ra lộ cân nặng chép sau vài giây; bỏ cá thường tiết kiệm ~40 s mỗi con chép. Chỉ lợi cho chính tài khoản đó (review Phase 5) |
+| Bot đặt được mức hãm tối ưu mỗi tick | Giới hạn nấc hãm tính theo message, không theo thời gian |
+
+## Nợ từ review Phase 3 (2026-12-02)
+
+- `fishAi.roamTurnEveryS`, `cruiseSpeedMs`, `approachSpeedMs`: đổi 25–40 % không làm đỏ mục tiêu đo nào. Cần nêu người chơi cảm nhận chúng thế nào và thêm mục tiêu, hoặc bỏ tham số.
+- Phá người khác bằng cách ném phao lên phao họ mỗi 2 giây: tỉ lệ chép cắn trong 180 s ở thềm giảm từ 94 % xuống 83 %, trắm ở mép sậy từ 99 % xuống 89 %. Thiết kế đang coi là chấp nhận được; xem lại khi có nhiều người chơi thật (Phase 4).
+- Người đang câu nhận 8–12 dấu hiệu mặt nước mỗi phút; chưa có playtest để biết có quá dày không.
+- Gợn lăn tăn ở xa khó thấy trên ảnh chụp headless; cần người thật nhìn trên GPU thật.
+- Mô hình làm phẳng tương phản mật độ gần ranh vùng: loài chủ của vùng ít hơn dữ liệu khoảng 10 % (chép ở thềm −10,6 %, trắm ở mép sậy −10,3 %), loài phụ nhiều hơn 7–14 %; tổng ba loài bù trừ nên T13 vẫn đạt. Có từ bản đầu của Fish AI, cơ chế chưa xác nhận (nghi bước đổi hướng P4). Sửa P4 hoặc ghi sai số này vào thiết kế trước khi cân bằng tỉ lệ loài.
+- Lực ném phụ thuộc FPS (QA cổng Phase 3, 2026-12-03): ở 1–2,6 FPS trên Chrome headless, giữ nút 250–450 ms gửi đi `power 0`; ở khoảng 4 FPS, giữ 1000 ms ra 0,68–0,89. Chưa đo ở 60 FPS. Nghi thanh lực tích theo bước cố định bị kẹp 0,25 s mỗi frame. Cần kiểm trên GPU thật; nếu đúng là do kẹp thì lực ném nên tính theo thời gian giữ nút thật.
+
+## Sau ngày/đêm và thời tiết v1 (Phase 6, 2026-12-03)
+
+| Tên | Phụ thuộc | Ghi chú |
+|---|---|---|
+| Thời tiết tác động lên cá | `weatherSalt` phải là bí mật cấu hình ngoài repo; đo lại 4 buổi × 3 thời tiết | v1 cố ý không làm |
+| Gió làm phao trôi | Sửa simulation phao | |
+| Sương dày, bão, sấm | | |
+| Mùa | | |
+| Ghi buổi vào `catch_records` | Sửa schema, `/decision` | Sổ cá ghi "bắt lúc chạng vạng" |
+| Dự báo thời tiết | Lịch phải bí mật nếu thời tiết tác động lên cá | |
+| Mây thể tích, hạt mưa ở Low, âm thanh thu thật, pha mặt trăng, đèn đội đầu | | Ngoài bản nhỏ của v1 |

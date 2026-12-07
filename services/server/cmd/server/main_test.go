@@ -1,0 +1,368 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ufj/server/internal/httpapi"
+	"github.com/ufj/server/internal/store/storetest"
+)
+
+// safeBuffer lets the test read the log while the server writes it.
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// deadDatabaseURL points at a port nothing listens on: the connection is
+// refused at once, so the test does not wait for a timeout.
+func deadDatabaseURL(t *testing.T) string {
+	t.Helper()
+	return "postgres://ufj:ufj@" + deadAddr(t) + "/ufj?sslmode=disable&connect_timeout=2"
+}
+
+func deadAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	return addr
+}
+
+func testEnv(t *testing.T, extra map[string]string) func(string) string {
+	env := map[string]string{
+		"DATABASE_URL":   deadDatabaseURL(t),
+		"SERVER_ADDR":    "127.0.0.1:0",
+		"GAME_DATA_DIR":  "../../../../packages/game-data/data",
+		"AUTH_TOKEN_KEY": "main-test-key-0123456789abcdef-0123",
+	}
+	for k, v := range extra {
+		env[k] = v
+	}
+	return func(key string) string { return env[key] }
+}
+
+// TestRunRequiresTheDatabaseByDefault: without the development switch a
+// server that cannot reach its database does not start.
+func TestRunRequiresTheDatabaseByDefault(t *testing.T) {
+	for _, value := range []string{"", "0", "false"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		logs := &safeBuffer{}
+		err := run(ctx, testEnv(t, map[string]string{"DATABASE_OPTIONAL": value}), logs)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "migrate database") {
+			t.Fatalf("DATABASE_OPTIONAL=%q: run returned %v, want a migrate database error", value, err)
+		}
+		if strings.Contains(logs.String(), "server listening") {
+			t.Fatalf("DATABASE_OPTIONAL=%q: the server opened its port without a database", value)
+		}
+	}
+	// A value that is neither on nor off is a configuration error.
+	err := run(context.Background(), testEnv(t, map[string]string{"DATABASE_OPTIONAL": "maybe"}), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_OPTIONAL") {
+		t.Fatalf("DATABASE_OPTIONAL=maybe: %v", err)
+	}
+}
+
+// TestRunWithDatabaseOptional: with the switch the server starts, says
+// loudly that it has no database, serves the game and reports not ready.
+func TestRunWithDatabaseOptional(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	logs := &safeBuffer{}
+	done := make(chan error, 1)
+	dbAddr := deadAddr(t)
+	go func() {
+		done <- run(ctx, testEnv(t, map[string]string{
+			"DATABASE_OPTIONAL": "1",
+			"DATABASE_URL":      "postgres://ufj:ufj@" + dbAddr + "/ufj?sslmode=disable&connect_timeout=2",
+		}), logs)
+	}()
+
+	// The listen address is in the log.
+	var addr string
+	re := regexp.MustCompile(`server listening" addr=(\S+)`)
+	deadline := time.Now().Add(30 * time.Second)
+	for addr == "" {
+		select {
+		case err := <-done:
+			t.Fatalf("run returned early: %v\n%s", err, logs.String())
+		default:
+		}
+		if m := re.FindStringSubmatch(logs.String()); m != nil {
+			addr = m[1]
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not start:\n%s", logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "WITHOUT a database") {
+		t.Fatalf("no clear warning about the missing database in the log:\n%s", out)
+	}
+
+	get := func(path string) (int, map[string]string) {
+		t.Helper()
+		resp, err := http.Get("http://" + addr + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		defer resp.Body.Close()
+		body := map[string]string{}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			t.Fatalf("GET %s: body is not JSON: %v", path, err)
+		}
+		return resp.StatusCode, body
+	}
+	if status, body := get("/healthz"); status != 200 || body["status"] != "ok" {
+		t.Errorf("/healthz: %d %v", status, body)
+	}
+	if status, body := get("/readyz"); status != 503 || body["status"] != "unavailable" || body["db"] != "not_migrated" {
+		t.Errorf("/readyz: %d %v, want 503 unavailable not_migrated", status, body)
+	}
+	// The database "comes back" on the very port the server was given: the
+	// schema was still never migrated, so the server stays not ready.
+	fake := storetest.StartAt(t, dbAddr, storetest.AnswerPings, "", "")
+	if status, body := get("/readyz"); status != 503 || body["db"] != "not_migrated" {
+		t.Errorf("/readyz after the database came back: %d %v, want still 503 not_migrated until restart", status, body)
+	}
+	_ = fake
+	if status, body := get("/api/v1/version"); status != 200 || body["phase"] != "6" {
+		t.Errorf("/api/v1/version: %d %v, want phase 5", status, body)
+	}
+	// The realtime endpoint is mounted but nobody gets in: since protocol
+	// V2 a player is an account, and without one (no accounts wired in yet,
+	// and none without a database) /ws answers 503 before any upgrade.
+	resp, err := http.Get("http://" + addr + "/ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("/ws: status %d, want 503", resp.StatusCode)
+	}
+	// No accounts without a database.
+	if status, body := get("/api/v1/auth/me"); status != 503 || body["error"] != "unavailable" {
+		t.Errorf("/api/v1/auth/me: %d %v, want 503 unavailable", status, body)
+	}
+	lresp, err := http.Post("http://"+addr+"/api/v1/auth/login", "application/json", strings.NewReader(`{"username":"probe01","password":"0123456789"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lresp.Body.Close()
+	if lresp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("/api/v1/auth/login: %d, want 503", lresp.StatusCode)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("shutdown: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("server did not stop")
+	}
+}
+
+// TestDatabaseOptionalDoesNotExcuseAnAnsweringDatabase: the switch is for a
+// database that is not there. Anything that answers on the port and is
+// wrong must still stop the server.
+func TestDatabaseOptionalDoesNotExcuseAnAnsweringDatabase(t *testing.T) {
+	cases := []struct {
+		name      string
+		behaviour storetest.Behaviour
+		code      string
+		query     string
+	}{
+		{"unknown database", storetest.RefuseLogin, "3D000", "sslmode=disable"},
+		{"wrong password", storetest.RefuseLogin, "28P01", "sslmode=disable"},
+		{"too many clients", storetest.RefuseLogin, "53300", "sslmode=disable"},
+		{"TLS refused", storetest.RefuseTLS, "", "sslmode=require"},
+		{"GSS demanded", storetest.DemandGSS, "", "sslmode=disable"},
+		{"an HTTP server on the port", storetest.SpeakHTTP, "", "sslmode=disable"},
+		{"accept then close", storetest.CloseAtOnce, "", "sslmode=disable"},
+		{"statement fails after a good handshake", storetest.FailStatements, "XX000", "sslmode=disable"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fake := storetest.Start(t, c.behaviour, c.code, "refused by the fake")
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			logs := &safeBuffer{}
+			err := run(ctx, testEnv(t, map[string]string{
+				"DATABASE_OPTIONAL": "1",
+				"DATABASE_URL":      "postgres://ufj:ufj@" + fake.Addr + "/ufj?connect_timeout=2&" + c.query,
+			}), logs)
+			if err == nil || !strings.Contains(err.Error(), "migrate database") {
+				t.Fatalf("run returned %v, want the migrate error", err)
+			}
+			if c.code != "" && !strings.Contains(err.Error(), c.code) {
+				t.Fatalf("the server's answer (%s) is missing from %v", c.code, err)
+			}
+			if out := logs.String(); strings.Contains(out, "server listening") || strings.Contains(out, "WITHOUT a database") {
+				t.Fatalf("the server started although something answered on the database port:\n%s", out)
+			}
+			if fake.Accepted() == 0 {
+				t.Fatal("test bug: the fake was never connected to")
+			}
+		})
+	}
+}
+
+// TestDatabaseOptionalDoesNotStartDuringShutdown: if the process is already
+// being stopped when the migration fails, the failure is reported; the
+// switch does not turn a shutdown into a start.
+func TestDatabaseOptionalDoesNotStartDuringShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	logs := &safeBuffer{}
+	err := run(ctx, testEnv(t, map[string]string{"DATABASE_OPTIONAL": "1"}), logs)
+	if err == nil || !strings.Contains(err.Error(), "migrate database") {
+		t.Fatalf("run with a cancelled context returned %v, want the migrate error", err)
+	}
+	if out := logs.String(); strings.Contains(out, "server listening") || strings.Contains(out, "WITHOUT a database") {
+		t.Fatalf("the server started while being shut down:\n%s", out)
+	}
+}
+
+type stubPinger struct{ err error }
+
+func (p stubPinger) Ping(context.Context) error { return p.err }
+
+// TestReadinessFor: a normally started server asks the database; only a
+// server that skipped the migrations is "not migrated".
+func TestReadinessFor(t *testing.T) {
+	down := errors.New("database is down")
+	for _, db := range []stubPinger{{nil}, {down}} {
+		if got := readinessFor(db, true).Ping(context.Background()); got != db.err {
+			t.Errorf("schema verified, database says %v: readiness says %v; want the database's own answer", db.err, got)
+		}
+		if got := readinessFor(db, false).Ping(context.Background()); !errors.Is(got, httpapi.ErrNotMigrated) {
+			t.Errorf("schema not verified, database says %v: readiness says %v; want ErrNotMigrated", db.err, got)
+		}
+	}
+}
+
+// TestRunRequiresTheTokenKey: without AUTH_TOKEN_KEY (or with a short one)
+// the process does not start, before touching the database.
+func TestRunRequiresTheTokenKey(t *testing.T) {
+	for _, key := range []string{"", "too-short"} {
+		logs := &safeBuffer{}
+		err := run(context.Background(), testEnv(t, map[string]string{"AUTH_TOKEN_KEY": key}), logs)
+		if err == nil || !strings.Contains(err.Error(), "AUTH_TOKEN_KEY") {
+			t.Fatalf("AUTH_TOKEN_KEY=%q: run returned %v", key, err)
+		}
+		if strings.Contains(logs.String(), "server listening") {
+			t.Fatal("started without a token key")
+		}
+	}
+}
+
+// fakePart records when each shutdown step runs.
+type fakePart struct {
+	name  string
+	calls *[]string
+}
+
+func (p fakePart) Wait()                         { *p.calls = append(*p.calls, p.name) }
+func (p fakePart) Close()                        { *p.calls = append(*p.calls, p.name) }
+func (p fakePart) stop()                         { *p.calls = append(*p.calls, p.name) }
+func (p fakeWriter) Close(context.Context) error { *p.calls = append(*p.calls, p.name); return p.err }
+
+type fakeWriter struct {
+	name  string
+	calls *[]string
+	err   error
+}
+
+// TestTeardownOrder: stop the game, wait for the sessions, drain the
+// writer, close the database; parts that were never built are skipped, and
+// a failing drain does not stop the database from closing.
+func TestTeardownOrder(t *testing.T) {
+	var calls []string
+	logs := &safeBuffer{}
+	td := &teardown{
+		logger:       slog.New(slog.NewTextHandler(logs, nil)),
+		drainTimeout: time.Second,
+		stopGame:     fakePart{"stopGame", &calls}.stop,
+		sessions:     fakePart{"sessions.Wait", &calls},
+		writer:       fakeWriter{"writer.Close", &calls, errors.New("2 records were not written")},
+		db:           fakePart{"db.Close", &calls},
+	}
+	td.run()
+	want := []string{"stopGame", "sessions.Wait", "writer.Close", "db.Close"}
+	if strings.Join(calls, ",") != strings.Join(want, ",") {
+		t.Fatalf("order %v, want %v", calls, want)
+	}
+	if !strings.Contains(logs.String(), "catch writer did not drain") {
+		t.Errorf("drain failure not logged:\n%s", logs)
+	}
+
+	// A failure after the writer but before the sessions existed (e.g.
+	// NewManager): writer and database only, still in order.
+	calls = nil
+	td = &teardown{
+		logger: slog.New(slog.NewTextHandler(io.Discard, nil)), drainTimeout: time.Second,
+		stopGame: fakePart{"stopGame", &calls}.stop,
+		writer:   fakeWriter{"writer.Close", &calls, nil},
+		db:       fakePart{"db.Close", &calls},
+	}
+	td.run()
+	if strings.Join(calls, ",") != "stopGame,writer.Close,db.Close" {
+		t.Fatalf("partial order %v", calls)
+	}
+}
+
+// TestRunShutsDownInOrder runs the real server with the development switch
+// and checks the log of a clean stop: sessions end before the writer
+// drains, and nothing is reported lost.
+func TestRunShutsDownInOrder(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	logs := &safeBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, testEnv(t, map[string]string{"DATABASE_OPTIONAL": "1", "LOG_LEVEL": "debug"}), logs)
+	}()
+	deadline := time.Now().Add(30 * time.Second)
+	for !strings.Contains(logs.String(), "server listening") {
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not start:\n%s", logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if strings.Contains(logs.String(), "did not drain") {
+		t.Fatalf("the writer reported lost records:\n%s", logs)
+	}
+}

@@ -1,0 +1,23 @@
+{
+  "name": "ufj-asset-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Automated 3D asset pipeline: fetch, process, check, render, review, publish.",
+  "scripts": {
+    "assets": "node cli.mjs"
+  },
+  "dependencies": {
+    "@babylonjs/core": "^9.38.0",
+    "@babylonjs/loaders": "^9.38.0",
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "esbuild": "^0.28.2",
+    "gltf-validator": "^2.0.0-dev.3.10",
+    "meshoptimizer": "^1.3.0",
+    "puppeteer-core": "^25.19.0",
+    "sharp": "^0.35.6",
+    "yaml": "^2.9.1"
+  }
+}

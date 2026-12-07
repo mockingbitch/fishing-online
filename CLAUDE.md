@@ -1,0 +1,152 @@
+# Ultimate Fishing Journey
+
+Game mô phỏng câu cá 3D chạy trên trình duyệt. Client là React + TypeScript + Babylon.js, server là Go.
+
+`PLAN.md` là nguồn sự thật duy nhất về thiết kế, phạm vi và kiến trúc. Đọc mục liên quan trong PLAN.md trước khi làm bất cứ việc gì.
+
+## Trạng thái
+
+Phase hiện tại: **Phase 6 – World Expansion** (đang làm; người dùng yêu cầu "tiếp tục" sau báo cáo Phase 5 ngày 2026-12-03)
+
+Nợ từ Phase 5: sổ cá chưa được thấy cập nhật trên trình duyệt với server thật (máy quá tải, bot không giật kịp; mới kiểm qua wsprobe và server giả), âm thanh chưa ai nghe, chưa playtest. Tiến trình chỉ giữ chân khoảng 1–1,5 giờ (mô phỏng); economy, nâng cấp thiết bị, hộp lưỡi, bảng xếp hạng đã dời.
+
+Nợ từ Phase 4: cổng chưa qua vì chưa có hai người thật chơi cùng hồ đối chiếu PLAN.md mục 3.3, chưa đo FPS trên GPU thật, và script `two-players.mjs` còn nợ một lần chạy với bản sửa cuối cùng một lần `--one-browser` (máy quá tải). Người dùng cho đi tiếp sang Phase 5 khi các khoản này còn nợ.
+
+Nợ từ Phase 2–3: cổng chưa qua vì chưa có playtest nội bộ cho cảm giác fight và sự khác biệt giữa ba loài (kịch bản: `docs/playtests/2026-12-03-fight-fish-ai-script.md`). Người dùng cho đi tiếp sang Phase 4 khi khoản này còn nợ.
+
+Nợ từ Phase −1: cổng Phase −1 chưa qua vì chưa có playtest với người thật. Ngày 2026-12-02 người dùng yêu cầu đi tiếp sang các phase sau trong khi playtest còn nợ. Kết quả playtest vẫn phải có trước khi cân bằng mô hình fight ở Phase 2.
+
+Chỉ skill `/phase-gate` được đổi dòng này, và chỉ sau khi người dùng xác nhận.
+
+## Bất biến kiến trúc
+
+Vi phạm một trong các điều sau là lỗi chặn, không phải góp ý:
+
+1. Simulation gameplay (lực căng, drag, stamina cá, chiều dài dây, Fish AI) chỉ viết một lần, bằng Go, trên server.
+2. Client không tự tính kết quả câu cá. Nó gửi input và nội suy trạng thái từ server.
+3. XPBD trên client chỉ để vẽ dây. Không lấy lực căng từ constraint của XPBD.
+4. Client prediction chỉ áp dụng cho di chuyển nhân vật.
+5. Client không gửi trường kết quả như `fish_weight`, `catch_success`, loài cá, phần thưởng.
+6. Simulation dùng fixed timestep và tách khỏi rendering.
+7. Dữ liệu cá, thiết bị, môi trường nằm trong `packages/game-data`, không hardcode trong logic.
+8. Backend là một service Go duy nhất. Không thêm service, Redis, physics engine đa dụng hay WebGPU trước phase mà PLAN.md quy định.
+9. React không quản lý từng frame. HUD thay đổi mỗi frame cập nhật qua DOM ref hoặc Babylon GUI.
+
+Ngoại lệ duy nhất: Phase −1 là prototype bỏ đi, nằm trong `prototypes/feel/`, được phép chạy mô hình fight bằng TypeScript trên client và không có server.
+
+## Quy trình làm việc
+
+1. **Xác định phạm vi.** Việc thuộc phase nào, mục nào trong PLAN.md. Việc ngoài phase hiện tại thì không làm; nội dung mới ghi vào `docs/content/backlog.md`.
+2. **Thiết kế trước khi viết** nếu việc chạm tới interface giữa client và server, protocol, schema database hoặc mô hình simulation: dùng agent `game-architect`.
+3. **Implement** bằng agent đúng chuyên môn (bảng bên dưới).
+4. **Kiểm chứng.** Build và test phải chạy thật. Gameplay phải được chạy thật trên trình duyệt, không chỉ đọc code.
+5. **Review đối kháng** bằng `/adversarial-review`. Bắt buộc khi thay đổi chạm tới: mô hình simulation, protocol, schema database, một quyết định trong PLAN.md mục 16, nội dung game mới, hoặc khi qua cổng phase.
+6. **Ghi quyết định** bằng `/decision` nếu thay đổi làm lệch PLAN.md.
+
+## Agents
+
+| Agent | Dùng khi |
+|---|---|
+| `game-architect` | Thiết kế interface, kiểm tra thay đổi so với bất biến và PLAN.md. Chỉ đọc. |
+| `adversarial-reviewer` | Phản biện độc lập một diff, thiết kế hoặc tài liệu. Chỉ đọc. Gọi qua `/adversarial-review`. |
+| `game-designer` | Thiết kế nội dung: loài cá, thiết bị, khu vực, chế độ chơi, cân bằng. |
+| `simulation-engineer` | Mô hình câu cá và Fish AI trong Go. |
+| `server-engineer` | Vòng tick, WebSocket, protocol, session, auth, database. |
+| `web-game-engineer` | Babylon.js, camera, XPBD hiển thị, HUD, âm thanh. |
+| `asset-engineer` | Sinh, dọn, tối ưu, render ảnh xem trước và kiểm tra asset 3D. Gọi qua `/asset-gen`. |
+| `qa-engineer` | Viết và chạy test, benchmark, kiểm chứng tiêu chí nghiệm thu. |
+
+Chỉ chia việc cho nhiều agent khi interface giữa các phần đã rõ.
+
+## Skills
+
+| Skill | Mục đích |
+|---|---|
+| `/adversarial-review [đối tượng]` | Công kích, bảo vệ, phán quyết cho một thay đổi hoặc tài liệu. |
+| `/phase-gate` | Kiểm tra deliverables của phase hiện tại và quyết định có sang phase sau không. |
+| `/content-design <ý tưởng>` | Phát triển một nội dung game mới thành đề xuất có thể phản biện. |
+| `/decision <quyết định>` | Ghi một quyết định vào PLAN.md và sửa mọi chỗ liên quan. |
+| `/playtest` | Chuẩn bị kịch bản playtest và phân tích kết quả theo tiêu chí trải nghiệm. |
+| `/asset-gen <id\|all\|check>` | Chạy quy trình asset 3D tự động và dựng trang duyệt. Thuộc Phase 1. |
+
+## Quy ước
+
+- Tài liệu viết bằng tiếng Việt. Code, tên biến, tên file, commit message viết bằng tiếng Anh.
+- Không tạo placeholder để giả vờ hoàn thành gameplay. Phần chưa làm thì nói rõ là chưa làm.
+- Không báo hoàn thành khi chưa build và test. Test fail thì báo fail kèm output.
+- Không bịa kết quả playtest hay số liệu benchmark. Thiếu dữ liệu thì hỏi người dùng.
+- Mỗi con số cân bằng (tốc độ, lực, thời gian) phải nằm trong file cấu hình và ghi rõ là giả định hay đã qua playtest.
+- Một chỉ số hay cơ chế chỉ được thêm khi nêu được người chơi sẽ cảm nhận nó như thế nào.
+
+## Lệnh build và test
+
+Chạy từ thư mục gốc:
+
+```bash
+make install    # npm install cho workspaces (apps/*, packages/*)
+make db-up      # PostgreSQL 18 trong Docker, cổng 5433
+make server     # server Go ở :8080; DATABASE_URL đã có mặc định trong Makefile
+make web        # client ở http://localhost:5173, proxy /healthz /readyz /api /ws sang :8080
+make lint       # go vet + eslint + tsc
+make test       # go test -race -count=1 + bài đo Fish AI (không race, một đến hai phút) + vitest + node --test; cần db-up để các test PostgreSQL không bị bỏ qua
+make build      # binary server + bản build client
+make check      # lint, test, build
+```
+
+Chạy riêng một phần:
+
+```bash
+cd services/server && DATABASE_URL=postgres://ufj:ufj_dev_password@127.0.0.1:5433/ufj?sslmode=disable go test -race -count=1 ./...   # thiếu DATABASE_URL thì test store bị bỏ qua mà vẫn báo ok
+npm run test -w @ufj/web-game
+npm test -w @ufj/game-data
+npm run smoke -w @ufj/web-game     # mở client trên Chrome headless (cần `make web`; có `make server` thì kiểm cả vào phòng và đi bộ)
+node tools/assets/cli.mjs publish --to apps/web-game/public/assets --include-checked   # sinh đồ vật 3D cho client
+cd services/server && go run ./cmd/wsprobe -scenario fish   # lái server thật qua WebSocket (demo, burst, fish, fishburst, castspam...)
+cd services/server && go test -count=1 ./internal/session -run TestJourneyMeasure -v   # Phase 5: thời gian tới con Cúp đầu tiên, tỉ lệ hạng trên cá lên bờ (bot giật hoàn hảo, là cận dưới)
+cd services/server && go test -count=1 ./internal/fish -run 'TestPeriodTrack|TestRecastAroundPeriodChange' -v   # Phase 6: D4/D5 chuyển buổi (không nằm trong make test, ~3 phút)
+cd services/server && go test -count=1 -timeout 30m -run TestJourneyD3 ./internal/session -v -journey.d3seeds=100   # Phase 6 D3: buổi câu 60 phút ở mọi giờ chênh ≤ 10 % (cần ≥ 80 lượt, ~5 phút)
+SERVER_ADDR=127.0.0.1:18089 make server-short-day   # server với ngày 2 phút (fixture), để thử ngày/đêm nhanh
+WS_ALLOWED_ORIGINS=http://localhost:5199,http://127.0.0.1:5199 SERVER_ADDR=127.0.0.1:18089 make server-short-day   # như trên, cho client tạm ở :5199 (thiếu biến này thì đăng nhập bị 403 origin_not_allowed)
+cd apps/web-game && UFJ_SERVER=http://127.0.0.1:18089 UFJ_PORT=5199 npx vite --config scripts/vite-alt.config.mjs   # Vite thứ hai trỏ vào server ngày ngắn, cache riêng
+cd apps/web-game && node scripts/smoke.mjs http://localhost:5199/ --day-cycle   # smoke chu kỳ ngày với server ngày ngắn
+cd apps/web-game && node scripts/contrast-shots.mjs <thư mục> [--quality=low,high] [--objects=float,bite,dimples,bubbles,swirl,shadow] [--conditions=night/clear,...] [--seed=N | --dayfracs=0.2,0.5 --weathers=clear,rain:0.4]   # Phase 6: đo độ đọc được các buổi × thời tiết; cổng là phân vị 95 |ΔL*| trong ROI ≥ 3 (bóng cá đêm không gate), tỉ số so với ngày/quang chỉ báo cáo; --seed sinh tập giữ lại (cần make web; 24 điều kiện mất 25–35 phút khi máy tải nặng)
+DATABASE_OPTIONAL=1 make server                         # chỉ để kiểm server khởi động khi database không trả lời; từ Phase 4 không đăng nhập hay vào phòng được (auth và /ws trả 503)
+cd apps/web-game && node scripts/fishing-real.mjs <thư mục ảnh> --plan=land,early [--account=real01]   # câu trọn vòng trên Chrome headless với server thật
+cd apps/web-game && node scripts/two-players.mjs <thư mục ảnh> [--offline-s=8] [--hidden-s=30] [--skip=offline,hidden] [--fps-min=N]   # hai người chơi cùng hồ (cần db-up, server Phase 4, web); exit 1 = có KHÔNG ĐẠT, 2 = còn CHƯA KIỂM CHỨNG
+# Tài khoản thử của script tự tạo lần đầu; mật khẩu dev ở apps/web-game/scripts/lib/account.mjs. Chờ ≥ 25 s sau two-players rồi mới chạy smoke (chỗ của tài khoản cũ còn được giữ).
+cd services/server && env -u DATABASE_URL go test -race -count=1 ./...   # test Go khi không có PostgreSQL (test của store sẽ bỏ qua)
+```
+
+Kiến trúc hiện có: `docs/ARCHITECTURE.md`.
+
+Vector kiểm thử dùng chung (sinh lại khi đổi luật hoặc dữ liệu, trong cùng thay đổi với code hai phía):
+
+```bash
+node packages/game-data/make-movement-vectors.mjs                                   # luật di chuyển
+cd prototypes/feel && GEN_VECTORS=1 npx vitest run scripts/make-fight-vectors.test.ts   # mô hình fight và tín hiệu cắn
+```
+
+Prototype Phase −1, chạy trong `prototypes/feel/` (không thuộc workspaces):
+
+```bash
+npm install
+npm run dev        # dev server Vite
+npm test           # Vitest: mô hình fight, tín hiệu phao, luồng phiên chơi, báo cáo cân bằng
+npm run balance    # in bảng kết quả của các kiểu người chơi giả lập
+npm run build      # tsc rồi vite build
+```
+
+Kiểm tra prototype không cần thao tác tay: mở `/?bot=1&speed=3&wait=2&species=common_carp`; trạng thái đọc qua `window.__game`.
+
+Quy trình asset, chạy từ thư mục gốc (làm trước Phase 1 theo yêu cầu của người dùng):
+
+```bash
+cd tools/assets && npm install && cd ../..
+node tools/assets/cli.mjs all <id|all>      # fetch → process → check → render
+node tools/assets/cli.mjs review            # dựng assets/_review/index.html
+node tools/assets/cli.mjs publish --to prototypes/feel/public/assets --include-checked
+```
+
+Protocol: sửa `packages/game-protocol/proto/`, rồi `npm run generate -w @ufj/game-protocol` (sinh code Go vào `services/server/internal/protocol` và TypeScript vào `gen/ts`); `npm test -w @ufj/game-protocol` fail nếu code sinh ra lệch.
+
+Chưa có CI. Thư mục chưa là git repo.

@@ -1,0 +1,29 @@
+{
+  "name": "@ufj/game-data",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Game data shared by server and client: species, gear, zones, fishing constants, progression. No balance number lives in code.",
+  "exports": {
+    "./species": "./data/species.json",
+    "./gear": "./data/gear.json",
+    "./zones": "./data/zones.json",
+    "./progression": "./data/progression.json",
+    "./validate": {
+      "types": "./validate.d.mts",
+      "default": "./validate.mjs"
+    },
+    "./movement": {
+      "types": "./movement.d.mts",
+      "default": "./movement.mjs"
+    },
+    "./movement-vectors": "./testdata/movement-vectors.json",
+    "./fishing": "./data/fishing.json",
+    "./fight-vectors": "./testdata/fight-vectors.json"
+  },
+  "scripts": {
+    "validate": "node check.mjs",
+    "build": "node check.mjs",
+    "test": "node --test"
+  }
+}

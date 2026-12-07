@@ -1,0 +1,72 @@
+# @ufj/game-data
+
+Dữ liệu game dùng chung cho server và client. Không con số cân bằng nào được nằm trong code (CLAUDE.md, bất biến 7).
+
+| File | Nội dung |
+|---|---|
+| `data/species.json` | Ba loài cá của MVP: thông số fight, hành vi và tín hiệu phao |
+| `data/gear.json` | Cần, máy, dây, lưỡi, mồi và bộ đồ mặc định |
+| `data/fishing.json` | Hằng số của mô hình câu cá: fight, tín hiệu cắn, ném cần, số bước mô phỏng mỗi giây |
+| `data/zones.json` | Khu vực câu của MVP, gồm `maxPlayers` và `journalHints` (gợi ý nơi sống trong sổ cá). Khu vực của các phase sau nằm trong `docs/content/backlog.md` |
+| `data/progression.json` | Hạng cỡ (`weightClasses`) và dấu mốc của sổ cá (`stamps`), Phase 5 |
+| `progression.lock.json` | Bản chụp điều kiện của hạng cỡ và dấu mốc; xem mục "Điều kiện chỉ được nới" |
+| `validate.mjs` | Kiểm tra kiểu và miền giá trị của mọi trường, từ chối khóa lạ, kiểm tra tham chiếu chéo; không cần thư viện ngoài |
+| `check.mjs` | Chạy bộ kiểm tra trên dữ liệu đang có, kiểm `progression.lock.json`, và thoát mã khác 0 nếu sai; `npm run build` gọi nó |
+
+Mỗi file có trường `balanceStatus`: `assumed` (giả định) hoặc `playtested`. Hiện tất cả là `assumed`; giá trị lấy từ prototype Phase −1 và chưa qua playtest. Khi chuyển sang `playtested` phải thêm `playtestedOn` dạng `YYYY-MM-DD`.
+
+Hai giá trị không đến từ prototype và chỉ là giữ chỗ: cỡ lưỡi (`hooks[].size`) và độ hấp dẫn của mồi (`baits[].attraction`). Cả hai chưa có tác động nào trong game.
+
+Thời gian chờ cá cắn không còn là dữ liệu: nó là kết quả của hành vi cá (khối `ai` của từng loài, `habitats` của khu vực, `fishAi` trong `fishing.json`), thiết kế ở `docs/content/fish-ai/phase-3-fish-ai.md`. Mục tiêu thời gian chờ được kiểm bằng bài đo tự động ở server.
+
+Chưa có code nào đọc các file này. Dự kiến server Go sẽ đọc trực tiếp file JSON và client sẽ import qua `@ufj/game-data/species`; cách đưa file dữ liệu vào image Docker của server chưa được quyết định.
+
+```bash
+npm test -w @ufj/game-data          # test của bộ kiểm tra
+npm run validate -w @ufj/game-data  # kiểm tra dữ liệu đang có
+```
+
+## Vùng đi được
+
+Mỗi khu vực có `world`: hồ là một ellipse (`lake`), người chơi đi trên một dải rộng `shoreBandM` mét quanh hồ. Một điểm đi được khi nó nằm trên hoặc ngoài đường bờ, và trên hoặc trong mép ngoài của dải. Định nghĩa chuẩn là hàm `isWalkable(world, x, z)` trong `validate.mjs`; server và client phải cho cùng kết quả.
+
+`movement` chứa tốc độ đi bộ và chạy (m/s). `spawnPoints` phải nằm trên dải và có ít nhất `maxPlayers` điểm.
+
+## Di chuyển
+
+`movement.mjs` là bản tham chiếu cho một bước di chuyển trong một tick: kẹp hướng về độ dài tối đa 1, bước đủ nếu điểm đến đi được, nếu không thì thử riêng trục x, rồi riêng trục z, nếu không thì đứng yên. Client dùng module này để dự đoán di chuyển của chính người chơi; server Go viết lại cùng luật và là bên quyết định.
+
+`testdata/movement-vectors.json` được sinh từ bản tham chiếu (`node make-movement-vectors.mjs`). Test của server Go chạy lại các vector này, nhờ đó hai bản cài đặt không lệch nhau. Sửa luật di chuyển thì phải sinh lại vector và sửa cả hai phía trong cùng thay đổi.
+
+## Hạng cỡ và dấu mốc
+
+Thiết kế: `docs/design/phase-5-journal.md` mục 2 và 3. Hạng của một con cá tính theo gram: `minG = round(weightKg[0]·1000)`, `maxG = round(weightKg[1]·1000)`, `frac = (w − minG)/(maxG − minG)` kẹp vào [0, 1], lấy lớp cao nhất có `fromFrac ≤ frac`. Bản tham chiếu là `classIndexOf` và `classFloorG` trong `validate.mjs`; server Go (`gamedata.ClassOf`, `gamedata.ClassFloorG`) làm cùng phép tính. Client không tính hạng, chỉ hiện id do server gửi.
+
+`when` của dấu mốc có đúng một trong `species` hoặc `speciesAll` (danh sách loài cụ thể), `minCount` (mặc định 1) và `minClass` (mặc định lớp thấp nhất).
+
+## Điều kiện chỉ được nới
+
+Sổ cá được tính lại từ `catch_records` và dữ liệu này, nên siết một điều kiện sẽ thu hồi dấu mốc hoặc hạ hạng cá người chơi đã có. `progression.lock.json` lưu thứ tự lớp, ngưỡng gram nhỏ nhất của mỗi lớp cho mỗi loài (`floorsG`) và điều kiện đầy đủ của mỗi dấu mốc. `check.mjs` (tức `npm run build` và `make build`) fail khi:
+
+- một dấu mốc hay một lớp biến mất, hoặc thứ tự các lớp đã khóa đổi;
+- tập loài mà một dấu mốc cần có thêm loài không có trong bản đã khóa (`species: X` được coi như `speciesAll: [X]`, nên đổi qua lại giữa hai dạng với cùng loài, hoặc bớt loài, đều qua);
+- `minCount` tăng, hoặc `minClass` lên hạng;
+- ngưỡng gram của một lớp không phải lớp thấp nhất tăng, ở bất kỳ loài nào (bắt cả việc sửa `weightKg` trong `species.json`). Ngưỡng của lớp thấp nhất chính là `minG`, mọi con cá đều đạt lớp đó, nên không kiểm.
+
+Thêm dấu mốc, thêm lớp xen giữa, đổi tên, hạ ngưỡng đều qua. Sau khi nới, ghi nhận vào lock:
+
+```bash
+node packages/game-data/check.mjs --update-lock
+```
+
+Lệnh chỉ ghi khi mọi kiểm tra, kể cả kiểm lock, đã qua; nó không thể ghi nhận việc siết. Muốn siết thì sửa tay file lock và phải qua `/decision`.
+
+Cái giá cần biết: `weightKg` vẫn là `assumed`, nhưng tăng `weightKg[1]` (hoặc `weightKg[0]`) của một loài làm ngưỡng Đẹp và Cúp tính bằng gram tăng theo, nên bị chặn. Muốn đổi thì sửa tay `floorsG` trong lock ngay trong cùng thay đổi và qua `/decision`. Trước khi có người chơi thật, việc này gần như không tốn gì; sau đó nó hạ hạng cá người chơi đã bắt. Test Go `TestClassFloorsMatchLock` kiểm ngưỡng tính ở server không cao hơn số trong lock.
+
+Nội dung mới đi qua `/content-design` trước khi thêm vào đây.
+
+## Ngày/đêm và thời tiết (Phase 6)
+
+Đặc tả: `docs/content/world/day-night-weather.md` mục 4. `fishing.json` có `worldClock` (độ dài ngày, các buổi, mỗi buổi trỏ tới một bộ mật độ qua `fish`) và `weather` (xích Markov theo ô `slotS`). Trong `zones.json`, `regions[].densityAt` ghi đè mật độ của một số loài trong từng bộ (`twilight`, `night`); loài không có trong bộ dùng `density` gốc (hàm `densityIn`). `journalHints[loài].periodHintVi` là tùy chọn. Mọi số đều `assumed`.
+
+Fixture kiểm thử là JSON merge patch trong `fixtures/` (`fixtures.mjs`, `make-fixture.mjs`; phía Go là `gamedatatest.FixtureDir`). `short-day`: ngày 120 s, blend 5 s, ô thời tiết 40 s; chạy server với nó bằng `make server-short-day`.

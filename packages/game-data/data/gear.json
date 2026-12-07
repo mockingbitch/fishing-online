@@ -1,0 +1,67 @@
+{
+  "balanceStatus": "assumed",
+  "source": "prototypes/feel/src/config.ts, 2026-12-02. Not playtested.",
+  "note": "MVP uses five felt stats: rod power, max drag, breaking strength, hook size, bait type (PLAN.md 2.4). The other fields are model constants, not player-facing stats. hooks[].size and baits[].attraction are placeholders that did NOT come from the prototype: neither has a gameplay effect yet, and both need /content-design before they do.",
+  "rods": [
+    {
+      "id": "basic_rod",
+      "nameVi": "Cần cơ bản",
+      "powerN": 42,
+      "stiffnessNpm": 120
+    }
+  ],
+  "reels": [
+    {
+      "id": "basic_reel",
+      "nameVi": "Máy câu cơ bản",
+      "maxDragN": 45,
+      "initialDragN": 16,
+      "dragStepN": 2,
+      "retrieveSpeedMs": 1.5,
+      "reelStallN": 45,
+      "spoolCapacityM": 50,
+      "dragStiction": 1.2,
+      "dragSlipGain": 0.22,
+      "maxSlipSpeedMs": 12,
+      "slackRetrieveBoost": 1.8
+    }
+  ],
+  "lines": [
+    {
+      "id": "basic_line",
+      "nameVi": "Dây cơ bản",
+      "breakingStrengthN": 42,
+      "stiffnessNm": 600,
+      "minStiffnessLengthM": 3,
+      "minLineOutM": 0.5,
+      "reelWearPerS": 0.1,
+      "wearMinFishSpeedMs": 0.3,
+      "wornStrength": 0.5
+    }
+  ],
+  "hooks": [
+    {
+      "id": "basic_hook",
+      "nameVi": "Lưỡi cơ bản",
+      "size": 6
+    }
+  ],
+  "baits": [
+    {
+      "id": "basic_bait",
+      "nameVi": "Mồi cơ bản",
+      "attraction": {
+        "tilapia": 1,
+        "common_carp": 1,
+        "grass_carp": 1
+      }
+    }
+  ],
+  "defaultLoadout": {
+    "rod": "basic_rod",
+    "reel": "basic_reel",
+    "line": "basic_line",
+    "hook": "basic_hook",
+    "bait": "basic_bait"
+  }
+}

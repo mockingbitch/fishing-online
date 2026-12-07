@@ -1,0 +1,1184 @@
+/**
+ * Validation for the game data files. No dependencies, so the build, the tests
+ * and any consumer can run it. Every field is checked for type and domain,
+ * unknown keys are rejected, and bad input is reported rather than thrown on.
+ *
+ * validateAll() returns a list of human-readable problems; empty means valid.
+ */
+const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
+/** Field checkers. Each returns an error string or null. */
+const str = (v) => (typeof v === 'string' && v.trim() !== '' ? null : 'must be a non-empty string');
+const snakeId = (v) => (typeof v === 'string' && /^[a-z][a-z0-9_]*$/.test(v) ? null : 'must be a snake_case id');
+const bool = (v) => (typeof v === 'boolean' ? null : 'must be a boolean');
+const pos = (v) => (isNum(v) && v > 0 ? null : 'must be a number > 0');
+const nonNeg = (v) => (isNum(v) && v >= 0 ? null : 'must be a number >= 0');
+const atLeast = (min) => (v) => (isNum(v) && v >= min ? null : `must be a number >= ${min}`);
+const unit = (v) => (isNum(v) && v >= 0 && v <= 1 ? null : 'must be a number in [0, 1]');
+const fraction = (v) => (isNum(v) && v > 0 && v <= 1 ? null : 'must be a number in (0, 1]');
+const intIn = (min, max) => (v) =>
+  Number.isInteger(v) && v >= min && v <= max ? null : `must be an integer in [${min}, ${max}]`;
+const oneOf = (values) => (v) => (values.includes(v) ? null : `must be one of ${values.join(', ')}`);
+const range = (min, { exclusiveMin = false, integer = false, max = Infinity } = {}) => (v) => {
+  const bad = `must be a [low, high] range with low ${exclusiveMin ? '>' : '>='} ${min}${integer ? ', integers' : ''}`;
+  if (!Array.isArray(v) || v.length !== 2 || !isNum(v[0]) || !isNum(v[1])) return bad;
+  if (v[0] > v[1] || v[1] > max) return bad;
+  if (exclusiveMin ? v[0] <= min : v[0] < min) return bad;
+  if (integer && !(Number.isInteger(v[0]) && Number.isInteger(v[1]))) return bad;
+  return null;
+};
+const posRange = range(0, { exclusiveMin: true });
+
+/** Checks an object against a spec of field checkers; rejects unknown keys. */
+function checkObject(value, where, spec, problems) {
+  if (!isObj(value)) {
+    problems.push(`${where}: must be an object`);
+    return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (!(key in spec)) problems.push(`${where}: unknown key "${key}"`);
+  }
+  for (const [key, check] of Object.entries(spec)) {
+    if (typeof check !== 'function') continue;
+    const error = check(value[key]);
+    if (error) problems.push(`${where}.${key}: ${error}`);
+  }
+  return true;
+}
+
+/** Checks a list of objects with ids; reports missing and duplicate ids. Returns the id set. */
+function checkList(list, where, problems, each, { min = 1 } = {}) {
+  const ids = new Set();
+  if (!Array.isArray(list)) {
+    problems.push(`${where}: must be a list`);
+    return ids;
+  }
+  if (list.length < min) problems.push(`${where}: needs at least ${min} entr${min === 1 ? 'y' : 'ies'}`);
+  list.forEach((item, index) => {
+    const label = isObj(item) && typeof item.id === 'string' ? item.id : `#${index}`;
+    const itemWhere = `${where}.${label}`;
+    if (!isObj(item)) {
+      problems.push(`${itemWhere}: must be an object`);
+      return;
+    }
+    if (ids.has(item.id)) problems.push(`${itemWhere}: duplicate id`);
+    ids.add(item.id);
+    each(item, itemWhere);
+  });
+  return ids;
+}
+
+const STATUSES = ['assumed', 'playtested'];
+const SKIP = true; // marks keys that are allowed but checked separately
+
+function checkHeader(file, name, problems) {
+  if (!isObj(file)) {
+    problems.push(`${name}: file must be an object`);
+    return false;
+  }
+  const statusError = oneOf(STATUSES)(file.balanceStatus);
+  if (statusError) problems.push(`${name}.balanceStatus: ${statusError}`);
+  if (file.balanceStatus === 'playtested' && !/^\d{4}-\d{2}-\d{2}$/.test(file.playtestedOn ?? '')) {
+    problems.push(`${name}: balanceStatus "playtested" needs playtestedOn as YYYY-MM-DD`);
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- species
+// ---- fish AI (pre-bite behaviour), see docs/content/fish-ai/phase-3-fish-ai.md
+const SIGN_KINDS = ['dimples', 'bubbles', 'swirl'];
+const inRange = (lo, hi, { openLo = false } = {}) => (v) =>
+  isNum(v) && (openLo ? v > lo : v >= lo) && v <= hi ? null : `must be a number in ${openLo ? '(' : '['}${lo}, ${hi}]`;
+const boundedRange = (lo, hi, { openLo = false } = {}) => (v) => {
+  const bad = `must be a [low, high] range within ${openLo ? '(' : '['}${lo}, ${hi}]`;
+  if (!Array.isArray(v) || v.length !== 2 || !isNum(v[0]) || !isNum(v[1])) return bad;
+  if (v[0] > v[1] || v[1] > hi || (openLo ? v[0] <= lo : v[0] < lo)) return bad;
+  return null;
+};
+
+function checkAi(ai, w, problems) {
+  if (!checkObject(ai, w, { cruiseSpeedMs: inRange(0, 2, { openLo: true }), notice: SKIP, approachSpeedMs: inRange(0, 2, { openLo: true }), inspect: SKIP, spook: SKIP, signs: SKIP }, problems)) return;
+  checkObject(ai.notice, `${w}.notice`, { radiusM: pos, chancePerS: fraction }, problems);
+  if (checkObject(ai.inspect, `${w}.inspect`, { durationS: boundedRange(0, 30, { openLo: true }), takeChance: fraction, stillBait: SKIP }, problems)) {
+    if (ai.inspect.stillBait !== undefined) {
+      checkObject(ai.inspect.stillBait, `${w}.inspect.stillBait`, { minFactor: fraction, fullAfterS: inRange(0, 300, { openLo: true }) }, problems);
+    }
+  }
+  const spookOk = checkObject(ai.spook, `${w}.spook`, { splashRadiusM: inRange(0, 25), strikeRadiusM: inRange(0, 25) }, problems);
+  // A fish that survives a float landing must still be able to get close enough to notice the bait.
+  if (spookOk && isObj(ai.notice) && isNum(ai.spook.splashRadiusM) && isNum(ai.notice.radiusM) && ai.spook.splashRadiusM >= ai.notice.radiusM) {
+    problems.push(`${w}.spook.splashRadiusM: must be below notice.radiusM`);
+  }
+  if (!checkObject(ai.signs, `${w}.signs`, { kind: oneOf(SIGN_KINDS), ambientPerFishPerMin: inRange(0, 2), approach: SKIP }, problems)) return;
+  const approach = ai.signs.approach;
+  const aw = `${w}.signs.approach`;
+  if (!isObj(approach)) {
+    problems.push(`${aw}: must be an object`);
+  } else if (approach.mode === 'none') {
+    checkObject(approach, aw, { mode: SKIP }, problems);
+  } else if (approach.mode === 'once') {
+    checkObject(approach, aw, { mode: SKIP, chance: unit, distM: range(0) }, problems);
+    if (Array.isArray(approach.distM) && isObj(ai.notice) && isNum(approach.distM[1]) && isNum(ai.notice.radiusM) && approach.distM[1] >= ai.notice.radiusM) {
+      problems.push(`${aw}.distM: must stay below notice.radiusM`);
+    }
+  } else if (approach.mode === 'trail') {
+    checkObject(approach, aw, { mode: SKIP, everyS: range(1) }, problems);
+  } else {
+    problems.push(`${aw}.mode: must be one of none, once, trail`);
+  }
+}
+
+/** Behaviour names the fight model assigns itself; data must not reuse them. */
+const RESERVED_BEHAVIORS = ['INIT', 'EXHAUSTED', 'BOLT', 'TELL'];
+
+/** Stable text form of a value, independent of key order. */
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
+  if (isObj(value)) return `{${Object.keys(value).sort().map((k) => `${k}:${canonical(value[k])}`).join(',')}}`;
+  return JSON.stringify(value);
+}
+
+const behaviorSpec = {
+  name: str,
+  weight: pos,
+  mult: range(0),
+  durS: posRange,
+  toward: bool,
+  lateral: oneOf(['none', 'random', 'flip']),
+};
+
+const biteSpecs = {
+  nibble: {
+    kind: SKIP,
+    nibbles: range(1, { integer: true }),
+    gapS: posRange,
+    nibbleDepthM: posRange,
+    nibbleWidthS: pos,
+    takeDepthM: pos,
+    takeHoldS: pos,
+    takeRampS: pos,
+    releasePopDelayS: pos,
+    releasePopHeightM: nonNeg,
+  },
+  lift: {
+    kind: SKIP,
+    touches: range(0, { integer: true }),
+    touchGapS: posRange,
+    touchDepthM: pos,
+    liftHeightM: pos,
+    liftS: pos,
+    holdS: pos,
+    runS: pos,
+    runDistM: pos,
+    windowDelayS: pos,
+    touchS: pos,
+    holdSideM: nonNeg,
+    runDepthM: pos,
+    runTilt: unit,
+  },
+  drift: {
+    kind: SKIP,
+    twitchM: pos,
+    pauseS: posRange,
+    driftS: pos,
+    driftDistM: pos,
+    sinkStartS: pos,
+    sinkDepthM: pos,
+    windowDelayS: pos,
+    twitchS: pos,
+    twitchTilt: unit,
+    sinkStartDepthM: nonNeg,
+    sinkStartTilt: unit,
+    endTilt: unit,
+    // Exponent of the ease-in of the sideways drift; 1 is linear.
+    driftCurve: atLeast(1),
+  },
+};
+
+const speciesSpec = {
+  id: snakeId,
+  nameVi: str,
+  nameEn: str,
+  // Upper bound is a typo guard: no freshwater fish in this game weighs a tonne.
+  weightKg: range(0, { exclusiveMin: true, max: 200 }),
+  forcePerKgN: pos,
+  enduranceS: pos,
+  hookHoldS: pos,
+  boltDistanceM: pos,
+  bolt: SKIP,
+  docileUntilBolt: bool,
+  docileBehaviors: SKIP,
+  behaviors: SKIP,
+  bite: SKIP,
+  ai: SKIP,
+};
+
+export function validateSpecies(file) {
+  const problems = [];
+  if (!checkHeader(file, 'species', problems)) return problems;
+  for (const key of Object.keys(file)) {
+    if (!['balanceStatus', 'playtestedOn', 'source', 'note', 'species'].includes(key)) problems.push(`species: unknown key "${key}"`);
+  }
+  const bites = new Map();
+  checkList(file.species, 'species', problems, (sp, w) => {
+    checkObject(sp, w, speciesSpec, problems);
+    checkObject(sp.bolt, `${w}.bolt`, { mult: posRange, durS: posRange, tellS: nonNeg }, problems);
+
+    const checkBehaviors = (list, name, min) => {
+      if (!Array.isArray(list)) {
+        problems.push(`${w}.${name}: must be a list`);
+        return;
+      }
+      if (list.length < min) problems.push(`${w}.${name}: needs at least ${min} behaviour`);
+      const names = new Set();
+      list.forEach((b, i) => {
+        const bw = `${w}.${name}.${isObj(b) && typeof b.name === 'string' ? b.name : `#${i}`}`;
+        if (checkObject(b, bw, behaviorSpec, problems)) {
+          if (RESERVED_BEHAVIORS.includes(b.name)) problems.push(`${bw}: "${b.name}" is a name the fight model uses for its own states`);
+          if (names.has(b.name)) problems.push(`${bw}: duplicate behaviour name`);
+          names.add(b.name);
+        }
+      });
+    };
+    checkBehaviors(sp.behaviors, 'behaviors', 1);
+    checkBehaviors(sp.docileBehaviors, 'docileBehaviors', sp.docileUntilBolt === true ? 1 : 0);
+
+    checkAi(sp.ai, `${w}.ai`, problems);
+
+    if (!isObj(sp.bite) || !biteSpecs[sp.bite.kind]) {
+      problems.push(`${w}.bite.kind: must be one of ${Object.keys(biteSpecs).join(', ')}`);
+    } else {
+      checkObject(sp.bite, `${w}.bite`, biteSpecs[sp.bite.kind], problems);
+      // Each species must be recognisable by its float signal (PLAN.md 3.2).
+      const b = sp.bite;
+      // The strike window must be reachable: it opens windowDelayS into the take and must open before the take ends.
+      if (b.kind === 'lift' && [b.windowDelayS, b.liftS, b.holdS, b.runS].every(isNum) && b.windowDelayS >= b.liftS + b.holdS + b.runS) {
+        problems.push(`${w}.bite.windowDelayS: the strike window would open after the take has ended`);
+      }
+      if (b.kind === 'drift' && [b.windowDelayS, b.driftS].every(isNum) && b.windowDelayS >= b.driftS) {
+        problems.push(`${w}.bite.windowDelayS: the strike window would open after the take has ended`);
+      }
+      if (b.kind === 'drift' && [b.sinkStartS, b.driftS].every(isNum) && b.sinkStartS >= b.driftS) {
+        problems.push(`${w}.bite.sinkStartS: must be before the end of the drift`);
+      }
+      const signature = canonical(sp.bite);
+      if (bites.has(signature)) problems.push(`${w}.bite: identical to ${bites.get(signature)}; each species needs its own float signal`);
+      bites.set(signature, w);
+    }
+  });
+  return problems;
+}
+
+// ---------------------------------------------------------------- gear
+const gearSpecs = {
+  rods: { id: snakeId, nameVi: str, powerN: pos, stiffnessNpm: pos },
+  reels: {
+    id: snakeId,
+    nameVi: str,
+    maxDragN: pos,
+    initialDragN: nonNeg,
+    dragStepN: pos,
+    retrieveSpeedMs: pos,
+    reelStallN: pos,
+    spoolCapacityM: pos,
+    dragStiction: atLeast(1),
+    dragSlipGain: pos,
+    maxSlipSpeedMs: pos,
+    slackRetrieveBoost: atLeast(1),
+  },
+  lines: {
+    id: snakeId,
+    nameVi: str,
+    breakingStrengthN: pos,
+    stiffnessNm: pos,
+    minStiffnessLengthM: pos,
+    minLineOutM: pos,
+    reelWearPerS: nonNeg,
+    wearMinFishSpeedMs: nonNeg,
+    wornStrength: fraction,
+  },
+  hooks: { id: snakeId, nameVi: str, size: intIn(1, 20) },
+  baits: { id: snakeId, nameVi: str, attraction: SKIP },
+};
+
+export function validateGear(file, speciesIds) {
+  const problems = [];
+  if (!checkHeader(file, 'gear', problems)) return problems;
+  const allowed = ['balanceStatus', 'playtestedOn', 'source', 'note', 'defaultLoadout', ...Object.keys(gearSpecs)];
+  for (const key of Object.keys(file)) if (!allowed.includes(key)) problems.push(`gear: unknown key "${key}"`);
+
+  const ids = {};
+  for (const [group, spec] of Object.entries(gearSpecs)) {
+    ids[group] = checkList(file[group], `gear.${group}`, problems, (item, w) => {
+      checkObject(item, w, spec, problems);
+      if (group === 'reels' && isNum(item.initialDragN) && isNum(item.maxDragN) && item.initialDragN > item.maxDragN) {
+        problems.push(`${w}.initialDragN: exceeds maxDragN`);
+      }
+      if (group === 'baits') {
+        if (!isObj(item.attraction)) {
+          problems.push(`${w}.attraction: must be an object of species id to weight`);
+          return;
+        }
+        let attractsSomething = false;
+        for (const [sp, weight] of Object.entries(item.attraction)) {
+          if (!speciesIds.has(sp)) problems.push(`${w}.attraction: unknown species ${sp}`);
+          const error = nonNeg(weight);
+          if (error) problems.push(`${w}.attraction.${sp}: ${error}`);
+          else if (weight > 0) attractsSomething = true;
+        }
+        if (!attractsSomething) problems.push(`${w}.attraction: attracts no species`);
+      }
+    });
+  }
+
+  const slots = { rod: 'rods', reel: 'reels', line: 'lines', hook: 'hooks', bait: 'baits' };
+  if (checkObject(file.defaultLoadout, 'gear.defaultLoadout', Object.fromEntries(Object.keys(slots).map((k) => [k, str])), problems)) {
+    for (const [slot, group] of Object.entries(slots)) {
+      if (!ids[group].has(file.defaultLoadout[slot])) problems.push(`gear.defaultLoadout.${slot}: unknown id`);
+    }
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------- zones
+const METHODS = ['float', 'bottom'];
+const ZONE_KINDS = ['natural_lake', 'stream', 'river', 'service_pond', 'competition', 'sea'];
+const zoneSpec = {
+  id: snakeId,
+  nameVi: str,
+  kind: oneOf(ZONE_KINDS),
+  inMvp: bool,
+  // Upper bound follows the largest room in PLAN.md (24), with headroom.
+  maxPlayers: intIn(1, 64),
+  methods: SKIP,
+  species: SKIP,
+  castDistanceM: posRange,
+  world: SKIP,
+  movement: SKIP,
+  features: SKIP,
+  habitats: SKIP,
+  journalHints: SKIP,
+};
+
+/**
+ * Journal hints of a zone (docs/design/phase-5-journal.md section 2): one entry per species
+ * of the zone, keyed by species id, each naming a habitat region of the same zone.
+ */
+function checkJournalHints(zone, w, problems) {
+  const hw = `${w}.journalHints`;
+  if (!isObj(zone.journalHints)) {
+    problems.push(`${hw}: must be an object of species id to hint`);
+    return;
+  }
+  const zoneSpecies = Array.isArray(zone.species) ? zone.species : [];
+  const regions = isObj(zone.habitats) && Array.isArray(zone.habitats.regions) ? zone.habitats.regions.filter(isObj).map((r) => r.id) : [];
+  for (const id of zoneSpecies) {
+    if (!(id in zone.journalHints)) problems.push(`${hw}: missing a hint for ${id}`);
+  }
+  for (const [id, hint] of Object.entries(zone.journalHints)) {
+    if (!zoneSpecies.includes(id)) problems.push(`${hw}: ${id} is not a species of this zone`);
+    // periodHintVi (Phase 6, docs/content/world/day-night-weather.md section 4) is optional; when present it is not empty.
+    const optionalStr = (v) => (v === undefined ? null : str(v));
+    if (!checkObject(hint, `${hw}.${id}`, { hintVi: str, hintEn: str, region: snakeId, periodHintVi: optionalStr }, problems)) continue;
+    if (typeof hint.region === 'string' && !regions.includes(hint.region)) {
+      problems.push(`${hw}.${id}.region: ${hint.region} is not a habitat region of this zone`);
+    }
+  }
+}
+
+/**
+ * Reference definition of where a player may stand, used by the validator and
+ * mirrored by the server and the client. The lake is an ellipse; players walk
+ * on a band of shoreBandM metres around it. A point is walkable when it is on
+ * or outside the shoreline and on or inside the outer edge of the band.
+ */
+export function isWalkable(world, x, z) {
+  const { centerX, centerZ, radiusX, radiusZ } = world.lake;
+  const dx = x - centerX;
+  const dz = z - centerZ;
+  // Written as explicit multiplications, in this exact order, so every
+  // implementation (JavaScript engines, Go) rounds the same way.
+  const sx = dx / radiusX;
+  const sz = dz / radiusZ;
+  const ox = dx / (radiusX + world.shoreBandM);
+  const oz = dz / (radiusZ + world.shoreBandM);
+  return sx * sx + sz * sz >= 1 && ox * ox + oz * oz <= 1;
+}
+
+const finite = (v) => (isNum(v) ? null : 'must be a finite number');
+
+/** True when the angle lies on the arc that runs from fromDeg to toDeg in increasing angle (it may pass 0). */
+export function arcContains(arc, deg) {
+  const a = ((deg % 360) + 360) % 360;
+  return arc.fromDeg <= arc.toDeg ? a >= arc.fromDeg && a <= arc.toDeg : a >= arc.fromDeg || a <= arc.toDeg;
+}
+
+function inWater(world, x, z) {
+  const dx = (x - world.lake.centerX) / world.lake.radiusX;
+  const dz = (z - world.lake.centerZ) / world.lake.radiusZ;
+  return dx * dx + dz * dz < 1;
+}
+
+const degree = (v) => (isNum(v) && v >= 0 && v < 360 ? null : 'must be a number in [0, 360)');
+
+function checkHabitats(zone, w, problems) {
+  const arcs = [];
+  if (checkObject(zone.features, `${w}.features`, { reedArcs: SKIP }, problems)) {
+    checkList(zone.features.reedArcs, `${w}.features.reedArcs`, problems, (arc, aw) => {
+      if (!checkObject(arc, aw, { id: snakeId, fromDeg: degree, toDeg: degree }, problems)) return;
+      if (degree(arc.fromDeg) || degree(arc.toDeg)) return;
+      if (arc.fromDeg === arc.toDeg) problems.push(`${aw}: fromDeg and toDeg must differ`);
+      for (const other of arcs) {
+        if (arcContains(other, arc.fromDeg) || arcContains(other, arc.toDeg) || arcContains(arc, other.fromDeg)) {
+          problems.push(`${aw}: overlaps ${other.id}`);
+        }
+      }
+      arcs.push(arc);
+    }, { min: 0 });
+  }
+
+  if (!checkObject(zone.habitats, `${w}.habitats`, { regions: SKIP }, problems)) return;
+  const zoneSpecies = Array.isArray(zone.species) ? zone.species : [];
+  const present = new Set();
+  const regions = [];
+  checkList(zone.habitats.regions, `${w}.habitats.regions`, problems, (region, rw) => {
+    regions.push(region);
+    checkObject(region, rw, { id: snakeId, nameVi: str, density: SKIP, densityAt: SKIP, circle: SKIP, shoreBand: SKIP }, problems);
+    const shapes = ['circle', 'shoreBand'].filter((key) => region[key] !== undefined);
+    if (shapes.length !== 1) problems.push(`${rw}: needs exactly one of circle, shoreBand`);
+    if (region.circle !== undefined && checkObject(region.circle, `${rw}.circle`, { x: finite, z: finite, radiusM: inRange(2, 60) }, problems)) {
+      const world = zone.world;
+      const worldOk = isObj(world) && isObj(world.lake) && [world.lake.centerX, world.lake.centerZ].every(isNum) && pos(world.lake.radiusX) === null && pos(world.lake.radiusZ) === null;
+      if (worldOk && isNum(region.circle.x) && isNum(region.circle.z) && !inWater(world, region.circle.x, region.circle.z)) {
+        problems.push(`${rw}.circle: the centre must be in the water`);
+      }
+    }
+    if (region.shoreBand !== undefined && checkObject(region.shoreBand, `${rw}.shoreBand`, { distM: SKIP, reedArcsOnly: bool }, problems)) {
+      const d = region.shoreBand.distM;
+      const ok = Array.isArray(d) && d.length === 2 && isNum(d[0]) && d[0] >= 0 && (d[1] === null || (isNum(d[1]) && d[1] > d[0]));
+      if (!ok) problems.push(`${rw}.shoreBand.distM: must be [from, to] with 0 <= from < to, or to = null`);
+      if (region.shoreBand.reedArcsOnly === true && arcs.length === 0) problems.push(`${rw}.shoreBand: reedArcsOnly needs features.reedArcs`);
+    }
+    if (!isObj(region.density)) {
+      problems.push(`${rw}.density: must be an object of species id to fish per 100 square metres`);
+      return;
+    }
+    for (const id of zoneSpecies) {
+      const error = inRange(0, 10)(region.density[id]);
+      if (error) problems.push(`${rw}.density.${id}: ${error}`);
+      else if (region.density[id] > 0) present.add(id);
+    }
+    for (const id of Object.keys(region.density)) {
+      if (!zoneSpecies.includes(id)) problems.push(`${rw}.density: ${id} is not a species of this zone`);
+    }
+    checkDensityAt(region, rw, zoneSpecies, problems);
+  });
+  checkDensitySetsPresent(regions, zoneSpecies, w, problems);
+  // The last region must catch every remaining point in the water, and only the last one may be open-ended.
+  regions.forEach((region, i) => {
+    const band = isObj(region.shoreBand) ? region.shoreBand : null;
+    const openEnded = band !== null && Array.isArray(band.distM) && band.distM[1] === null;
+    const isLast = i === regions.length - 1;
+    if (isLast && !(openEnded && band.reedArcsOnly === false && band.distM[0] !== undefined)) {
+      problems.push(`${w}.habitats.regions: the last region must be a shoreBand with reedArcsOnly false and distM ending in null`);
+    }
+    if (!isLast && openEnded) problems.push(`${w}.habitats.regions.${region.id}: only the last region may end in null`);
+  });
+  for (const id of zoneSpecies) {
+    if (!present.has(id)) problems.push(`${w}.habitats: ${id} has no density above zero anywhere, so it could never bite`);
+  }
+  checkReedBandsNotShadowed(zone, arcs, regions, w, problems);
+}
+
+// ---- density sets by time of day (Phase 6), docs/content/world/day-night-weather.md section 4, rule 3
+/** The density set every period may use: the plain `density` of each region. */
+export const DENSITY_SET_BASE = 'base';
+
+/**
+ * regions[].densityAt overrides the density of some species in a named set; a species a set does
+ * not list keeps its plain density. Set ids are snake_case and not "base"; species are the zone's;
+ * values are in [0, 10].
+ */
+function checkDensityAt(region, rw, zoneSpecies, problems) {
+  if (region.densityAt === undefined) return;
+  const dw = `${rw}.densityAt`;
+  if (!isObj(region.densityAt)) {
+    problems.push(`${dw}: must be an object of density set id to densities`);
+    return;
+  }
+  for (const [set, densities] of Object.entries(region.densityAt)) {
+    if (snakeId(set) || set === DENSITY_SET_BASE) problems.push(`${dw}: "${set}" is not a valid density set id (snake_case, not "${DENSITY_SET_BASE}")`);
+    if (!isObj(densities)) {
+      problems.push(`${dw}.${set}: must be an object of species id to fish per 100 square metres`);
+      continue;
+    }
+    for (const [id, v] of Object.entries(densities)) {
+      if (!zoneSpecies.includes(id)) problems.push(`${dw}.${set}: ${id} is not a species of this zone`);
+      const error = inRange(0, 10)(v);
+      if (error) problems.push(`${dw}.${set}.${id}: ${error}`);
+    }
+  }
+}
+
+/** Density of a species in a set, as the server reads it: the override if the set has one, else the plain density. */
+export function densityIn(region, set, speciesId) {
+  const override = set === DENSITY_SET_BASE || !isObj(region.densityAt) || !isObj(region.densityAt[set]) ? undefined : region.densityAt[set][speciesId];
+  return override !== undefined ? override : isObj(region.density) ? region.density[speciesId] : undefined;
+}
+
+/** Density set ids of a zone's regions other than base, sorted. */
+export function densitySetsOf(zone) {
+  const sets = new Set();
+  const regions = isObj(zone) && isObj(zone.habitats) && Array.isArray(zone.habitats.regions) ? zone.habitats.regions : [];
+  for (const r of regions) if (isObj(r) && isObj(r.densityAt)) for (const set of Object.keys(r.densityAt)) sets.add(set);
+  return [...sets].sort();
+}
+
+/** In every set, every species of the zone lives somewhere, or it could never bite in that period. */
+function checkDensitySetsPresent(regions, zoneSpecies, w, problems) {
+  const sets = new Set();
+  for (const r of regions) if (isObj(r) && isObj(r.densityAt)) for (const set of Object.keys(r.densityAt)) sets.add(set);
+  for (const set of [...sets].sort()) {
+    for (const id of zoneSpecies) {
+      const somewhere = regions.some((r) => {
+        const v = isObj(r) ? densityIn(r, set, id) : undefined;
+        return isNum(v) && v > 0;
+      });
+      if (!somewhere) problems.push(`${w}.habitats: ${id} has no density above zero anywhere in density set ${set}, so it could never bite then`);
+    }
+  }
+}
+
+/** Step of the angle sweep in checkReedBandsNotShadowed, degrees. Mirrored by the server loader. */
+export const REED_SHADOW_STEP_DEG = 0.05;
+
+/**
+ * Regions are matched first-match-wins, so a region listed before a reed-only band takes
+ * whatever part of the band it overlaps. Reject data where that happens: the whole band
+ * [from, to) of every reed arc must belong to the reed band.
+ *
+ * Earlier shore bands are checked exactly (their distance ranges must not overlap). Earlier
+ * circles are checked by sweeping the arc's angle in REED_SHADOW_STEP_DEG steps; at each angle
+ * the band is a straight radial segment and its distance to the circle centre is computed
+ * exactly. Between two samples a point of the segment moves about as far as the chord between
+ * them, and the chord is largest at one of the two ends (it is affine in the shore distance),
+ * so the segment must clear the circle by that larger end chord as well (about 0.06 m for the
+ * MVP lake). The check can only err towards rejecting.
+ */
+function checkReedBandsNotShadowed(zone, arcs, regions, w, problems) {
+  const world = zone.world;
+  const lakeOk = isObj(world) && isObj(world.lake) && [world.lake.centerX, world.lake.centerZ].every(isNum) && pos(world.lake.radiusX) === null && pos(world.lake.radiusZ) === null;
+  if (!lakeOk || arcs.length === 0) return;
+  const { centerX, centerZ, radiusX: rx, radiusZ: rz } = world.lake;
+  const shoreRadius = (t) => (rx * rz) / Math.hypot(rz * Math.cos(t), rx * Math.sin(t));
+  const bandOf = (r) => {
+    const d = isObj(r) && isObj(r.shoreBand) ? r.shoreBand.distM : null;
+    if (!Array.isArray(d) || d.length !== 2 || !isNum(d[0]) || !(d[1] === null || isNum(d[1]))) return null;
+    return { from: d[0], to: d[1] === null ? Infinity : d[1], reedArcsOnly: r.shoreBand.reedArcsOnly === true };
+  };
+  // Ends of the radial segment of the band at angle deg, as [inner, outer] points.
+  const segment = (deg, band) => {
+    const t = (deg * Math.PI) / 180;
+    const s = shoreRadius(t);
+    const r1 = Math.max(0, s - band.to);
+    const r2 = Math.max(0, s - band.from);
+    const ux = Math.cos(t), uz = Math.sin(t);
+    return { ux, uz, r1, r2, a: [centerX + r1 * ux, centerZ + r1 * uz], b: [centerX + r2 * ux, centerZ + r2 * uz] };
+  };
+  regions.forEach((region, i) => {
+    const band = bandOf(region);
+    if (!band || !band.reedArcsOnly) return;
+    for (const earlier of regions.slice(0, i)) {
+      const other = bandOf(earlier);
+      if (other && other.from < band.to && band.from < other.to) {
+        problems.push(`${w}.habitats.regions.${region.id}: ${earlier.id} is listed first and its shoreBand overlaps distM ${band.from}-${band.to}, so it takes the reed band`);
+        continue;
+      }
+      const c = isObj(earlier) ? earlier.circle : null;
+      if (!isObj(c) || !isNum(c.x) || !isNum(c.z) || !isNum(c.radiusM)) continue;
+      for (const arc of arcs) {
+        const span = (((arc.toDeg - arc.fromDeg) % 360) + 360) % 360;
+        const steps = Math.max(1, Math.ceil(span / REED_SHADOW_STEP_DEG));
+        let prev = null;
+        let hit = null;
+        for (let k = 0; k <= steps && hit === null; k++) {
+          const deg = arc.fromDeg + (span * k) / steps;
+          const seg = segment(deg, band);
+          let slack = 0;
+          if (prev) slack = Math.max(Math.hypot(seg.a[0] - prev.a[0], seg.a[1] - prev.a[1]), Math.hypot(seg.b[0] - prev.b[0], seg.b[1] - prev.b[1]));
+          prev = seg;
+          const px = c.x - centerX, pz = c.z - centerZ;
+          const along = Math.min(seg.r2, Math.max(seg.r1, px * seg.ux + pz * seg.uz));
+          const gap = Math.hypot(px - along * seg.ux, pz - along * seg.uz) - c.radiusM;
+          if (gap < slack) hit = deg % 360;
+        }
+        if (hit !== null) {
+          problems.push(`${w}.habitats.regions.${region.id}: ${earlier.id} is listed first and its circle covers part of the reed band of ${arc.id} (near ${hit.toFixed(2)} deg, distM ${band.from}-${band.to})`);
+        }
+      }
+    }
+  });
+}
+
+function checkWorld(zone, w, problems) {
+  const world = zone.world;
+  if (!checkObject(world, `${w}.world`, { lake: SKIP, shoreBandM: pos, spawnPoints: SKIP }, problems)) return;
+  const lakeOk = checkObject(world.lake, `${w}.world.lake`, { centerX: finite, centerZ: finite, radiusX: pos, radiusZ: pos }, problems);
+  if (!Array.isArray(world.spawnPoints)) {
+    problems.push(`${w}.world.spawnPoints: must be a list`);
+    return;
+  }
+  if (Number.isInteger(zone.maxPlayers) && world.spawnPoints.length < zone.maxPlayers) {
+    problems.push(`${w}.world.spawnPoints: needs at least maxPlayers (${zone.maxPlayers}) points`);
+  }
+  const seen = new Set();
+  const geometryOk = lakeOk && pos(world.shoreBandM) === null && [world.lake.centerX, world.lake.centerZ].every(isNum) && pos(world.lake.radiusX) === null && pos(world.lake.radiusZ) === null;
+  world.spawnPoints.forEach((point, i) => {
+    const pw = `${w}.world.spawnPoints.#${i}`;
+    if (!checkObject(point, pw, { x: finite, z: finite, yaw: finite }, problems)) return;
+    if (!isNum(point.x) || !isNum(point.z)) return;
+    const key = `${point.x},${point.z}`;
+    if (seen.has(key)) problems.push(`${pw}: duplicate position`);
+    seen.add(key);
+    if (geometryOk && !isWalkable(world, point.x, point.z)) problems.push(`${pw}: is not on the walkable shore band`);
+  });
+}
+
+function checkMovement(zone, w, problems) {
+  if (!checkObject(zone.movement, `${w}.movement`, { walkSpeedMs: pos, runSpeedMs: pos }, problems)) return;
+  const { walkSpeedMs, runSpeedMs } = zone.movement;
+  if (isNum(walkSpeedMs) && isNum(runSpeedMs) && runSpeedMs < walkSpeedMs) problems.push(`${w}.movement.runSpeedMs: must not be below walkSpeedMs`);
+  // Typo guard: nobody runs faster than a sprinter.
+  if (isNum(runSpeedMs) && runSpeedMs > 12) problems.push(`${w}.movement.runSpeedMs: must be <= 12`);
+}
+
+export function validateZones(file, speciesIds) {
+  const problems = [];
+  if (!checkHeader(file, 'zones', problems)) return problems;
+  for (const key of Object.keys(file)) {
+    if (!['balanceStatus', 'playtestedOn', 'source', 'note', 'zones'].includes(key)) problems.push(`zones: unknown key "${key}"`);
+  }
+  let mvpZones = 0;
+  checkList(file.zones, 'zones', problems, (zone, w) => {
+    checkObject(zone, w, zoneSpec, problems);
+    if (zone.inMvp === true) mvpZones++;
+    const checkSet = (list, name, isKnown) => {
+      if (!Array.isArray(list) || list.length === 0) {
+        problems.push(`${w}.${name}: must be a non-empty list`);
+        return;
+      }
+      if (new Set(list).size !== list.length) problems.push(`${w}.${name}: has duplicates`);
+      for (const entry of list) if (!isKnown(entry)) problems.push(`${w}.${name}: unknown value ${JSON.stringify(entry)}`);
+    };
+    checkSet(zone.methods, 'methods', (m) => METHODS.includes(m));
+    checkSet(zone.species, 'species', (s) => speciesIds.has(s));
+    checkWorld(zone, w, problems);
+    checkMovement(zone, w, problems);
+    checkHabitats(zone, w, problems);
+    checkJournalHints(zone, w, problems);
+  });
+  // The MVP is exactly one freshwater lake (PLAN.md 3.2).
+  if (mvpZones !== 1) problems.push(`zones: exactly one zone must be marked inMvp, found ${mvpZones}`);
+  return problems;
+}
+
+// ---------------------------------------------------------------- fishing
+const fightSpec = {
+  slackTensionN: pos,
+  landDistanceM: pos,
+  minDistanceM: pos,
+  landStaminaMax: fraction,
+  reviveStamina: fraction,
+  staminaFloor: fraction,
+  exhaustedMult: nonNeg,
+  effortDrain: nonNeg,
+  tensionDrain: nonNeg,
+  recoverPerS: nonNeg,
+  waterDragPerKg: pos,
+  waterDragBase: nonNeg,
+  addedMassFactor: atLeast(1),
+  addedMassBase: nonNeg,
+  boltCooldownS: nonNeg,
+  lateralSpeedMs: nonNeg,
+  maxPhiRad: pos,
+  hookSetTensionN: pos,
+  hookSetMaxForceFraction: fraction,
+  hookGraceS: nonNeg,
+  slackDecay: pos,
+  tellMult: nonNeg,
+  hookSetMarginM: nonNeg,
+  tellCooldownMarginS: nonNeg,
+  lateralMinRadiusM: pos,
+};
+
+// The server's tick rate (services/server/internal/session TickRateHz). Every session duration must be a whole
+// number of ticks at this rate; the server checks again against its real rate when it loads the data
+// (gamedata.Fishing.SessionTicks).
+export const SESSION_TICK_HZ = 30;
+
+// Presence and seat keeping, docs/design/phase-4-multiplayer.md section 7.
+const sessionSpec = {
+  // A fight runs only while a PlayerMove arrived this recently. Above a few ticks, below a felt stall.
+  presentLeaseS: inRange(0.2, 2),
+  // After this long without a PlayerMove the player shows as away and may be taken over.
+  awayAfterS: inRange(1, 10),
+  // After this long without any message (Ping included; the client pings every second) the player is lost.
+  lostAfterS: inRange(2, 30),
+  // How long a lost player's seat is kept.
+  reconnectGraceS: inRange(5, 300),
+  // How long a connected player who sends no PlayerMove (hidden tab) keeps their seat.
+  hiddenSeatS: inRange(30, 3600),
+};
+
+function checkSession(session, problems) {
+  if (!checkObject(session, 'fishing.session', sessionSpec, problems)) return;
+  for (const key of Object.keys(sessionSpec)) {
+    const v = session[key];
+    if (!isNum(v)) continue;
+    const ticks = v * SESSION_TICK_HZ;
+    if (Math.abs(ticks - Math.round(ticks)) > 1e-9) {
+      problems.push(`fishing.session.${key}: ${v} s is not a whole number of ticks at ${SESSION_TICK_HZ} Hz`);
+    }
+  }
+  const { presentLeaseS, awayAfterS, lostAfterS } = session;
+  if (isNum(presentLeaseS) && isNum(awayAfterS) && presentLeaseS >= awayAfterS) {
+    problems.push('fishing.session.presentLeaseS: must be below awayAfterS');
+  }
+  if (isNum(awayAfterS) && isNum(lostAfterS) && awayAfterS >= lostAfterS) {
+    problems.push('fishing.session.awayAfterS: must be below lostAfterS');
+  }
+}
+
+// ---- world clock and weather (Phase 6), docs/content/world/day-night-weather.md section 4.
+// Rule numbers below are the ones of that section. Tick checks use SESSION_TICK_HZ; the server checks
+// again against its real rate (gamedata.WorldClock.Ticks, gamedata.Weather.Ticks).
+
+/** Weather states the client can draw; the same set as WeatherKind in packages/game-protocol. */
+export const WEATHER_KINDS = ['clear', 'overcast', 'rain'];
+/** Seconds in a UTC day; weather slots tile the day exactly. */
+const SECONDS_PER_DAY = 86400;
+const TICK_EPS = 1e-9;
+
+/** Problem text when seconds is not a whole number of ticks at SESSION_TICK_HZ, else null. */
+function wholeTicks(seconds) {
+  const ticks = seconds * SESSION_TICK_HZ;
+  return Math.abs(ticks - Math.round(ticks)) > TICK_EPS ? `${seconds} s is not a whole number of ticks at ${SESSION_TICK_HZ} Hz` : null;
+}
+
+function checkWorldClock(clock, problems) {
+  const w = 'fishing.worldClock';
+  const ok = checkObject(clock, w, {
+    // Rule 1.
+    dayLengthS: intIn(120, 7200),
+    originUnixS: (v) => (Number.isSafeInteger(v) ? null : 'must be an integer'),
+    blendS: inRange(5, 600),
+    resyncDriftS: inRange(0, 5, { openLo: true }),
+    periods: SKIP,
+  }, problems);
+  if (!ok) return;
+  // Rule 6.
+  for (const key of ['dayLengthS', 'blendS', 'resyncDriftS']) {
+    if (!isNum(clock[key])) continue;
+    const error = wholeTicks(clock[key]);
+    if (error) problems.push(`${w}.${key}: ${error}`);
+  }
+  const day = Number.isInteger(clock.dayLengthS) ? clock.dayLengthS : null;
+  const blend = isNum(clock.blendS) ? clock.blendS : null;
+  // Rule 2.
+  const fracs = [];
+  checkList(clock.periods, `${w}.periods`, problems, (period, pw) => {
+    checkObject(period, pw, { id: snakeId, nameVi: str, startFrac: (v) => (isNum(v) && v >= 0 && v < 1 ? null : 'must be a number in [0, 1)'), fish: snakeId }, problems);
+    fracs.push({ pw, frac: isNum(period.startFrac) && period.startFrac >= 0 && period.startFrac < 1 ? period.startFrac : null });
+  });
+  if (fracs.length === 0) return;
+  if (fracs[0].frac !== null && fracs[0].frac !== 0) problems.push(`${fracs[0].pw}.startFrac: the first period must start at 0`);
+  fracs.forEach(({ pw, frac }, i) => {
+    if (frac === null) return;
+    const prev = i > 0 ? fracs[i - 1].frac : null;
+    if (i > 0 && prev !== null && !(frac > prev)) problems.push(`${pw}.startFrac: must be above the previous period's startFrac`);
+    if (day !== null) {
+      const ticks = frac * day * SESSION_TICK_HZ;
+      if (Math.abs(ticks - Math.round(ticks)) > TICK_EPS) problems.push(`${pw}.startFrac: starts at ${frac * day} s, not a whole number of ticks at ${SESSION_TICK_HZ} Hz`);
+    }
+    const next = i + 1 < fracs.length ? fracs[i + 1].frac : 1;
+    if (day !== null && blend !== null && next !== null && next > frac && (next - frac) * day < 2 * blend - TICK_EPS) {
+      problems.push(`${pw}: lasts ${((next - frac) * day).toFixed(3)} s, less than twice worldClock.blendS (${blend} s)`);
+    }
+  });
+}
+
+/** True when every state can reach every other one through transitions of positive weight. */
+function irreducible(states) {
+  const ids = states.map((s) => s.id);
+  const reach = (from) => {
+    const seen = new Set([from]);
+    const stack = [from];
+    while (stack.length > 0) {
+      const id = stack.pop();
+      const s = states.find((x) => x.id === id);
+      for (const [to, weight] of Object.entries(isObj(s?.next) ? s.next : {})) {
+        if (isNum(weight) && weight > 0 && ids.includes(to) && !seen.has(to)) {
+          seen.add(to);
+          stack.push(to);
+        }
+      }
+    }
+    return seen;
+  };
+  return ids.every((id) => reach(id).size === ids.length);
+}
+
+function checkWeather(weather, problems) {
+  const w = 'fishing.weather';
+  const ok = checkObject(weather, w, {
+    slotS: (v) => (Number.isInteger(v) && v > 0 && SECONDS_PER_DAY % v === 0 ? null : `must be a whole number of seconds that divides ${SECONDS_PER_DAY}`),
+    blendS: inRange(0, 3600, { openLo: true }),
+    states: SKIP,
+  }, problems);
+  if (!ok) return;
+  // Rule 6.
+  for (const key of ['slotS', 'blendS']) {
+    if (!isNum(weather[key])) continue;
+    const error = wholeTicks(weather[key]);
+    if (error) problems.push(`${w}.${key}: ${error}`);
+  }
+  // Rule 5: a blend must finish well inside its slot.
+  if (isNum(weather.slotS) && isNum(weather.blendS) && weather.slotS < 4 * weather.blendS) problems.push(`${w}.slotS: must be at least 4 times blendS`);
+  const states = [];
+  const ids = checkList(weather.states, `${w}.states`, problems, (state, sw) => {
+    checkObject(state, sw, {
+      id: oneOf(WEATHER_KINDS),
+      nameVi: str,
+      next: SKIP,
+      intensity: (v) => (v === undefined ? null : boundedRange(0, 1, { openLo: true })(v)),
+    }, problems);
+    states.push(state);
+  });
+  states.forEach((state) => {
+    const nw = `${w}.states.${state.id}.next`;
+    if (!isObj(state.next) || Object.keys(state.next).length === 0) {
+      problems.push(`${nw}: must be an object of state id to weight`);
+      return;
+    }
+    let sum = 0;
+    for (const [to, weight] of Object.entries(state.next)) {
+      if (!ids.has(to)) problems.push(`${nw}: ${to} is not a state of the weather`);
+      if (!isNum(weight) || !(weight > 0)) problems.push(`${nw}.${to}: must be a number > 0`);
+      else sum += weight;
+    }
+    if (Math.abs(sum - 1) > TICK_EPS) problems.push(`${nw}: weights sum to ${sum}, not 1`);
+  });
+  if (states.length > 0 && !irreducible(states)) problems.push(`${w}.states: every state must be reachable from every other one`);
+}
+
+export function validateFishing(file) {
+  const problems = [];
+  if (!checkHeader(file, 'fishing', problems)) return problems;
+  for (const key of Object.keys(file)) {
+    if (!['balanceStatus', 'playtestedOn', 'source', 'note', 'simulation', 'cast', 'bite', 'fight', 'input', 'limits', 'fishAi', 'session', 'worldClock', 'weather'].includes(key)) {
+      problems.push(`fishing: unknown key "${key}"`);
+    }
+  }
+  // The fight model was tuned at 60 steps per second; much coarser steps make the line spring unstable.
+  checkObject(file.simulation, 'fishing.simulation', { stepHz: intIn(30, 240) }, problems);
+  // cooldownS is the minimum time between the end of one cast and the start of the next.
+  checkObject(file.cast, 'fishing.cast', { flightS: pos, cooldownS: nonNeg }, problems);
+  checkObject(file.bite, 'fishing.bite', { leadInS: nonNeg, strikeGraceS: nonNeg, settleS: pos }, problems);
+  // How far one ReelInput message may turn the drag, in clicks.
+  checkObject(file.input, 'fishing.input', { maxDragStepsPerMessage: intIn(1, 50) }, problems);
+  // A fight nobody is playing must end: after this long the hook is lost.
+  checkObject(file.limits, 'fishing.limits', { maxFightS: atLeast(60) }, problems);
+  checkSession(file.session, problems);
+  checkWorldClock(file.worldClock, problems);
+  checkWeather(file.weather, problems);
+  if (checkObject(file.fishAi, 'fishing.fishAi', {
+    stepHz: intIn(1, 10),
+    activeRadiusM: inRange(8, 25),
+    maxFishPerBait: intIn(8, 500),
+    landingSettleS: inRange(0, 15),
+    inspectDistM: inRange(0, 2, { openLo: true }),
+    roamTurnEveryS: inRange(1, 60),
+    signs: SKIP,
+  }, problems)) {
+    const signsOk = checkObject(file.fishAi.signs, 'fishing.fishAi.signs', {
+      viewM: inRange(10, 100),
+      // A player also receives signs this close to their own float, however far they cast:
+      // that water is what the float zoom shows.
+      floatViewM: inRange(0, 15),
+      jitterM: inRange(0, 3),
+      normalIntensity: fraction,
+      spookIntensity: fraction,
+      maxSpookSignsPerEvent: intIn(0, 4),
+    }, problems);
+    if (signsOk && isNum(file.fishAi.signs.normalIntensity) && isNum(file.fishAi.signs.spookIntensity) && file.fishAi.signs.normalIntensity >= file.fishAi.signs.spookIntensity) {
+      problems.push('fishing.fishAi.signs.normalIntensity: must be below spookIntensity');
+    }
+  }
+  if (checkObject(file.fight, 'fishing.fight', fightSpec, problems)) {
+    const f = file.fight;
+    if (isNum(f.landStaminaMax) && isNum(f.reviveStamina) && f.reviveStamina <= f.landStaminaMax) {
+      problems.push('fishing.fight.reviveStamina: must be above landStaminaMax');
+    }
+    if (isNum(f.landDistanceM) && isNum(f.minDistanceM) && f.landDistanceM <= f.minDistanceM) {
+      problems.push('fishing.fight.landDistanceM: must be above minDistanceM');
+    }
+    if (isNum(f.maxPhiRad) && f.maxPhiRad >= Math.PI / 2) problems.push('fishing.fight.maxPhiRad: must be below a quarter turn');
+  }
+  if (isObj(file.bite) && isNum(file.bite.strikeGraceS) && file.bite.strikeGraceS > 0.5) {
+    problems.push('fishing.bite.strikeGraceS: must be <= 0.5');
+  }
+  // The float settles for settleS after the take; a grace longer than that could never be used.
+  if (isObj(file.bite) && isNum(file.bite.strikeGraceS) && isNum(file.bite.settleS) && file.bite.strikeGraceS > file.bite.settleS) {
+    problems.push('fishing.bite.strikeGraceS: must not exceed settleS');
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------- progression
+// Weight classes and journal stamps, docs/design/phase-5-journal.md section 2.
+const MAX_STAMP_COUNT = 1_000_000;
+
+const classSpec = {
+  id: snakeId,
+  nameVi: str,
+  nameEn: str,
+  fromFrac: (v) => (isNum(v) && v >= 0 && v < 1 ? null : 'must be a number in [0, 1)'),
+  highlight: bool,
+};
+
+export function validateProgression(file, speciesIds) {
+  const problems = [];
+  if (!checkHeader(file, 'progression', problems)) return problems;
+  for (const key of Object.keys(file)) {
+    if (!['balanceStatus', 'playtestedOn', 'source', 'note', 'weightClasses', 'stamps'].includes(key)) problems.push(`progression: unknown key "${key}"`);
+  }
+  let previous = null;
+  const classIds = checkList(file.weightClasses, 'progression.weightClasses', problems, (c, w) => {
+    checkObject(c, w, classSpec, problems);
+    if (!isNum(c.fromFrac)) return;
+    if (previous === null && c.fromFrac !== 0) problems.push(`${w}.fromFrac: the first class must start at 0`);
+    if (previous !== null && !(c.fromFrac > previous)) problems.push(`${w}.fromFrac: must be above the previous class's fromFrac`);
+    previous = c.fromFrac;
+  }, { min: 2 });
+
+  checkList(file.stamps, 'progression.stamps', problems, (stamp, w) => {
+    checkObject(stamp, w, { id: snakeId, nameVi: str, nameEn: str, when: SKIP }, problems);
+    const when = stamp.when;
+    const ww = `${w}.when`;
+    if (!checkObject(when, ww, { species: SKIP, speciesAll: SKIP, minCount: SKIP, minClass: SKIP }, problems)) return;
+    const hasOne = when.species !== undefined;
+    const hasAll = when.speciesAll !== undefined;
+    if (hasOne === hasAll) problems.push(`${ww}: needs exactly one of species, speciesAll`);
+    if (hasOne && !(typeof when.species === 'string' && speciesIds.has(when.species))) {
+      problems.push(`${ww}.species: unknown species ${JSON.stringify(when.species)}`);
+    }
+    if (hasAll) {
+      if (!Array.isArray(when.speciesAll) || when.speciesAll.length === 0) {
+        problems.push(`${ww}.speciesAll: must be a non-empty list of species ids`);
+      } else {
+        if (new Set(when.speciesAll).size !== when.speciesAll.length) problems.push(`${ww}.speciesAll: has duplicates`);
+        for (const id of when.speciesAll) if (!speciesIds.has(id)) problems.push(`${ww}.speciesAll: unknown species ${JSON.stringify(id)}`);
+      }
+    }
+    if (when.minCount !== undefined) {
+      const error = intIn(1, MAX_STAMP_COUNT)(when.minCount);
+      if (error) problems.push(`${ww}.minCount: ${error}`);
+    }
+    if (when.minClass !== undefined && !classIds.has(when.minClass)) {
+      problems.push(`${ww}.minClass: unknown weight class ${JSON.stringify(when.minClass)}`);
+    }
+  }, { min: 0 });
+  return problems;
+}
+
+/** Whole grams of a species' weight range, rounded the way the server rounds a landed fish. */
+export function speciesRangeG(species) {
+  return [Math.round(species.weightKg[0] * 1000), Math.round(species.weightKg[1] * 1000)];
+}
+
+/**
+ * Index into classes of the class of a fish of weightG grams. Mirrored operation for operation
+ * by gamedata.ClassOf in the server: frac = (w - min) / (max - min), clamped to [0, 1]; the
+ * highest class whose fromFrac <= frac. A species whose range is a single gram is all lowest class.
+ */
+export function classIndexOf(classes, [minG, maxG], weightG) {
+  let frac = 0;
+  if (maxG > minG) frac = Math.min(1, Math.max(0, (weightG - minG) / (maxG - minG)));
+  let index = 0;
+  classes.forEach((c, i) => {
+    if (c.fromFrac <= frac) index = i;
+  });
+  return index;
+}
+
+/** Smallest whole gram that reaches class index ci. Mirrored by gamedata.ClassFloorG. */
+export function classFloorG(classes, rangeG, ci) {
+  const [minG, maxG] = rangeG;
+  if (ci <= 0 || maxG <= minG) return ci <= 0 ? minG : maxG + 1;
+  let w = Math.min(maxG, Math.max(minG, Math.ceil(minG + classes[ci].fromFrac * (maxG - minG))));
+  while (w > minG && classIndexOf(classes, rangeG, w - 1) >= ci) w--;
+  while (w <= maxG && classIndexOf(classes, rangeG, w) < ci) w++;
+  return w;
+}
+
+/** The stamp condition with its defaults filled in. */
+function normalizeWhen(when, classes) {
+  const out = {};
+  if (when.species !== undefined) out.species = when.species;
+  else out.speciesAll = [...when.speciesAll];
+  out.minCount = when.minCount ?? 1;
+  out.minClass = when.minClass ?? classes[0].id;
+  return out;
+}
+
+/**
+ * Snapshot of everything a stamp or a class depends on (design section 2, "only loosened").
+ * Needs valid data.
+ */
+export function progressionLock(data) {
+  const classes = data.progression.weightClasses;
+  const floorsG = {};
+  for (const sp of data.species.species) {
+    const rangeG = speciesRangeG(sp);
+    floorsG[sp.id] = Object.fromEntries(classes.map((c, i) => [c.id, classFloorG(classes, rangeG, i)]));
+  }
+  return {
+    note: 'Generated by node packages/game-data/check.mjs --update-lock. Stamp and class conditions may only be loosened; tightening means editing this file by hand through /decision.',
+    classOrder: classes.map((c) => c.id),
+    floorsG,
+    stamps: Object.fromEntries(data.progression.stamps.map((s) => [s.id, normalizeWhen(s.when, classes)])),
+  };
+}
+
+/**
+ * Problems where the current data is stricter than the lock: a player who earned a stamp or a
+ * class under the locked data would lose it. Needs valid data; the lock is checked for shape.
+ */
+export function checkProgressionLock(lock, data) {
+  if (!isObj(lock) || !Array.isArray(lock.classOrder) || !isObj(lock.floorsG) || !isObj(lock.stamps)) {
+    return ['progression.lock: must have classOrder, floorsG and stamps'];
+  }
+  const problems = [];
+  const now = progressionLock(data);
+  const rank = new Map(now.classOrder.map((id, i) => [id, i]));
+  // Locked classes must all remain, in the same relative order (new ones may be inserted).
+  let last = -1;
+  for (const id of lock.classOrder) {
+    if (!rank.has(id)) {
+      problems.push(`progression.lock: weight class ${id} disappeared`);
+      continue;
+    }
+    if (rank.get(id) < last) problems.push(`progression.lock: weight class ${id} moved; the order of classes must not change`);
+    last = Math.max(last, rank.get(id));
+  }
+  for (const [sp, floors] of Object.entries(lock.floorsG)) {
+    if (!isObj(now.floorsG[sp])) {
+      problems.push(`progression.lock: species ${sp} disappeared`);
+      continue;
+    }
+    for (const [cls, g] of Object.entries(isObj(floors) ? floors : {})) {
+      // The current lowest class is reached by every fish (weights below minG clamp into it), so
+      // its floor, which is just minG, can rise without taking anything from anyone.
+      if (cls === now.classOrder[0]) continue;
+      const current = now.floorsG[sp][cls];
+      if (current === undefined) continue; // reported as a missing class above
+      if (current > g) problems.push(`progression.lock: ${sp} needs ${current} g for ${cls}, more than the locked ${g} g`);
+    }
+  }
+  for (const [id, old] of Object.entries(lock.stamps)) {
+    const cur = now.stamps[id];
+    if (!cur) {
+      problems.push(`progression.lock: stamp ${id} disappeared`);
+      continue;
+    }
+    if (!isObj(old)) continue;
+    // species: X is the same condition as speciesAll: [X]; the species a stamp needs may only shrink.
+    const oldSet = old.species !== undefined ? [old.species] : Array.isArray(old.speciesAll) ? old.speciesAll : [];
+    const curSet = cur.species !== undefined ? [cur.species] : cur.speciesAll;
+    const extra = curSet.filter((s) => !oldSet.includes(s));
+    if (extra.length > 0) {
+      problems.push(`progression.lock: stamp ${id} now needs ${extra.join(', ')}, which the locked condition (${oldSet.join(', ')}) did not; the species of a stamp may only be removed`);
+    }
+    if (isNum(old.minCount) && cur.minCount > old.minCount) problems.push(`progression.lock: stamp ${id} minCount rose from ${old.minCount} to ${cur.minCount}`);
+    if (typeof old.minClass === 'string' && rank.has(old.minClass) && rank.get(cur.minClass) > rank.get(old.minClass)) {
+      problems.push(`progression.lock: stamp ${id} minClass rose from ${old.minClass} to ${cur.minClass}`);
+    }
+  }
+  return problems;
+}
+
+// ---------------------------------------------------------------- all
+export function validateAll(data) {
+  if (!isObj(data)) return ['data: must be an object with species, gear, zones, fishing and progression'];
+  const speciesList = isObj(data.species) && Array.isArray(data.species.species) ? data.species.species : [];
+  const speciesIds = new Set(speciesList.filter(isObj).map((s) => s.id));
+  const cross = [];
+  // A cast must never need more line than the default reel holds.
+  const reels = isObj(data.gear) && Array.isArray(data.gear.reels) ? data.gear.reels.filter(isObj) : [];
+  const reel = reels.find((r) => r.id === data.gear?.defaultLoadout?.reel);
+  const zones = isObj(data.zones) && Array.isArray(data.zones.zones) ? data.zones.zones.filter(isObj) : [];
+  for (const zone of zones) {
+    if (reel && isNum(reel.spoolCapacityM) && Array.isArray(zone.castDistanceM) && isNum(zone.castDistanceM[1]) && zone.castDistanceM[1] >= reel.spoolCapacityM) {
+      cross.push(`zones.${zone.id}.castDistanceM: the longest cast must be shorter than the default reel's spoolCapacityM`);
+    }
+  }
+  // Fish AI cross-references: every species of a zone has distinct surface signs, notices
+  // within the active radius, and every bait says how attractive it is to that species.
+  const speciesById = new Map(speciesList.filter(isObj).map((sp) => [sp.id, sp]));
+  const activeRadiusM = isObj(data.fishing) && isObj(data.fishing.fishAi) ? data.fishing.fishAi.activeRadiusM : undefined;
+  const inspectDistM = isObj(data.fishing) && isObj(data.fishing.fishAi) ? data.fishing.fishAi.inspectDistM : undefined;
+  const baits = isObj(data.gear) && Array.isArray(data.gear.baits) ? data.gear.baits.filter(isObj) : [];
+  for (const zone of zones) {
+    const kinds = new Map();
+    for (const id of Array.isArray(zone.species) ? zone.species : []) {
+      const ai = speciesById.get(id)?.ai;
+      if (!isObj(ai)) continue;
+      const kind = isObj(ai.signs) ? ai.signs.kind : undefined;
+      if (kind !== undefined && kinds.has(kind)) cross.push(`zones.${zone.id}: ${id} and ${kinds.get(kind)} share the surface sign "${kind}"`);
+      if (kind !== undefined) kinds.set(kind, id);
+      if (isNum(activeRadiusM) && isObj(ai.notice) && isNum(ai.notice.radiusM) && ai.notice.radiusM >= activeRadiusM) {
+        cross.push(`species.${id}.ai.notice.radiusM: must be below fishing.fishAi.activeRadiusM`);
+      }
+      // A fish stops inspectDistM short of the bait. A "once" approach sign drawn for a
+      // distance closer than that would never be shown, and `chance` would not mean what it says.
+      const approach = isObj(ai.signs) ? ai.signs.approach : undefined;
+      if (isNum(inspectDistM) && isObj(approach) && approach.mode === 'once' && Array.isArray(approach.distM) && isNum(approach.distM[0]) && approach.distM[0] < inspectDistM) {
+        cross.push(`species.${id}.ai.signs.approach.distM: must start at or beyond fishing.fishAi.inspectDistM`);
+      }
+      for (const bait of baits) {
+        const value = isObj(bait.attraction) ? bait.attraction[id] : undefined;
+        if (!isNum(value) || value < 0 || value > 2) cross.push(`gear.baits.${bait.id}.attraction.${id}: must be a number in [0, 2]`);
+      }
+    }
+  }
+  // Density sets (rules 2 and 4 of docs/content/world/day-night-weather.md section 4): a period
+  // names base or a set some zone defines, and every set some zone defines is used by a period.
+  const periods = isObj(data.fishing) && isObj(data.fishing.worldClock) && Array.isArray(data.fishing.worldClock.periods) ? data.fishing.worldClock.periods.filter(isObj) : [];
+  const sets = new Set(zones.flatMap(densitySetsOf));
+  for (const period of periods) {
+    if (typeof period.fish === 'string' && period.fish !== DENSITY_SET_BASE && !sets.has(period.fish)) {
+      cross.push(`fishing.worldClock.periods.${period.id}.fish: "${period.fish}" is neither ${DENSITY_SET_BASE} nor a density set of any zone (regions[].densityAt)`);
+    }
+  }
+  if (isObj(data.fishing) && isObj(data.fishing.worldClock)) {
+    for (const set of [...sets].sort()) {
+      if (!periods.some((p) => p.fish === set)) cross.push(`zones: density set ${set} is used by no period of fishing.worldClock`);
+    }
+  }
+  // Weight classes split each species' range in whole grams, so the range must span at least two.
+  for (const sp of speciesList.filter(isObj)) {
+    if (Array.isArray(sp.weightKg) && isNum(sp.weightKg[0]) && isNum(sp.weightKg[1])) {
+      const [minG, maxG] = speciesRangeG(sp);
+      if (!(maxG > minG)) cross.push(`species.${sp.id}.weightKg: must span more than one gram for weight classes`);
+    }
+  }
+  return [
+    ...cross,
+    ...validateSpecies(data.species),
+    ...validateGear(data.gear, speciesIds),
+    ...validateZones(data.zones, speciesIds),
+    ...validateFishing(data.fishing),
+    ...validateProgression(data.progression, speciesIds),
+  ];
+}

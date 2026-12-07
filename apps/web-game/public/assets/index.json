@@ -1,0 +1,81 @@
+{
+  "assets": [
+    {
+      "id": "boulder-01",
+      "type": "environments",
+      "status": "checked",
+      "file": "boulder-01.glb",
+      "lods": [
+        "boulder-01.lod1.glb",
+        "boulder-01.lod2.glb"
+      ],
+      "sizeM": [
+        1.272,
+        1.003,
+        1.825
+      ],
+      "triangles": 9798
+    },
+    {
+      "id": "boulder-02",
+      "type": "environments",
+      "status": "checked",
+      "file": "boulder-02.glb",
+      "lods": [
+        "boulder-02.lod1.glb",
+        "boulder-02.lod2.glb"
+      ],
+      "sizeM": [
+        1.36,
+        0.537,
+        0.746
+      ],
+      "triangles": 9800
+    },
+    {
+      "id": "tree-stump-01",
+      "type": "environments",
+      "status": "checked",
+      "file": "tree-stump-01.glb",
+      "lods": [
+        "tree-stump-01.lod1.glb",
+        "tree-stump-01.lod2.glb"
+      ],
+      "sizeM": [
+        1.425,
+        0.57,
+        1.589
+      ],
+      "triangles": 9797
+    },
+    {
+      "id": "fallen-log-01",
+      "type": "environments",
+      "status": "checked",
+      "file": "fallen-log-01.glb",
+      "lods": [
+        "fallen-log-01.lod1.glb",
+        "fallen-log-01.lod2.glb"
+      ],
+      "sizeM": [
+        3.05,
+        0.29,
+        0.277
+      ],
+      "triangles": 9788
+    },
+    {
+      "id": "wooden-bucket-01",
+      "type": "environments",
+      "status": "checked",
+      "file": "wooden-bucket-01.glb",
+      "lods": [],
+      "sizeM": [
+        0.366,
+        0.55,
+        0.342
+      ],
+      "triangles": 2940
+    }
+  ]
+}

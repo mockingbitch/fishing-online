@@ -1,0 +1,182 @@
+# Danh sách asset 3D của Ultimate Fishing Journey. Đây là nguồn sự thật của quy trình asset.
+# Quy tắc: .claude/rules/assets.md. Công cụ: tools/assets/cli.mjs.
+# Trạng thái: draft -> generated -> checked -> approved | rejected.
+# Chỉ người duyệt được đặt `approved`. Công cụ không bao giờ tự đặt `approved`.
+version: 1
+
+# Mô tả phong cách chung. Luôn được ghép vào lời nhắc khi sinh ảnh mẫu hoặc model bằng AI
+# để các asset nhất quán. Phong cách đồ họa CHƯA được chốt (PLAN.md mục 16.1), đây là giả định.
+style: >-
+  Realistic-lite: vật thể tự nhiên ven hồ nước ngọt ôn hòa, tỉ lệ thật, màu trung tính hơi ấm, bề mặt nhám không bóng, không có bóng đổ hay vùng sáng vẽ sẵn trong texture, không chữ, không logo. Chi tiết vừa phải, đọc được hình khối ở khoảng cách camera third-person 5-15 m.
+
+# Ngân sách mặc định, chép từ .claude/rules/assets.md. Các con số là GIẢ ĐỊNH,
+# cần chốt lại sau lát cắt đồ họa của Phase 1.
+budgets:
+  small-prop:
+    # Đồ vật nhỏ
+    triangles: 3000
+    textureSize: 1024
+    fileSizeKB: 500
+    lods: false
+  large-env:
+    # Đồ vật lớn, cụm môi trường
+    triangles: 10000
+    textureSize: 2048
+    fileSizeKB: 1500
+    lods: true
+  fish:
+    # Cá
+    triangles: 8000
+    textureSize: 2048
+    fileSizeKB: 1500
+    lods: true
+
+# Mục tiêu tổng asset tải lúc khởi động, PLAN.md mục 11.1.
+bootstrapBudgetMB: 15
+
+# Tỉ lệ tam giác của LOD1 và LOD2 so với LOD0 (giả định).
+lodRatios: [ 0.5, 0.2 ]
+
+# Dung sai khi so kích thước bao với kích thước khai báo (giả định).
+sizeTolerance: 0.05
+
+providers:
+  polyhaven:
+    api: https://api.polyhaven.com
+    licence: CC0-1.0
+    licenceUrl: https://polyhaven.com/license
+    commercialUse: true
+  ai:
+    # Chưa chọn dịch vụ sinh model. Phải do người dùng chọn (không tự chọn dịch vụ trả phí).
+    service: null
+    apiKeyEnv: ASSET_GEN_API_KEY
+    commercialUse: unknown
+
+# Sai lệch so với .claude/rules/assets.md, áp dụng cho mọi asset do bản quy trình này tạo ra.
+deviations:
+  - rule: Texture nén KTX2
+    actual: Texture WebP (EXT_texture_webp)
+    reason: >-
+      File phải tải được trong Babylon.js bằng @babylonjs/loaders mà không tải bộ giải mã từ CDN; KTX2/Basis cần bộ giải mã WASM. Máy cũng chưa cài toktx/ktx.
+  - rule: Lưới nén Meshopt hoặc Draco
+    actual: Lưới không nén (chỉ gộp đỉnh và giảm lưới)
+    reason: Cùng lý do, bộ giải mã Meshopt/Draco phải tải thêm. Xét lại khi game tự phục vụ bộ giải mã.
+  - rule: Dọn bằng Blender không giao diện
+    actual: Dọn bằng Node (@gltf-transform + meshoptimizer)
+    reason: Máy chưa cài Blender. Pháp tuyến giữ từ nguồn, chỉ tính lại khi nguồn thiếu.
+
+assets:
+  - id: boulder-01
+    type: environments
+    class: large-env
+    description: Tảng đá lớn phong hóa, có địa y, đặt ở bờ hồ.
+    source:
+      provider: polyhaven
+      ref: boulder_01
+      url: https://polyhaven.com/a/boulder_01
+      licence: CC0-1.0
+      fetched: 2026-12-01
+    sizeM: [ 1.27, 1.0, 1.83 ] # x, y (cao), z. Từ kích thước của Poly Haven 1273 x 1831 x 1004 mm (Z là chiều cao).
+    status: checked
+    attempts: 1
+    notes: null
+    visualReview:
+      date: 2026-12-01
+      by: asset-engineer (soát tự động qua ảnh)
+      findings:
+        - Không thấy lưới thủng, mặt lộn hay phần tách rời; không có chữ hay logo.
+        - "Đáy lồi lõm: đá chỉ chạm đất ở vài điểm, bóng đổ tách khỏi thân nên trông lơ lửng. Cần vùi xuống nền khoảng 0,1-0,2 m khi đặt vào cảnh."
+        - "Texture 1024 px trên tảng đá dài 1,8 m: nhìn cận thấy nhòe."
+        - Texture màu có vùng tối sẵn trong các khe nứt (không gỡ, chỉ đánh dấu).
+        - Tỉ lệ hợp lý so với vật chuẩn 1,7 m (cao 1,0 m). LOD2 còn giữ được hình khối.
+
+  - id: boulder-02
+    type: environments
+    class: large-env
+    description: Tảng đá dẹt, thấp, hợp làm chỗ đứng hoặc ngồi câu ở mép nước.
+    source:
+      provider: polyhaven
+      ref: namaqualand_boulder_05
+      url: https://polyhaven.com/a/namaqualand_boulder_05
+      licence: CC0-1.0
+      fetched: 2026-12-01
+    sizeM: [ 1.36, 0.54, 0.75 ] # Poly Haven: 1364 x 749 x 538 mm.
+    status: checked
+    attempts: 1
+    notes: null
+    visualReview:
+      date: 2026-12-01
+      by: asset-engineer (soát tự động qua ảnh)
+      findings:
+        - Không thấy lưới thủng, mặt lộn hay phần tách rời; không có chữ hay logo.
+        - "Mép dưới bị khoét vào, bóng đổ lộ ra dưới thân: cần vùi nhẹ xuống nền khi đặt."
+        - "Màu đá cát vàng của vùng khô hạn, có thể lệch tông so với bờ hồ ôn hòa và với boulder-01: người duyệt quyết định."
+        - Tỉ lệ hợp lý (cao 0,54 m, dài 1,36 m).
+
+  - id: tree-stump-01
+    type: environments
+    class: large-env
+    description: Gốc cây cụt phủ rêu, có phần đất và rễ quanh gốc.
+    source:
+      provider: polyhaven
+      ref: tree_stump_01
+      url: https://polyhaven.com/a/tree_stump_01
+      licence: CC0-1.0
+      fetched: 2026-12-01
+    sizeM: [ 1.43, 0.57, 1.59 ] # Poly Haven: 1426 x 1590 x 573 mm.
+    status: checked
+    attempts: 1
+    notes: null
+    visualReview:
+      date: 2026-12-01
+      by: asset-engineer (soát tự động qua ảnh)
+      findings:
+        - Không thấy lưới thủng hay phần tách rời; không có chữ hay logo.
+        - "Bản quét gồm cả mảng đất và lá mục quanh gốc, đường viền gần vuông nhìn từ trên: mép mảng đất sẽ lộ rõ nếu nền game khác màu. Cần hòa vào địa hình hoặc cắt bỏ phần đất."
+        - "Gốc cây thấp: tổng cao 0,57 m kể cả ụ đất."
+        - Texture ở mức chấp nhận được khi nhìn cận.
+
+  - id: fallen-log-01
+    type: environments
+    class: large-env
+    description: Thân cây khô đổ, dài khoảng 3 m, nằm dọc bờ.
+    source:
+      provider: polyhaven
+      ref: dead_tree_trunk
+      url: https://polyhaven.com/a/dead_tree_trunk
+      licence: CC0-1.0
+      fetched: 2026-12-01
+    sizeM: [ 3.05, 0.29, 0.28 ] # Poly Haven: 3051 x 278 x 290 mm.
+    status: checked
+    attempts: 1
+    notes: null
+    visualReview:
+      date: 2026-12-01
+      by: asset-engineer (soát tự động qua ảnh)
+      findings:
+        - Không thấy lưới thủng, mặt lộn hay phần tách rời; không có chữ hay logo.
+        - "Thân cong: hai đầu và giữa thân không cùng chạm đất, có khe hở dưới thân ở một số đoạn."
+        - "Thân mảnh (đường kính khoảng 0,28 m), giống cành lớn hơn là thân cây đổ: người duyệt xem có đúng ý không."
+        - Có một đường gờ ngang giữa thân, có sẵn trong bản quét gốc.
+
+  - id: wooden-bucket-01
+    type: environments
+    class: small-prop
+    description: Xô gỗ có quai, đặt cạnh chỗ câu để đựng cá hoặc mồi.
+    source:
+      provider: polyhaven
+      ref: wooden_bucket_01
+      url: https://polyhaven.com/a/wooden_bucket_01
+      licence: CC0-1.0
+      fetched: 2026-12-01
+    sizeM: [ 0.37, 0.55, 0.34 ] # Poly Haven: 367 x 342 x 550 mm.
+    status: checked
+    attempts: 1
+    notes: null
+    visualReview:
+      date: 2026-12-01
+      by: asset-engineer (soát tự động qua ảnh)
+      findings:
+        - Không thấy lưới thủng, mặt lộn hay phần tách rời; không có chữ hay logo; quai và đai sắt còn nguyên sau khi giảm lưới.
+        - Tỉ lệ hợp lý (cao 0,55 m kể cả quai).
+        - "Kiểu xô gỗ đai sắt cổ, có thể lệch phong cách nếu bối cảnh game là hiện đại: người duyệt quyết định."

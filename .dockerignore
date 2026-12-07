@@ -1,0 +1,7 @@
+# The only image built from this context is the server; it needs
+# services/server and packages/game-data/data and nothing else.
+*
+!services/server
+services/server/bin
+services/server/README.md
+!packages/game-data/data

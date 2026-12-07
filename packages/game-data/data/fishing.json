@@ -1,0 +1,140 @@
+{
+  "balanceStatus": "assumed",
+  "source": "prototypes/feel/src/config.ts (fightTuning, session) and constants in prototypes/feel/src/sim/{fight,bite}.ts, 2026-12-02. Not playtested. strikeGraceS, cast.cooldownS, input and limits are new and did not come from the prototype.",
+  "note": "session (2026-12-03, docs/design/phase-4-multiplayer.md section 7): presentLeaseS, awayAfterS and lostAfterS are assumed; reconnectGraceS and hiddenSeatS were set by the user on 2026-12-03 (decisions (a) and (f)), not playtested. Every session duration must be a whole number of server ticks. worldClock and weather (2026-12-03, docs/content/world/day-night-weather.md v2.1 section 4) are assumed; every clock duration and period start must be a whole number of server ticks, and weather.slotS must divide a UTC day.",
+  "simulation": {
+    "stepHz": 60
+  },
+  "cast": {
+    "flightS": 0.9,
+    "cooldownS": 1
+  },
+  "bite": {
+    "leadInS": 0.3,
+    "strikeGraceS": 0.1,
+    "settleS": 0.4
+  },
+  "fight": {
+    "slackTensionN": 2,
+    "landDistanceM": 2.2,
+    "minDistanceM": 1,
+    "landStaminaMax": 0.12,
+    "reviveStamina": 0.3,
+    "staminaFloor": 0.15,
+    "exhaustedMult": 0.08,
+    "effortDrain": 0.3,
+    "tensionDrain": 1.4,
+    "recoverPerS": 0.03,
+    "waterDragPerKg": 4,
+    "waterDragBase": 1,
+    "addedMassFactor": 1.3,
+    "addedMassBase": 0.2,
+    "boltCooldownS": 3,
+    "lateralSpeedMs": 1.6,
+    "maxPhiRad": 0.85,
+    "hookSetTensionN": 8,
+    "hookSetMaxForceFraction": 0.35,
+    "hookGraceS": 1.5,
+    "slackDecay": 2,
+    "tellMult": 0.3,
+    "hookSetMarginM": 0.5,
+    "tellCooldownMarginS": 0.1,
+    "lateralMinRadiusM": 3
+  },
+  "input": {
+    "maxDragStepsPerMessage": 5
+  },
+  "limits": {
+    "maxFightS": 600
+  },
+  "session": {
+    "presentLeaseS": 0.5,
+    "awayAfterS": 3,
+    "lostAfterS": 5,
+    "reconnectGraceS": 20,
+    "hiddenSeatS": 300
+  },
+  "fishAi": {
+    "stepHz": 2,
+    "activeRadiusM": 14,
+    "maxFishPerBait": 40,
+    "landingSettleS": 6,
+    "inspectDistM": 0.6,
+    "roamTurnEveryS": 8,
+    "signs": {
+      "viewM": 20,
+      "jitterM": 0.5,
+      "normalIntensity": 0.6,
+      "spookIntensity": 1.0,
+      "maxSpookSignsPerEvent": 2,
+      "floatViewM": 6
+    }
+  },
+  "worldClock": {
+    "dayLengthS": 2400,
+    "originUnixS": 0,
+    "blendS": 120,
+    "resyncDriftS": 0.5,
+    "periods": [
+      {
+        "id": "dawn",
+        "nameVi": "Bình minh",
+        "startFrac": 0.0,
+        "fish": "twilight"
+      },
+      {
+        "id": "day",
+        "nameVi": "Ban ngày",
+        "startFrac": 0.15,
+        "fish": "base"
+      },
+      {
+        "id": "dusk",
+        "nameVi": "Chạng vạng",
+        "startFrac": 0.55,
+        "fish": "twilight"
+      },
+      {
+        "id": "night",
+        "nameVi": "Ban đêm",
+        "startFrac": 0.7,
+        "fish": "night"
+      }
+    ]
+  },
+  "weather": {
+    "slotS": 600,
+    "blendS": 90,
+    "states": [
+      {
+        "id": "clear",
+        "nameVi": "Trời quang",
+        "next": {
+          "clear": 0.6,
+          "overcast": 0.4
+        }
+      },
+      {
+        "id": "overcast",
+        "nameVi": "Âm u",
+        "next": {
+          "clear": 0.35,
+          "overcast": 0.4,
+          "rain": 0.25
+        }
+      },
+      {
+        "id": "rain",
+        "nameVi": "Mưa",
+        "next": {
+          "overcast": 0.7,
+          "rain": 0.3
+        },
+        "intensity": [
+          0.3,
+          1.0
+        ]
+      }
+    ]
+  }
+}

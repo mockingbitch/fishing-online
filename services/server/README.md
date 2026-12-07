@@ -1,0 +1,356 @@
+# Server (Go)
+
+Backend duy nhất của Ultimate Fishing Journey: một process, một binary. Ở Phase 3 server có ba endpoint kiểm tra, quản lý schema database, và endpoint realtime `/ws`: mỗi khu vực một session chạy vòng tick 30 Hz, quyết định vị trí của mọi người chơi, cá trong hồ (Fish AI: cá ở đâu, con nào tới mồi, khi nào cắn, dấu hiệu trên mặt nước) và toàn bộ việc câu cá (ném, giật, fight, kết quả).
+
+Chưa có: đăng nhập, lưu session, vị trí hay cá bắt được vào database (bảng `game_sessions` và `catch_records` chưa được ghi; việc đó thuộc Phase 4), kết nối lại (reconnect), ghép phòng.
+
+## Chạy
+
+Yêu cầu: Go 1.27 trở lên, Docker với Compose v2. Các lệnh dưới đây chạy từ thư mục gốc của repo.
+
+```bash
+docker compose up -d db          # PostgreSQL 18, cổng host 5433
+export DATABASE_URL='postgres://ufj:ufj_dev_password@127.0.0.1:5433/ufj?sslmode=disable'
+cd services/server
+go run ./cmd/server              # lắng nghe ở :8080
+```
+
+Server đọc dữ liệu game từ `GAME_DATA_DIR`. Giá trị mặc định `../../packages/game-data/data` chỉ đúng khi chạy từ `services/server` (như lệnh trên và `make server`); chạy từ thư mục khác thì phải đặt biến này.
+
+Server không tự đọc file `.env`. Nếu dùng `.env` ở thư mục gốc (chép từ `.env.example`), nạp vào shell trước: `set -a; . ./.env; set +a`.
+
+Khi khởi động, server nạp và kiểm tra dữ liệu game, chạy migration rồi mới mở cổng. Thiếu file dữ liệu, dữ liệu sai, `WS_ALLOWED_ORIGINS` sai định dạng, database không kết nối được hoặc migration lỗi thì process thoát với mã 1 kèm thông báo nêu rõ chỗ sai. Sau khi đã chạy, database mất kết nối không làm server dừng: `/readyz` trả 503 cho đến khi database trở lại.
+
+Dừng bằng Ctrl+C hoặc SIGTERM: các session dừng tick, mọi kết nối WebSocket được đóng với mã 1001, rồi server chờ các request và kết nối đang đóng tối đa 10 giây.
+
+Chạy cả server trong container: **hiện chưa chạy được.** `Dockerfile` build với context `services/server` nên image không chứa `packages/game-data/data`, server sẽ thoát lúc khởi động vì thiếu dữ liệu game. Cần đổi build context sang thư mục gốc và chép dữ liệu game vào image (chưa làm).
+
+## Biến môi trường
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `DATABASE_URL` | không có, bắt buộc | URL PostgreSQL, scheme `postgres://` |
+| `SERVER_ADDR` | `:8080` | Địa chỉ lắng nghe HTTP |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_FORMAT` | `text` | `text` hoặc `json` |
+| `GAME_DATA_DIR` | `../../packages/game-data/data` | Thư mục chứa `zones.json`. Đường dẫn tương đối tính từ thư mục đang chạy server |
+| `DATABASE_OPTIONAL` | tắt | **Chỉ dùng khi phát triển.** Đặt `1` hoặc `true` thì server vẫn khởi động khi không có server database nào trả lời (database trả lời mà sai thì vẫn thoát): ghi một dòng WARNING, phục vụ `/ws` và gameplay bình thường, `/readyz` trả 503 với `"db":"not_migrated"` cho đến khi khởi động lại (kể cả khi database trở lại sau đó, vì schema chưa hề được kiểm tra), không chạy migration và không lưu gì. Không đặt (hoặc `0`, `false`) thì hành vi như cũ: thoát mã 1. `DATABASE_URL` vẫn bắt buộc và phải đúng cú pháp |
+| `WS_MAX_CONNS_PER_IP` | `16` | Số kết nối `/ws` tối đa từ một địa chỉ (1–1024). Mặc định đủ cho hai hồ đầy tab trên máy dev, nơi mọi tab đi qua proxy Vite và đều đến từ `127.0.0.1` |
+| `WS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Danh sách origin của trình duyệt được mở `/ws`, cách nhau bằng dấu phẩy, dạng `http(s)://host[:port]`. Không hỗ trợ ký tự đại diện |
+
+`docker-compose.yml` đọc thêm `POSTGRES_USER` (`ufj`), `POSTGRES_PASSWORD` (`ufj_dev_password`), `POSTGRES_DB` (`ufj`), `POSTGRES_PORT` (`5433`) và `SERVER_PORT` (`8080`). Các giá trị mặc định chỉ dành cho máy phát triển.
+
+## Endpoint
+
+Trừ `/ws`, mọi phản hồi là JSON (`Content-Type: application/json; charset=utf-8`).
+
+| Request | Phản hồi |
+|---|---|
+| `GET /healthz` | 200 `{"status":"ok"}`. Process đang chạy; không chạm database. |
+| `GET /readyz` | 200 `{"status":"ok","db":"ok"}` khi PostgreSQL trả lời ping trong 2 giây. 503 `{"status":"unavailable","db":"unreachable"}` hoặc `"db":"timeout"` nếu không. Với `DATABASE_OPTIONAL` và khởi động không có database: luôn 503 `"db":"not_migrated"`. Lỗi chi tiết chỉ nằm trong log. |
+| `GET /api/v1/version` | 200 `{"version":"0.0.0","phase":"3","goVersion":"go1.27.3"}` |
+| `GET /ws` | Nâng cấp lên WebSocket (101). Xem mục "Realtime" bên dưới. Lỗi bắt tay trả về dạng văn bản: 426 nếu không phải yêu cầu nâng cấp, 403 nếu origin không được phép, 429 nếu địa chỉ này đã dùng hết số kết nối của nó, 503 nếu server đã đủ số kết nối hoặc đang tắt |
+| Đường dẫn khác | 404 `{"error":"not_found"}` |
+| Sai method | 405 `{"error":"method_not_allowed"}`, header `Allow: GET, HEAD` |
+
+Server không bật CORS. Dev server của web client proxy `/healthz`, `/readyz`, `/api` và `/ws` sang `http://localhost:8080`.
+
+## Realtime: `GET /ws`
+
+Hợp đồng message nằm ở `packages/game-protocol/proto/ufj/v1/game.proto`. Mỗi frame WebSocket **nhị phân** chứa đúng một `ClientMessage` (client gửi) hoặc `ServerMessage` (server gửi). Không nén. Thư viện: `github.com/coder/websocket` (còn được bảo trì, không kéo thêm dependency, mọi thao tác đọc ghi nhận `context`).
+
+### Luồng của một kết nối
+
+1. Client mở `/ws` rồi gửi `JoinSession{protocol_version, display_name, zone_id}`.
+2. Server trả `Welcome` (id người chơi, tick rate, sức chứa, trạng thái của chính mình, danh sách người trong session kể cả mình). Người khác trong session nhận `PlayerJoined`.
+3. Mỗi tick client gửi một `PlayerMove` có `seq` tăng dần từ 1. Mỗi tick server gửi một `WorldSnapshot` chứa trạng thái mọi người chơi; `last_input_seq` là `seq` lớn nhất server đã áp dụng cho người đó.
+4. `Ping` được trả bằng `Pong` kèm `server_tick` hiện tại.
+5. `LeaveSession`, đóng kết nối hoặc mất kết nối: người chơi bị gỡ khỏi session ngay, người khác nhận `PlayerLeft`. Không có kết nối lại: vào lại là một người chơi mới với id mới.
+
+### Quy tắc phía server
+
+| Tình huống | Hành vi |
+|---|---|
+| Message trước khi join thành công, không phải `JoinSession` | Bỏ qua (vẫn tính vào giới hạn tần suất). Kết nối chưa join sau 10 giây thì bị đóng, mã 4001 |
+| `JoinSession` bị từ chối | Server gửi `JoinRejected{reason}` rồi đóng kết nối, mã 4000. Muốn thử lại thì mở kết nối mới |
+| `JoinSession` lần thứ hai sau khi đã join | Bỏ qua |
+| Thứ tự kiểm tra khi join | Phiên bản protocol (phải bằng `PROTOCOL_VERSION_V1`), khu vực có trong dữ liệu game, tên hiển thị, session còn chỗ (`maxPlayers` của khu vực) |
+| Tên hiển thị | Xem mục "Tên hiển thị" bên dưới |
+| Frame không giải mã được thành `ClientMessage`, hoặc frame văn bản | Đóng kết nối, mã 1007 |
+| Frame lớn hơn 1024 byte | Đóng kết nối, mã 1009 |
+| Gửi quá nhanh | Token bucket trên mọi message của kết nối: 60 message/giây, dồn tối đa 120. Vượt thì đóng kết nối, mã 1008 |
+| Không có hoạt động trong 30 giây sau khi join | Đóng kết nối, mã 4003. **Chỉ `PlayerMove`, `Ping` và bốn message câu cá (`CastRequest`, `StrikeRequest`, `ReelInput`, `RetrieveRequest`) được tính là hoạt động.** Message rỗng, message không rõ loại hay `JoinSession` lặp lại không giữ được chỗ |
+| Client đọc chậm | Mỗi kết nối có hàng đợi gửi 64 frame (khoảng 2 giây snapshot). Hàng đợi đầy thì người chơi bị gỡ khỏi session và kết nối bị đóng, mã 4002. Mỗi lần ghi ra socket có hạn 5 giây |
+| `LeaveSession` | Đóng kết nối, mã 1000 |
+| Server tắt | Đóng kết nối, mã 1001 |
+| Origin | Request không có header `Origin` (không phải trình duyệt) được chấp nhận. Có `Origin` thì phải trùng host của request hoặc nằm trong `WS_ALLOWED_ORIGINS`, không thì 403 |
+| Số kết nối toàn server | Tối đa 128 kết nối `/ws` cùng lúc, kể cả chưa join; vượt thì 503 |
+| Số kết nối theo địa chỉ | Tối đa `WS_MAX_CONNS_PER_IP` (16) kết nối từ một địa chỉ, trong đó tối đa 8 kết nối chưa join; vượt thì 429. Địa chỉ là địa chỉ TCP của bên kết nối: nguyên địa chỉ với IPv4, tiền tố /64 với IPv6. Header `X-Forwarded-For`, `X-Real-IP`, `Forwarded` **không** được tin |
+
+Các giới hạn trên là hằng số trong `internal/wsapi/config.go` và `internal/session/config.go`.
+
+### Tên hiển thị
+
+Server xử lý theo thứ tự:
+
+1. Phải là UTF-8 hợp lệ.
+2. Chuẩn hóa về Unicode NFC (bằng `golang.org/x/text`, vốn đã có trong module), rồi cắt khoảng trắng hai đầu. Tên gửi lại cho mọi người là tên đã chuẩn hóa.
+3. Dài 1–20 code point.
+4. Mọi ký tự phải in được (`unicode.IsPrint`): chữ, dấu kết hợp, số, dấu câu, ký hiệu, dấu cách ASCII. Từ chối ký tự điều khiển, ký tự định dạng (zero-width, bidi), khoảng trắng không phải ASCII, private-use, chưa gán.
+5. Từ chối ký tự "in được" nhưng không vẽ ra gì: variation selector, nhóm default-ignorable của Unicode (Hangul filler U+115F, U+1160, U+3164, U+FFA0; U+034F; ...), và chữ nổi trống U+2800.
+6. Phải có ít nhất một chữ cái hoặc chữ số.
+7. Không được bắt đầu bằng dấu kết hợp; không quá 3 dấu kết hợp liền nhau (tiếng Việt dạng NFD cần nhiều nhất 2).
+
+Tên được trùng nhau. Các ký tự như `<` và `>` hợp lệ (`<img src=x>` là một tên hợp lệ), nên **client phải luôn hiển thị tên dưới dạng văn bản thuần, không bao giờ chèn như HTML**. Luật này thu hẹp chứ không loại bỏ được tên giả dạng: Unicode còn nhiều chữ trông giống nhau.
+
+### Di chuyển
+
+- Server giữ vị trí bằng `float64` và áp dụng đúng quy tắc của `packages/game-data/movement.mjs` (bản Go ở `internal/world`). Test phát lại toàn bộ `packages/game-data/testdata/movement-vectors.json` và đòi kết quả trùng từng bit.
+- Mỗi tick, mỗi người chơi tiêu thụ **nhiều nhất một** `PlayerMove` đang chờ, theo thứ tự `seq`, cho đúng một tick thời gian. Không có input chờ thì người chơi đứng yên trong tick đó. Gửi dồn nhiều input không làm đi nhanh hơn.
+- `PlayerMove` có `seq` không lớn hơn `seq` đã nhận trước đó bị bỏ qua (trùng lặp, đến muộn, phát lại).
+- Hàng đợi input của mỗi người chơi là một jitter buffer:
+  - **Trần cứng 10 input** (`InputQueueLen`). Đầy thì input cũ nhất bị bỏ.
+  - **Độ sâu mục tiêu 2** (`InputTargetDepth`): sau khi tick đã lấy input của nó, còn tối đa 2 input chờ là bình thường. Mỗi input chờ là một tick độ trễ, tức nhiều nhất 67 ms; đổi lại một input đến muộn tới 2 tick không làm người chơi khựng.
+  - **Xả sau 15 tick** (`InputDrainAfterTicks`, nửa giây): nếu hàng đợi sâu hơn mục tiêu suốt 15 tick liên tiếp, các input cũ nhất bị bỏ cho đến khi còn đúng mục tiêu. 15 lớn hơn trần cứng 10, nên một đợt input chỉ đơn giản là đến sớm sẽ tự cạn trước khi bị xả; cái còn lại sau 15 tick là độ trễ thật.
+  - Input bị bỏ không bao giờ được áp dụng (không làm đi nhanh hơn), và `last_input_seq` nhảy qua chúng. Client phải chịu được khoảng nhảy này và không tự "xả" bằng cách ngừng gửi.
+- Cờ `moving` và `running` chỉ để hiển thị. Ở tick không có input, vị trí không đổi nhưng hai cờ giữ giá trị cũ thêm 3 tick (`MovingHoldTicks`, 100 ms) rồi mới về `false`, để jitter không làm nháy animation của người khác. Dừng thật (input hướng 0) thì cờ tắt ngay tick đó.
+- `dir_x`, `dir_z`, `yaw` trên đường truyền là `float32`; server mở rộng nguyên giá trị sang `float64` rồi tính. `x`, `z`, `yaw` trong snapshot là giá trị `float64` của server làm tròn về `float32`.
+
+### Cá trong hồ (Fish AI)
+
+Thiết kế: `docs/content/fish-ai/phase-3-fish-ai.md` (v3). Code: `internal/fish` (thuần, không mạng, không đồng hồ), do session lái. Mọi con số nằm trong `packages/game-data` (`zones[].features`, `zones[].habitats`, `species[].ai`, `fishing.fishAi`).
+
+**Mô hình.** Xa mồi không có con cá nào, chỉ có mật độ theo habitat (bến câu, trước bãi sậy, mép nông, thềm dốc, nước sâu). Khi phao chạm nước, cá thể được lấy mẫu trong đĩa bán kính `activeRadiusM` (14 m) quanh phao, rồi tiếp tục bơi vào qua mép đĩa; cá ra khỏi mọi đĩa thì bị xóa. Một con cá đang lang thang ở gần một mồi đã lắng (`landingSettleS`, 6 giây) có thể để ý, bơi tới, xem xét, rồi ăn hoặc bỏ đi. Cá là của chung cả session: hai người ném sát nhau chia nhau cùng đàn cá.
+
+**Nhịp.** Fish AI chạy `fishAi.stepHz` lần mỗi giây (2), tức mỗi 15 tick một bước, trong goroutine của session. Server từ chối khởi động nếu tần số tick không chia hết cho `stepHz`.
+
+**Mồi nằm trong hồ khi nào.** Từ tick phao chạm nước (`CASTING` sang `WAITING`) đến tick lượt ném kết thúc hoặc cá mắc câu. Angler không còn tự rút thời gian chờ hay loài cá: nó chờ ở `WAITING` cho đến khi Fish AI báo một con cá đã ăn mồi (loài và cân nặng của **con cá đó**), và từ đó mọi thứ như Phase 2 (tín hiệu phao, luật giật, fight, kết quả).
+
+**Làm cá chạy.**
+
+- Phao rơi: xóa cá đang lang thang trong `spook.splashRadiusM` của loài nó (chép 4 m, trắm 6 m, rô phi 0). Cá đã khóa vào một mồi, của bất kỳ ai, không bị ảnh hưởng.
+- Một cú cắn kết thúc (giật trúng, sớm, muộn, thu cần giữa lúc cắn, mất mồi): xóa cá đang lang thang và cá đang tới **chính mồi đó** trong `spook.strikeRadiusM` (chép 8 m, trắm 12 m). Cá đang tới, đang xem hoặc đang ăn mồi của **người khác** không bị đụng tới.
+- Thu cần hoặc giật khi chưa có cắn, trận kéo cá, người chơi rời session: không ảnh hưởng tới cá của ai khác. Một cú cắn đã bắt đầu thì không hành động nào của người khác đổi được nó.
+
+**Dấu hiệu mặt nước: `SurfaceSign{x, z, kind, intensity, tick}`.**
+
+- Ba kiểu, mỗi loài một kiểu: `KIND_DIMPLES` (rô phi), `KIND_BUBBLES` (chép), `KIND_SWIRL` (trắm). Cá bị dọa chạy luôn cho một `KIND_SWIRL` với `intensity` 1,0; dấu hiệu thường có `intensity` 0,6.
+- **Một người chơi nhận một dấu hiệu khi** nó cách chỗ họ đứng dưới `signs.viewM` (hiện 20 m), **hoặc** họ đang có phao trên mặt nước và dấu hiệu cách **phao của chính họ** dưới `signs.floatViewM` (hiện 6 m). Phao của người khác không bao giờ được tính. "Phao trên mặt nước" là từ lúc phao chạm nước đến hết tick lượt ném kết thúc (kể cả trong fight; không tính lúc phao đang bay), nên người ném xa vẫn thấy vệt bọt tiến về phao mình và vòng xoáy khi cá bỏ chạy lúc cú cắn kết thúc. Mỗi dấu hiệu đến một người nhiều nhất một lần. Ai không thỏa điều nào thì không nhận gì.
+- Trong một tick: `BiteSignal`/`FishingResult`, rồi các `SurfaceSign`, rồi `WorldSnapshot`. `tick` của dấu hiệu là tick của snapshot đó.
+- Xa mọi mồi, dấu hiệu là thống kê theo mật độ (cho biết loài nào hay ở vùng đó). Trong đĩa của một mồi, dấu hiệu đến từ cá thật: chép để lại vệt bọt mỗi 3–5 giây khi đang tới mồi, trắm và rô phi cho một dấu hiệu khi tới gần.
+- **Dấu hiệu gần mồi lộ loài cá trước khi phao động, và đó là chủ đích** ("đọc nước"). Nó cũng là thứ bot đọc được: bot thu cần khi thấy dấu hiệu của loài không muốn, mất thời gian ném lại cộng 6 giây lắng. Ghi nhận là nợ bot.
+- Client không bao giờ nhận: habitat của một điểm, số cá, trạng thái cá, con cá nào gây ra dấu hiệu.
+
+**Giới hạn công việc.** Mỗi mồi tối đa `maxFishPerBait` (40) cá thể trong đĩa và cả hồ tối đa 40 × số mồi; mỗi bước AI tối đa 64 ứng viên dấu hiệu nền cho mỗi loài và 64 dấu hiệu, mỗi tick tối đa 96 dấu hiệu gửi đi. Ba con số 64/64/96 là hằng trong Go có chủ đích: chúng chặn khối lượng việc của server, cao hơn nhiều so với mức dữ liệu hợp lệ sinh ra, không phải số cân bằng. Phần bị cắt được đếm và hiện trong dòng `tick stats` (mức debug): `pond_cap_hits_total`, `pond_total_cap_hits_total`, `pond_signs_cut_total`, `signs_cut_total`.
+
+**Hai phao trùng đúng một điểm.** Hai đĩa trùng nhau chỉ nhận dòng cá vào một lần (tính cho phao rơi trước), nên số cá quanh đó vẫn bằng mật độ của một đĩa; con cá để ý tới các mồi cách đều nhau thì chọn mồi theo id của nó, nên các phao chia nhau cú cắn thay vì phao rơi trước được hết.
+
+**Bộ dữ liệu "cắn nhanh" cho test.** `internal/gamedata/gamedatatest` ghi một thư mục dữ liệu trong đó rô phi cắn sau vài giây ở mọi chỗ (một habitat duy nhất, không thời gian lắng). Test đầu-cuối dùng nó; server không có công tắc ẩn nào để ép cắn nhanh.
+
+**Phần còn thiếu và điểm đã biết.**
+
+- Thời gian chờ thật ở hồ: trung vị khoảng 16 giây ở bến câu, 24–48 giây ở chỗ khác; ở vùng nước sâu khoảng 3 % lượt ném không có cú cắn nào trong 3 phút.
+- Cá không có trí nhớ: con vừa chê mồi có thể quay lại ngay.
+- Cá mắc câu bị xóa khỏi hồ ngay khi cú cắn kết thúc; trận kéo cá không ảnh hưởng gì tới hồ.
+- Khoảng cách tới bờ dùng công thức theo tia từ tâm hồ như thiết kế định nghĩa, không phải khoảng cách vuông góc; hai số lệch nhau nhiều nhất khoảng 8 % (0,5 m ở cách bờ 8 m).
+- Các con số của thiết kế là giả định; bài đo tự động (`go test ./internal/fish -run TestMeasurements -v`, không `-race`; `make test` chạy nó sau lượt `-race`) là phép đo đầu tiên trên bản cài đặt thật. Lượt mặc định mất một đến hai phút tùy máy và tải; nó gồm cả T12 (ném lại không nhanh hơn để yên quá 1–2 %; ngưỡng là 5 %) và T34 trên 50 000 hồ mỗi vế; chỉ T11c cần `-fish.full` (thêm khoảng một phút). `-fish.seed=N` dịch seed của T12 và T33–T35 để xem kết quả phụ thuộc seed tới đâu. Mục tiêu chưa đạt được liệt kê trong `knownGaps` của file test và hiện thành dòng SKIP.
+- Chưa có playtest.
+
+### Câu cá
+
+Mô hình câu cá nằm ở `internal/fishing` (thuần, không mạng, không đồng hồ). Session chỉ lái nó: mỗi người chơi có một `fishing.Angler` từ lúc join đến lúc rời. Client chỉ gửi ý định; mọi thứ client hiển thị đến từ `FishingState`, `BiteSignal` và `FishingResult`.
+
+**Lệnh của client.** Cả bốn có hiệu lực ở tick kế tiếp. Các message đến trong cùng một tick được gộp và áp dụng theo thứ tự cố định mô tả bên dưới, không theo thứ tự đến.
+
+| Message | Tác dụng |
+|---|---|
+| `CastRequest{yaw, power}` | Ném từ vị trí hiện tại của người chơi theo hướng `yaw`; `power` 0..1 (server kẹp) ánh xạ vào `castDistanceM` của khu vực. Bị từ chối thì chỉ người gửi nhận `CastRejected` |
+| `StrikeRequest` | Giật. Xét theo đồng hồ server tại tick áp dụng. Không có cá ở mồi thì kết thúc lượt ném (`RETRIEVED`). Bỏ qua khi đang fight. Nếu `StrikeRequest` và `RetrieveRequest` cùng được áp dụng trong một tick khi cá đang cắn thì lệnh giật được xét, lệnh thu dây bị bỏ |
+| `ReelInput{reeling, drag_steps}` | Ghi nhớ cờ quay máy; vặn drag `drag_steps` nấc (kẹp ±`input.maxDragStepsPerMessage` nấc mỗi message, hiện là 5; drag kẹp trong `[0, maxDragN]`). Bỏ qua khi không câu. Cờ quay máy tự tắt khi lượt ném kết thúc; mức drag thì được giữ |
+| `RetrieveRequest` | Thu dây, dừng câu (`RETRIEVED`). Bỏ qua khi đang fight |
+
+**Lý do `CastRejected`,** kiểm tra theo đúng thứ tự này:
+
+1. `ALREADY_FISHING`: người chơi đang có lượt ném.
+2. `TOO_SOON`: lượt ném trước vừa kết thúc chưa đủ `cast.cooldownS` (hiện 1 giây, làm tròn lên theo tick). Nếu kết quả phát ở tick R thì tick đầu tiên chấp nhận lệnh ném mới là R + 30. Lượt ném đầu tiên sau khi join không bị chờ. Client thấy lý do này thì gửi lại sau.
+3. `MOVING`: tick trước đó vị trí người chơi có thay đổi, **hoặc** trong hàng đợi input còn một `PlayerMove` có hướng khác 0 (sau khi kẹp). Cờ `moving` trong snapshot không được dùng cho việc này vì nó còn giữ thêm 3 tick sau khi dừng. Hệ quả cho client: dừng lại, đợi server xác nhận đã dừng rồi mới gửi `CastRequest`; và không gửi `PlayerMove` có hướng trong cùng tick với `CastRequest`.
+4. `INVALID_INPUT`: `yaw` hoặc `power` không phải số hữu hạn.
+5. `TARGET_NOT_WATER`: điểm rơi của phao không nằm trên mặt nước.
+
+**Nhiều message câu cá trong cùng một tick được gộp, không bị bỏ.** Việc xử lý mỗi tick là hằng số dù kết nối gửi một hay một trăm message:
+
+- `ReelInput`: cờ `reeling` **cuối cùng** của tick thắng; `drag_steps` của từng message được kẹp về ±`input.maxDragStepsPerMessage` (5 nấc) rồi **cộng lại**, và tổng lại bị kẹp về ±5 nấc. Vậy một tick vặn drag nhiều nhất 5 nấc, tức 10 N với máy câu hiện tại, và một message vượt khoảng cho cùng kết quả dù đi chung tick với message khác hay không.
+- `ReelInput` đi cùng tick với `CastRequest` được áp dụng cho lượt ném mới nếu lệnh ném được chấp nhận, giống hệt như khi nó đến muộn hơn một tick.
+- `StrikeRequest`, `RetrieveRequest`: ghi nhận là "đã yêu cầu trong tick này". Không message nào đi kèm làm mất được lệnh giật.
+- `CastRequest`: nhiều lệnh trong một tick là một lệnh (lấy lệnh cuối), và chỉ có một câu trả lời.
+- Thứ tự áp dụng cố định, không phụ thuộc thứ tự đến trong tick: quay máy và drag, rồi giật và thu dây, cuối cùng là ném. Giật và thu dây nói về lượt ném đã có từ trước tick này; lệnh ném của cùng tick bắt đầu sau chúng. Hệ quả: `CastRequest` + `StrikeRequest` (hoặc `RetrieveRequest`) trong cùng tick khi đang rảnh thì lượt ném mới được giữ; khi đang câu thì lượt cũ kết thúc và lệnh ném bị từ chối `ALREADY_FISHING`.
+- `FishingState.reeling` cho biết server đang tin gì; client thấy khác với trạng thái của mình thì gửi lại.
+
+**Trong một tick,** với từng người chơi theo thứ tự: áp dụng message câu cá, tiêu một input di chuyển, rồi `Angler.Tick()` đúng một lần. Message gửi ra theo thứ tự cố định: `CastRejected` (chỉ cho người gửi), rồi mọi `BiteSignal` và `FishingResult` của tick, cuối cùng là một `WorldSnapshot`. Nhờ vậy khi đọc một snapshot, client đã nhận sự kiện giải thích thay đổi trong đó.
+
+**Các mốc mà client thấy:**
+
+| Lúc | Trên đường truyền |
+|---|---|
+| Tick chấp nhận lệnh ném | Snapshot của tick đó có `FishingState` `CASTING`, `phase_ticks = 1` |
+| Phao chạm nước | `WAITING`, `phase_ticks = 0`; đến sau `cast.flightS` (làm tròn theo tick) |
+| Cá cắn | `BiteSignal{player_id, start_tick = tick này}` rồi snapshot `BITING`, `phase_ticks = 0`. `BiteSignal` chỉ đánh dấu thời điểm; phao làm gì thì đến từng tick trong `FishingState.float_dy`, `float_dx`, `float_tilt` (tư thế của **đúng tick đó**, bằng 0 ngoài pha `BITING`) |
+| Giật trúng | Snapshot `FIGHTING`, `phase_ticks = 0`; không có message nào khác. Bước fight đầu tiên chạy ở tick sau |
+| Kết thúc | `FishingResult` rồi snapshot **không còn** mục `fishing` của người đó |
+
+`phase_ticks` là số tick kể từ khi pha bắt đầu. Một lần giật được xét với `phase_ticks` của snapshot ngay trước tick áp dụng nó.
+
+**Đứng yên khi câu.** Từ tick chấp nhận lệnh ném đến hết tick phát `FishingResult`, người chơi không di chuyển: `PlayerMove` vẫn được tiêu mỗi tick một cái (`last_input_seq` vẫn tăng, `yaw` vẫn theo input) nhưng hướng được coi là 0. Di chuyển trở lại từ tick ngay sau tick có kết quả. Client phải tự đứng yên trong prediction khi mình đang câu.
+
+**Giới hạn.**
+
+- Message câu cá không còn bị bỏ ở tầng session; chúng được gộp theo tick như mô tả ở trên. Thứ duy nhất có thể làm mất message là giới hạn tần suất của kết nối.
+- Giữa hai lượt ném có khoảng cách tối thiểu `cast.cooldownS`, nên một kết nối tạo ra nhiều nhất khoảng một `FishingResult` mỗi giây.
+- Message câu cá tính vào giới hạn tần suất chung của kết nối (60/giây, dồn 120; vượt thì đóng 1008).
+- Người đang chờ cá vẫn phải gửi gì đó ít nhất mỗi 30 giây; client thật gửi `PlayerMove` mỗi tick nên không gặp vấn đề.
+
+**Cái gì được lộ, cái gì không.**
+
+- Server **không bao giờ gửi điều gì về tương lai**: không có keyframe, không có kịch bản phao, không có thời điểm giật. Mỗi snapshot chỉ mang tư thế phao và trạng thái fight của đúng tick đó.
+- Không bao giờ gửi: cửa sổ giật, stamina của cá, hành vi sắp tới của cá.
+- Loài cá chỉ xuất hiện trong `FishingResult` khi cá đã mắc câu (`LANDED`, `LINE_BREAK`, `HOOK_LOST`). Trọng lượng chỉ có khi `LANDED`. Lượt hụt, mất mồi hay thu dây không lộ gì về con cá.
+- `BiteSignal` và `FishingResult` gửi cho **mọi người** trong session, và người khác cũng không biết sớm hơn chính người câu.
+- Nếu trạng thái của một angler có giá trị không hữu hạn (không được xảy ra), server không gửi mục đó, ghi log lỗi kèm ngữ cảnh và đặt lại angler; người chơi trở về trạng thái rảnh mà không có `FishingResult`.
+
+**Ngẫu nhiên không đoán trước được.** Mỗi angler rút số ngẫu nhiên từ một luồng ChaCha8 riêng, khóa bằng 32 byte lấy từ `crypto/rand` lúc người chơi join, và giữ luồng đó đến khi rời session. Không có seed 32 bit nào trên đường chạy thật; bộ sinh mulberry32 của bản tham chiếu chỉ còn dùng cho vector kiểm thử và test.
+
+- Điều này chặn được: quan sát chuyển động phao, vị trí cá hay lực căng rồi tính ngược ra trạng thái bộ sinh để biết trước trọng lượng cá (chọn chỉ giật cá to), thời điểm cá cắn lần sau, hay lúc cá sắp lao đi trong fight.
+- Điều này **không** chặn được, và không định chặn: một bot **phản ứng** với thứ nó nhìn thấy, đúng như người chơi. Phép đo trong `internal/fishing` (`TestReactiveBotHookRates`, 3000 lượt mỗi mức trễ) cho thấy một bot chỉ nhìn tư thế phao của tick hiện tại giật trúng 100% cả ba loài với độ trễ phản ứng đến 0,5 giây; ở 0,7 giây nó hụt toàn bộ rô phi nhưng vẫn trúng 100% chép và trắm cỏ. Chống bot là việc của PLAN.md mục 12.4.
+- Thứ được hiển thị là vật lý, và vật lý suy ngược được: lực căng và chiều dài dây ở vài tick đầu của fight đủ để ước lượng trọng lượng cá nhẹ (rô phi) trong khoảng vài gam, và hình dạng chuyển động phao cho biết loài. Điều này được chấp nhận, vì người chơi cũng học được như vậy qua cần câu.
+
+**Hành vi đã biết và phần còn thiếu.**
+
+- **Fight có giới hạn thời gian** `limits.maxFightS` trong `fishing.json` (hiện 600 giây). Mô hình fight có trạng thái không tự kết thúc (trắm cỏ nặng đã kiệt sức mà không ai quay máy sẽ giữ dây vừa căng mãi mãi); khi fight chạm giới hạn, kết quả là `HOOK_LOST`. Fight của người chơi cẩn thận dài nhất đo được là 151 giây.
+- **Chưa lưu cá bắt được.** `catch_records` chưa được ghi; việc đó thuộc Phase 4.
+- **Không bù độ trễ theo từng kết nối.** Chỉ có `fishing.bite.strikeGraceS` (0,1 giây) cộng vào cuối cửa sổ giật cho mọi người như nhau. Người chơi có độ trễ cao hơn thế sẽ thiệt.
+- **Rời session giữa lúc câu** (kể cả mất kết nối giữa fight): angler bị bỏ, không có `FishingResult`; người khác chỉ thấy `PlayerLeft`.
+
+**Vấn đề cân bằng đã biết, chờ playtest (chưa chỉnh).**
+
+- Chiến thuật "quay máy trừ khi drag đang trượt" kéo lên 400/400 con ở cả ba loài: không có rủi ro nào buộc người chơi phải đọc con cá.
+- Không quay máy cho đến khi cá kiệt sức vẫn kéo lên được phần lớn chép và trắm cỏ, và bỏ qua hoàn toàn cú lao (bolt) của trắm cỏ, vì nhánh "kiệt sức" được xét trước nhánh báo hiệu/lao đi.
+- Tín hiệu phao đọc được hoàn hảo bằng ngưỡng đơn giản (xem số đo bot ở trên).
+
+**Nợ thiết kế về bot, chấp nhận cho đến khi có kinh tế hoặc bảng xếp hạng (PLAN.md mục 12.4).** Ba điều sau một bot làm được chỉ bằng thứ nó được phép nhìn thấy:
+
+- **Chọn loài miễn phí.** Hình dạng chuyển động phao lộ loài cá trước khi cửa sổ giật mở, và thu dây bỏ con cá không muốn chỉ tốn `cast.cooldownS`.
+- **Chọn trọng lượng rẻ với cá nhẹ.** Lực căng ở tick đầu của fight lộ trọng lượng, và con cá có thể được thả bằng cách nới drag và không quay máy.
+- **Vào lại session thì bỏ qua được khoảng chờ giữa hai lượt ném.** Khoảng chờ nằm trong angler của kết nối: ở lại thì phải chờ 30 tick, rời rồi join lại thì ném được ngay ở tick kế tiếp. Hết khi vị trí và khoảng chờ được gắn với tài khoản ở Phase 4.
+- **Chỉnh drag tối ưu liên tục.** Mỗi tick drag vặn được tối đa 5 nấc (10 N trên dải 0–45 N), nên bot đi hết dải trong 5 tick (0,17 giây) và có thể đặt drag gần tối ưu ở mọi thời điểm.
+
+### Lạm dụng chưa giải quyết được trước khi có đăng nhập (Phase 4)
+
+Các giới hạn ở trên chặn một máy đơn lẻ chiếm hết tài nguyên; chúng **không** phải là chống lạm dụng hoàn chỉnh. Khi chưa có tài khoản, những việc sau vẫn làm được:
+
+- **Chiếm cả hồ.** Một địa chỉ được 16 kết nối trong khi hồ chỉ có 8 chỗ. Tám kết nối đã join, mỗi cái gửi một `Ping` mỗi 29 giây, giữ trọn hồ vô thời hạn. Hạ `WS_MAX_CONNS_PER_IP` xuống dưới 8 làm giảm chứ không loại bỏ: vài địa chỉ là đủ.
+- **Chiếm hết 128 kết nối** bằng nhiều địa chỉ (từ 8 địa chỉ IPv4 hoặc 8 tiền tố /64). Người chơi thật khi đó nhận 503.
+- **Sau reverse proxy**, mọi client có cùng địa chỉ (của proxy), nên giới hạn theo địa chỉ trở thành giới hạn chung 16 kết nối. Chưa có tùy chọn "proxy tin cậy"; triển khai sau proxy phải thêm tùy chọn đó một cách tường minh, hoặc để proxy tự giới hạn.
+- **Bot và người treo máy.** Một client gửi `PlayerMove` hợp lệ đều đặn không khác gì người chơi (PLAN.md mục 12.4).
+- **Frame ping của WebSocket** (control frame) không tính vào giới hạn tần suất; trình duyệt không gửi được, client tự viết thì gửi được.
+- **Tên giả dạng** bằng chữ trông giống nhau; tên không định danh ai cả.
+
+## Mô hình session
+
+- Mỗi khu vực trong dữ liệu game có nhiều nhất một session, tạo khi có người đầu tiên xin vào và tồn tại đến khi server tắt. Session chỉ nằm trong bộ nhớ.
+- Mỗi session có đúng một goroutine. Goroutine này sở hữu toàn bộ trạng thái (người chơi, vị trí, hàng đợi input, số tick) và chạy vòng tick. Không có khóa nào bao quanh trạng thái session.
+- Kết nối nói chuyện với session chỉ qua channel lệnh (join, move, ping, leave; đệm 256). Khi channel đầy, kết nối đang gửi phải chờ, tức là chỉ socket của nó bị dồn lại.
+- Session gửi message ra qua hàng đợi có giới hạn của từng kết nối bằng thao tác gửi không chặn. Vòng tick không làm I/O mạng và không chạm database.
+- Tick rate là hằng số `session.TickRateHz` (30), định nghĩa một chỗ và gửi cho client trong `Welcome.tick_rate_hz`.
+- Id người chơi là `uint32` tăng dần trong một session, không dùng lại. Mỗi người đứng ở một điểm spawn riêng lấy từ dữ liệu game; điểm spawn được trả lại khi người đó rời đi.
+- Sức chứa, hình dạng hồ, dải bờ đi được, điểm spawn và tốc độ đi, chạy đều đọc từ `zones.json`. Không có con số nào trong đó nằm trong code Go.
+- Lúc khởi động server kiểm tra lại `zones.json` ở những chỗ an toàn phụ thuộc vào nó: bán kính, dải bờ, tốc độ phải dương; `runSpeedMs` không nhỏ hơn `walkSpeedMs` và không quá 12; đủ điểm spawn, không trùng, nằm trên vùng đi được; và quãng đường một tick ở tốc độ chạy không quá một phần mười bề rộng dải bờ lẫn đường kính nhỏ của hồ (để một bước không bao giờ nhảy qua mặt nước). Sai thì process thoát kèm thông báo.
+- Với `LOG_LEVEL=debug`, mỗi session ghi một dòng `tick stats` mỗi 10 giây: khoảng cách giữa các tick và thời gian xử lý một tick (nhỏ nhất, trung bình, lớn nhất), số input bị bỏ, và các bộ đếm của hồ cá (cá bị trần từ chối, dấu hiệu bị cắt).
+
+## Công cụ thử `/ws`
+
+`cmd/wsprobe` là client dòng lệnh để thử một server đang chạy; nó không nằm trong binary của server.
+
+```bash
+cd services/server
+go run ./cmd/wsprobe -scenario demo    # hai client, một người chạy xuống hồ, in vị trí
+go run ./cmd/wsprobe -scenario full    # lấp đầy session rồi xem client thừa bị từ chối
+go run ./cmd/wsprobe -scenario bad     # frame quá lớn và frame rác
+go run ./cmd/wsprobe -scenario load -duration 10s   # đủ người, mỗi người gửi một input mỗi tick
+go run ./cmd/wsprobe -scenario slow -duration 240s  # một client ngừng đọc, đo nhịp snapshot của client khỏe
+go run ./cmd/wsprobe -scenario burst      # nghẽn 8 tick rồi gửi dồn; in độ trễ input theo từng tick
+go run ./cmd/wsprobe -scenario iplimit    # mở kết nối cho tới khi bị giới hạn theo địa chỉ (429)
+go run ./cmd/wsprobe -scenario emptyidle  # đã join nhưng chỉ gửi message rỗng: bị đóng 4003 sau 30 giây
+go run ./cmd/wsprobe -scenario names      # thử một loạt tên hiển thị
+go run ./cmd/wsprobe -scenario fish -plan land,miss,break,lost   # chơi trọn từng lượt ném (chờ cá thật: 15-100 giây mỗi lượt)
+go run ./cmd/wsprobe -scenario signs -duration 120s              # ai nhận được dấu hiệu mặt nước nào
+go run ./cmd/wsprobe -scenario fish -anglers 8 -plan land -quiet # tám người cùng câu
+go run ./cmd/wsprobe -scenario fishflood  # spam message câu cá: giới hạn drag mỗi tick và giới hạn tần suất
+go run ./cmd/wsprobe -scenario fishburst  # "nhấn quay, 3 nấc drag, nhả" trong một loạt; rồi giật sau 4 ReelInput
+go run ./cmd/wsprobe -scenario castspam -anglers 7 -duration 20s  # ném+thu dây mỗi tick; người đứng xem đếm frame
+```
+
+Kịch bản `fish` chỉ **phản ứng** với thứ một client nhìn thấy ở tick hiện tại, không nhìn trước được gì. Nó giật khi tư thế phao của tick đó thỏa một trong ba điều: phao nằm ngang (`float_tilt` từ 0,9); phao nghiêng và đang bị kéo xuống (`float_tilt` từ 0,3 và `float_dy` âm); phao chìm rõ (`float_dy` dưới −0,07 m). `-reaction N` thêm N tick trễ giữa lúc thấy và lúc giật. Khi fight với kế hoạch `land`, nó quay máy, nghỉ một phần ba giây mỗi khi `wearing`, và nới drag khi lực căng vượt 85% ngưỡng đứt. `miss` giật ngay lập tức; `break` siết drag tối đa và quay liên tục; `lost` không quay và nới hết drag.
+
+Khi máy không có PostgreSQL, `cmd/server` mặc định không khởi động (thoát mã 1 ở bước migration). Để vẫn chạy được binary thật cho việc phát triển, đặt công tắc `DATABASE_OPTIONAL=1`:
+
+```bash
+DATABASE_URL='postgres://ufj:ufj_dev_password@127.0.0.1:5433/ufj?sslmode=disable' \
+  DATABASE_OPTIONAL=1 SERVER_ADDR=127.0.0.1:8092 go run ./cmd/server
+```
+
+`DATABASE_URL` vẫn bắt buộc. Công tắc chỉ bỏ qua trường hợp **không ai trả lời ở tầng vận chuyển**: mọi lần quay số đều thất bại (bị từ chối kết nối, không phân giải được tên, hết thời gian khi đang quay số) và chưa từng có kết nối TCP nào tới database được thiết lập. Hễ đã có kết nối TCP thì mọi lỗi sau đó đều làm server thoát mã 1 dù công tắc đang bật: từ chối TLS, mọi lỗi xác thực, cổng không phải PostgreSQL, bên kia đóng kết nối giữa chừng, câu lệnh lỗi, migration lỗi, checksum lệch. Hệ quả: một cổng nhận kết nối TCP nhưng không trả lời gì (ví dụ proxy của Docker khi container đã treo) cũng bị coi là "có mặt nhưng sai".
+
+## Migration
+
+- File nằm ở `internal/store/migrations/`, tên dạng `NNNN_ten_ngan.sql` (bốn chữ số, chữ thường, gạch dưới), được nhúng vào binary.
+- Số thứ tự phải liên tục từ 0001, không trùng, không nhảy cóc. Vi phạm thì server không khởi động.
+- Mỗi migration chạy trong một transaction cùng với dòng ghi nhận vào bảng `schema_migrations`. Lỗi giữa chừng thì cả bước được rollback.
+- Một advisory lock của PostgreSQL bảo đảm hai process khởi động cùng lúc không áp dụng cùng một bước.
+- Migration đã áp dụng thì không sửa. Thay đổi schema bằng file mới có số kế tiếp. Chưa có migration lùi (down).
+- Server từ chối chạy nếu database có migration mà binary không biết, tên đã ghi khác tên trong binary, hoặc nội dung file đã bị sửa sau khi áp dụng (so bằng SHA-256 lưu trong `schema_migrations.checksum`).
+- File migration không được tự chứa `BEGIN`, `COMMIT`, `ROLLBACK` hay đổi `search_path`; runner chưa chặn các lệnh này.
+- Không chạy các lệnh không thể nằm trong transaction (ví dụ `CREATE INDEX CONCURRENTLY`) bằng cơ chế này.
+
+Migration `0001_init` tạo ba bảng MVP theo PLAN.md mục 9: `users`, `game_sessions`, `catch_records`. Thêm bảng phải qua `/decision`.
+
+Xem schema hiện tại:
+
+```bash
+docker compose exec db psql -U ufj -d ufj -c '\dt' -c 'SELECT * FROM schema_migrations'
+```
+
+Xoá sạch database phát triển (mất toàn bộ dữ liệu): `docker compose down -v`.
+
+## Test
+
+```bash
+cd services/server
+gofmt -l .
+go vet ./...
+go test -race ./...                       # test tích hợp PostgreSQL bị bỏ qua
+go test ./internal/fish -run TestMeasurements -v   # các mục tiêu đo của Fish AI; tự bỏ qua dưới -race nên phải chạy riêng
+DATABASE_URL='postgres://ufj:ufj_dev_password@127.0.0.1:5433/ufj?sslmode=disable' \
+  go test -race ./...                     # chạy thêm test tích hợp
+```
+
+Test tích hợp tạo một schema riêng tên `ufj_test_<ngẫu nhiên>` và xoá nó khi xong, nên không đụng tới các bảng trong schema `public`.
+
+## Cấu trúc
+
+```text
+cmd/server/          điểm vào: cấu hình, dữ liệu game, migration, HTTP server, tắt êm
+cmd/wsprobe/         công cụ thử /ws (không thuộc binary server)
+internal/config/     đọc biến môi trường
+internal/logging/    logger slog
+internal/httpapi/    router, handler, middleware log và recover
+internal/gamedata/   nạp và kiểm tra zones.json, hình học vùng đi được
+internal/world/      quy tắc di chuyển (hàm thuần, khớp movement.mjs)
+internal/fishing/    mô hình câu cá (thuần): tín hiệu phao, giật, fight, Angler
+internal/fish/       Fish AI (thuần): quần thể quanh mồi, để ý, tiếp cận, cắn, dấu hiệu mặt nước
+internal/session/    room (trạng thái thuần), Session (goroutine tick), Manager, Peer
+internal/wsapi/      endpoint /ws: giới hạn, origin, đọc ghi frame
+internal/protocol/   code Go sinh từ .proto, không sửa tay
+internal/store/      pool PostgreSQL, trình chạy migration, file SQL
+```
+
+Các package `auth`, `fish` trong PLAN.md mục 13 chưa được tạo; chúng thuộc các phase sau.

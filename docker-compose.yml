@@ -1,0 +1,51 @@
+# Local development stack. See services/server/README.md.
+#
+#   docker compose up -d db              PostgreSQL only (the normal dev setup)
+#   docker compose --profile full up -d  PostgreSQL and the server in containers
+#
+# Values come from the environment or a root .env file; the defaults below are
+# development-only credentials.
+name: ufj
+
+services:
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ufj}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ufj_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-ufj}
+    ports:
+      # Loopback only. Host port 5433 keeps clear of a PostgreSQL on 5432.
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      # PostgreSQL 18 images keep their data under /var/lib/postgresql/<major>.
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  server:
+    profiles: ["full"]
+    build:
+      # Root context: the image also carries packages/game-data/data.
+      context: .
+      dockerfile: services/server/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SERVER_ADDR: ":8080"
+      DATABASE_URL: postgres://${POSTGRES_USER:-ufj}:${POSTGRES_PASSWORD:-ufj_dev_password}@db:5432/${POSTGRES_DB:-ufj}?sslmode=disable
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      WS_ALLOWED_ORIGINS: ${WS_ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-8080}:8080"
+
+volumes:
+  db-data:

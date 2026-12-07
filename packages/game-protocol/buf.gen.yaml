@@ -1,0 +1,12 @@
+version: v2
+plugins:
+  # Go: generated straight into the server module. Never edit by hand.
+  - local: .bin/protoc-gen-go
+    out: ../../services/server/internal/protocol
+    opt:
+      - paths=source_relative
+  # TypeScript: consumed by the web client as @ufj/game-protocol.
+  - local: protoc-gen-es
+    out: gen/ts
+    opt:
+      - target=ts

@@ -1,0 +1,503 @@
+syntax = "proto3";
+
+// Realtime protocol between the web client and the game server.
+//
+// Transport: one WebSocket connection at /ws, binary frames, exactly one
+// ClientMessage or ServerMessage per frame.
+//
+// Authority: the client sends input and intent only. Nothing in a
+// ClientMessage may carry a gameplay result (positions, catches, weights).
+// The server decides positions and sends them back.
+//
+// Compatibility: never change or reuse a field number; reserve numbers of
+// removed fields.
+//
+// WebSocket close codes used by the server:
+//   1000 left               after LeaveSession
+//   1001 server_shutdown
+//   1007 malformed_message  undecodable or text frame
+//   1008 rate_limited
+//   1009                    frame larger than the server limit
+//   4000 join_rejected      sent right after JoinRejected
+//   4001 join_timeout       no successful join soon after connecting
+//   4002 slow_consumer      the client did not read fast enough
+//   4003 idle_timeout       nothing received for too long after joining
+//   4004 replaced           the same account joined the lake on another
+//                           connection and took this seat over; do not
+//                           reconnect automatically
+//   4005 logged_out         the account logged out (everywhere); go back to
+//                           the login screen
+//   4006 seat_released      the held seat (tab hidden or connection lost)
+//                           expired; a new join starts at a spawn point
+package ufj.v1;
+
+option go_package = "github.com/ufj/server/internal/protocol/ufj/v1;ufjv1";
+
+// JoinSession.protocol_version must equal the highest value of this enum.
+// To make a change old clients cannot handle, add a new value; both sides
+// then switch the one constant they use for "current".
+enum ProtocolVersion {
+  PROTOCOL_VERSION_UNSPECIFIED = 0;
+  PROTOCOL_VERSION_V1 = 1;
+  // V2: the account comes from the session cookie of the WebSocket handshake;
+  // JoinSession no longer carries a display name.
+  PROTOCOL_VERSION_V2 = 2;
+}
+
+// ---------------------------------------------------------------- client -> server
+
+message ClientMessage {
+  oneof payload {
+    JoinSession join_session = 1;
+    PlayerMove player_move = 2;
+    LeaveSession leave_session = 3;
+    Ping ping = 4;
+    CastRequest cast_request = 5;
+    StrikeRequest strike_request = 6;
+    ReelInput reel_input = 7;
+    RetrieveRequest retrieve_request = 8;
+  }
+}
+
+// First message on a connection. Anything else before a successful join is
+// ignored. A second JoinSession after a successful join is ignored too.
+//
+// The player is the account authenticated by the WebSocket handshake; the
+// display name shown to others is the one chosen at registration. Each
+// account holds at most one seat per lake: joining while the account already
+// has a seat takes that seat over (the old connection is closed with 4004)
+// and resumes it, see Welcome.resumed.
+message JoinSession {
+  // V1 field 2 was the display name, now taken from the account.
+  reserved 2;
+  reserved "display_name";
+  uint32 protocol_version = 1;
+  // Zone id from game-data, e.g. "freshwater_lake_01".
+  string zone_id = 3;
+  // Set by automatic reconnects: do not take the account's seat while it is
+  // actively played (movement input within the last few seconds);
+  // a seat that is idle, hidden or lost is taken over.
+  bool no_takeover = 4;
+}
+
+// One movement input. The client produces exactly one per server tick
+// (tick rate comes from Welcome) and numbers them from 1.
+// The server applies inputs in order, one per tick, each for one tick of time.
+//
+// The server keeps a short queue of inputs per player as a jitter buffer.
+// If the queue stays deeper than a small target for several ticks, or
+// overflows, the server discards the oldest inputs to bring latency back
+// down. A discarded input is never applied, and PlayerState.last_input_seq
+// skips past it, so a predicting client must tolerate gaps and must not try
+// to drain the queue itself by withholding inputs.
+// On a tick with no queued input the player does not move; no input is ever
+// applied twice.
+// The server computes with these float32 values widened to double, so a client
+// predicting its own movement must use the same rounded values.
+message PlayerMove {
+  // Strictly increasing per connection, starting at 1. Zero and any value not
+  // greater than the last accepted one are ignored.
+  uint32 seq = 1;
+  // Desired direction on the ground plane, world space. The server clamps
+  // the vector to length 1; a zero vector means stand still.
+  float dir_x = 2;
+  float dir_z = 3;
+  bool run = 4;
+    // Facing angle in radians around the up axis: 0 faces +z and the angle grows
+  // toward +x, so the facing direction is (sin yaw, cos yaw). Cosmetic: it does
+  // not change where the player moves.
+  float yaw = 5;
+}
+
+message LeaveSession {}
+
+// ---- fishing: the client sends intent only. It never predicts the outcome;
+// everything it shows comes back in FishingState, BiteSignal and FishingResult.
+
+// Ask to cast. Accepted only while the player is not fishing and stands still:
+// the player must not have moved on the previous tick and must have no
+// movement input with a direction still queued, so a client should stop
+// sending directional PlayerMove a few ticks before casting.
+// The server computes where the float lands from the player's position, the
+// yaw and the power, and rejects a cast that would not land in the water.
+message CastRequest {
+  // Direction of the cast, same convention as PlayerMove.yaw.
+  float yaw = 1;
+  // 0..1, clamped by the server. Maps onto the zone's cast distance range.
+  float power = 2;
+}
+
+// Strike now. Judged against the server's own clock when it arrives: before
+// the take is a miss, during it hooks the fish, after it the fish is gone.
+// Striking with nothing on the line simply ends the cast.
+message StrikeRequest {}
+
+// Reel and drag. Sent when something changes, not every tick: the server
+// remembers the reeling flag. Ignored while the player is not fishing.
+//
+// Lease: a fight runs only while the server keeps receiving PlayerMove from
+// this connection (one arrived within a short lease, about half a second).
+// Without that stream the fight pauses exactly as it is: fish, tension,
+// stamina, line and the fight clock stand still until the stream returns,
+// then the fight continues from there. Waiting for a bite and a bite in
+// progress are not paused. The remembered reeling flag is kept through the
+// pause (FishingState.reeling shows it); a client that stops sending
+// PlayerMove (for example a hidden tab) should first send ReelInput with
+// reeling = false.
+// If several arrive within one server tick they are merged, never dropped: the
+// last reeling flag wins and the drag steps add up (the sum is clamped).
+// FishingState.reeling shows what the server believes; a client whose own
+// state differs should send its state again.
+message ReelInput {
+  bool reeling = 1;
+  // Clicks of the drag knob in this message, positive tightens. Clamped by the
+  // server to a small number per message.
+  sint32 drag_steps = 2;
+}
+
+// Reel the line in and stop fishing. Ignored while a fish is hooked.
+message RetrieveRequest {}
+
+message Ping {
+  // Opaque to the server; echoed back in Pong.
+  uint64 client_time_ms = 1;
+}
+
+// ---------------------------------------------------------------- server -> client
+
+message ServerMessage {
+  oneof payload {
+    Welcome welcome = 1;
+    JoinRejected join_rejected = 2;
+    WorldSnapshot snapshot = 3;
+    PlayerJoined player_joined = 4;
+    PlayerLeft player_left = 5;
+    Pong pong = 6;
+    CastRejected cast_rejected = 7;
+    BiteSignal bite_signal = 8;
+    FishingResult fishing_result = 9;
+    SurfaceSign surface_sign = 10;
+    // Sent only to the player who landed the fish; see CatchNews.
+    CatchNews catch_news = 11;
+    // Sent when the room re-anchors its world clock to wall time.
+    WorldClock world_clock = 12;
+    // Sent when the zone's weather slot advances.
+    WeatherChanged weather_changed = 13;
+  }
+}
+
+// Always the first frame after an accepted JoinSession.
+message Welcome {
+  uint32 player_id = 1;
+  string zone_id = 2;
+  uint32 tick_rate_hz = 3;
+  uint32 max_players = 4;
+  uint64 server_tick = 5;
+  // The joining player's own starting state.
+  PlayerState self = 6;
+  // Everyone in the session, INCLUDING the joining player (whose state is in
+  // self). The joining player does not receive a PlayerJoined about itself.
+  // Positions of the others arrive in the next WorldSnapshot.
+  repeated PlayerInfo players = 7;
+  // True when this join took over a seat the account already held (after a
+  // reconnect or from another tab): position and fishing continue where they
+  // were, and FishingResults the client may have missed while away are sent
+  // again right after this message. False for a fresh seat at a spawn point.
+  bool resumed = 8;
+  // Time of day in the zone. Absent from an older server: the client draws
+  // noon. See WorldClock.
+  WorldClock world_clock = 9;
+  // Weather in the zone now. Absent from an older server: the client draws a
+  // clear sky.
+  WeatherState weather = 10;
+}
+
+// After sending this the server closes the connection (code 4000). To try
+// again the client opens a new connection.
+message JoinRejected {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_SESSION_FULL = 1;
+    REASON_PROTOCOL_VERSION = 2;
+    REASON_UNKNOWN_ZONE = 3;
+    // V1 only: the display name in JoinSession was invalid. No longer sent.
+    REASON_INVALID_NAME = 4;
+    // JoinSession.no_takeover was set and the account's seat in this lake is
+    // being actively played on another connection.
+    REASON_ALREADY_PLAYING = 5;
+  }
+  Reason reason = 1;
+}
+
+message PlayerInfo {
+  uint32 player_id = 1;
+  string display_name = 2;
+}
+
+// Authoritative state of one player.
+message PlayerState {
+  uint32 player_id = 1;
+  // Position on the ground plane, metres: the server's double rounded to
+  // float32. Height comes from the terrain on the client.
+  float x = 2;
+  float z = 3;
+  float yaw = 4;
+  // Highest PlayerMove.seq the server has applied for this player.
+  // The client uses it to reconcile its prediction.
+  uint32 last_input_seq = 5;
+  // Cosmetic. Stays true for a few ticks without input so that network jitter
+  // does not make animation flicker; the position is unaffected.
+  bool moving = 6;
+  bool running = 7;
+  // The player has not been controlling the game for a few seconds (tab
+  // hidden or connection lost); the seat is held for them.
+  bool away = 8;
+}
+
+// Sent every server tick, after any CastRejected, BiteSignal and FishingResult
+// of that tick, so the events that explain a change arrive before the snapshot
+// showing it.
+message WorldSnapshot {
+  uint64 server_tick = 1;
+  repeated PlayerState players = 2;
+  // One entry per player who is currently fishing. A player with no entry is idle.
+  repeated FishingState fishing = 3;
+}
+
+// ---- fishing
+
+enum FishingPhase {
+  FISHING_PHASE_UNSPECIFIED = 0;
+  // The float is in the air.
+  FISHING_PHASE_CASTING = 1;
+  // The float is on the water and nothing is happening.
+  FISHING_PHASE_WAITING = 2;
+  // A fish is at the bait; see BiteSignal.
+  FISHING_PHASE_BITING = 3;
+  // A fish is hooked.
+  FISHING_PHASE_FIGHTING = 4;
+}
+
+// Authoritative fishing state of one player. While a player is fishing they
+// do not move: the server still consumes one PlayerMove per tick (so
+// last_input_seq keeps advancing and yaw follows the input) but treats its
+// direction as zero.
+message FishingState {
+  uint32 player_id = 1;
+  FishingPhase phase = 2;
+  // Server ticks since this phase began. The first snapshot of CASTING shows 1;
+  // WAITING, BITING and FIGHTING start at 0.
+  uint32 phase_ticks = 3;
+  // Where the float lands or sits, metres on the ground plane.
+  float float_x = 4;
+  float float_z = 5;
+  // Current drag setting, newtons.
+  float drag_n = 6;
+  // What the server currently believes about the reel.
+  bool reeling = 7;
+
+  // The fields below are meaningful only in FISHING_PHASE_FIGHTING.
+  // Where the line enters the water above the fish.
+  float fish_x = 8;
+  float fish_z = 9;
+  float tension_n = 10;
+  // Tension at which the line breaks right now; drops as the line wears.
+  float break_n = 11;
+  float line_out_m = 12;
+  float spool_capacity_m = 13;
+  // Line leaving through the drag and line gained by reeling, m/s.
+  float slip_speed_ms = 14;
+  float reel_speed_ms = 15;
+  // The player is reeling against a running fish, which weakens the line.
+  bool wearing = 16;
+  // The fish is spent and can be landed.
+  bool exhausted = 17;
+  // The fish is thrashing on the surface just before a run.
+  bool thrashing = 18;
+
+  // Float pose right now, meaningful in FISHING_PHASE_BITING (zero otherwise).
+  // The client interpolates between ticks; it is never told future values.
+  // Vertical offset in metres, negative is down.
+  float float_dy = 19;
+  // Sideways offset in metres, across the player's line of sight. Positive is
+  // to the angler's right when looking from the player toward the float, i.e.
+  // along (cos yaw, -sin yaw) for the cast direction (sin yaw, cos yaw).
+  float float_dx = 20;
+  // 0 upright .. 1 lying flat.
+  float float_tilt = 21;
+}
+
+message CastRejected {
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_ALREADY_FISHING = 1;
+    REASON_MOVING = 2;
+    REASON_TARGET_NOT_WATER = 3;
+    // The request carried values that are not finite numbers.
+    REASON_INVALID_INPUT = 4;
+    // The previous cast ended a moment ago; casts have a short minimum spacing.
+    REASON_TOO_SOON = 5;
+  }
+  Reason reason = 1;
+}
+
+// A fish has come to the bait. This only marks the moment: what the float does
+// arrives tick by tick in FishingState (float_dy, float_dx, float_tilt). The
+// server never sends the float's future movement, the species or the moment to
+// strike; reading the float as it moves is the game. Sent to everyone in the session.
+message BiteSignal {
+  reserved 3;
+  uint32 player_id = 1;
+  uint64 start_tick = 2;
+}
+
+// Something disturbed the water surface at a point: the only trace of fish a
+// player ever gets, since the water is opaque. Far from any bait a sign is a
+// statistical hint of which species is common in that patch. Near a bait it
+// comes from a real fish approaching or bolting, so it can tell an attentive
+// player which species is coming before the float moves; that is intended.
+// A sign is sent only to players close enough to see it: within view of where
+// they stand, or close to their own float (which the float zoom shows). It never carries a
+// species, a fish identity, or anything about the future.
+message SurfaceSign {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // Tiny rings, as from small fish feeding at the surface.
+    KIND_DIMPLES = 1;
+    // A patch of bubbles from a fish rooting on the bottom.
+    KIND_BUBBLES = 2;
+    // A slow swirl from a large fish turning near the surface.
+    KIND_SWIRL = 3;
+  }
+  float x = 1;
+  float z = 2;
+  Kind kind = 3;
+  // 0..1. Normal activity is moderate; a startled fish is strong.
+  float intensity = 4;
+  uint64 tick = 5;
+}
+
+// How a cast ended. Decided by the server only. Sent to everyone in the session.
+message FishingResult {
+  enum Outcome {
+    OUTCOME_UNSPECIFIED = 0;
+    OUTCOME_LANDED = 1;
+    OUTCOME_LINE_BREAK = 2;
+    OUTCOME_HOOK_LOST = 3;
+    OUTCOME_MISS_EARLY = 4;
+    OUTCOME_MISS_LATE = 5;
+    OUTCOME_BAIT_STOLEN = 6;
+    // The player struck or retrieved with no fish at the bait.
+    OUTCOME_RETRIEVED = 7;
+    // The player's seat was released (or they left) while a fish was
+    // hooked. Nothing is recorded; species_id is set, weight_g is not.
+    OUTCOME_ABANDONED = 8;
+  }
+  enum BreakCause {
+    BREAK_CAUSE_UNSPECIFIED = 0;
+    // Drag too tight for the fish.
+    BREAK_CAUSE_OVERLOAD = 1;
+    // Line weakened by reeling against runs.
+    BREAK_CAUSE_WORN = 2;
+    // No line left on the spool.
+    BREAK_CAUSE_SPOOL = 3;
+  }
+  uint32 player_id = 1;
+  Outcome outcome = 2;
+  // Set only when a fish was hooked (landed, line break, hook lost, abandoned).
+  string species_id = 3;
+  // Set only for OUTCOME_LANDED.
+  uint32 weight_g = 4;
+  // Set only for OUTCOME_LINE_BREAK.
+  BreakCause break_cause = 5;
+  // Length of the fight in server ticks; zero when no fish was hooked.
+  uint32 fight_ticks = 6;
+  // Weight class id from packages/game-data progression.json weightClasses
+  // (for example "trophy"), decided by the server from weight_g. Set only for
+  // OUTCOME_LANDED. A client that does not know the id shows no class.
+  string weight_class = 7;
+}
+
+// What a landed fish made new in its player's journal: a personal best
+// and/or stamps. Decided by the server only.
+//
+// Sent ONLY to the player who landed the fish, never to anyone else in the
+// session. It follows that fish's FishingResult in the same tick, or arrives
+// later, once the player's journal has loaded. It is never sent when nothing
+// is new. After a resume the server may send recent CatchNews again; the
+// client drops any whose catch_tick it has already shown.
+message CatchNews {
+  string species_id = 1;
+  uint32 weight_g = 2;
+  // True when the species already had at least one fish and this one is
+  // strictly heavier than all of them. A species' first fish is never a
+  // personal best (it earns a stamp instead).
+  bool personal_best = 3;
+  // Previous best of this species in grams; set only when personal_best.
+  uint32 previous_best_g = 4;
+  // Stamp ids from progression.json stamps, in the order they were earned.
+  repeated string new_stamps = 5;
+  // Server tick at which the fish was landed (the tick of its
+  // FishingResult). Identifies the news for de-duplication.
+  uint64 catch_tick = 6;
+}
+
+// ---- world: time of day and weather (docs/design/phase-6-day-night-weather.md)
+
+// Weather of a zone. The ids match the weather states of packages/game-data
+// fishing.json; the server refuses data with any other state.
+enum WeatherKind {
+  WEATHER_KIND_UNSPECIFIED = 0;
+  WEATHER_KIND_CLEAR = 1;
+  WEATHER_KIND_OVERCAST = 2;
+  WEATHER_KIND_RAIN = 3;
+}
+
+// Where the zone is in its day, decided by the server from wall time. Sent in
+// Welcome and again whenever the room re-anchors the clock. The phase at a
+// server tick T (T >= ref_tick) is
+//   (day_phase_ticks + (T - ref_tick)) mod day_ticks
+// and is never negative. The name of the period (dawn, day, ...) is never
+// sent: the client derives what to draw from the phase and the shared data.
+message WorldClock {
+  // Server tick at which the day was at day_phase_ticks.
+  uint64 ref_tick = 1;
+  // Ticks since the start of the day at ref_tick, in [0, day_ticks).
+  uint32 day_phase_ticks = 2;
+  // Length of one day in ticks; never 0.
+  uint32 day_ticks = 3;
+}
+
+// Weather of the zone now. Carries no forecast: nothing about later slots.
+message WeatherState {
+  WeatherKind kind = 1;
+  // 0..1. Meaningful for rain; 0 for states without an intensity.
+  float intensity = 2;
+  // Server tick at which this state began (the start of its slot).
+  uint64 since_tick = 3;
+  // Ticks over which the client blends from from_kind into kind.
+  uint32 blend_ticks = 4;
+  // The state being blended from: the previous slot, already past, never a
+  // forecast.
+  WeatherKind from_kind = 5;
+  float from_intensity = 6;
+}
+
+// The weather slot advanced. Sent to everyone in the session.
+message WeatherChanged {
+  WeatherState state = 1;
+}
+
+message PlayerJoined {
+  PlayerInfo player = 1;
+  PlayerState state = 2;
+}
+
+message PlayerLeft {
+  uint32 player_id = 1;
+}
+
+message Pong {
+  uint64 client_time_ms = 1;
+  uint64 server_tick = 2;
+}

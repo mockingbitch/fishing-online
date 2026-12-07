@@ -1,0 +1,21 @@
+{
+  "name": "@ufj/game-protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Protocol Buffers contract between the web client and the Go server. Edit proto/ only; everything else is generated.",
+  "exports": {
+    ".": "./gen/ts/ufj/v1/game_pb.ts"
+  },
+  "scripts": {
+    "plugins": "GOBIN=\"$PWD/.bin\" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12",
+    "generate": "npm run plugins && buf generate",
+    "lint": "buf lint",
+    "build": "buf lint",
+    "test": "node check-generated.mjs"
+  },
+  "devDependencies": {
+    "@bufbuild/buf": "^1.75.0",
+    "@bufbuild/protoc-gen-es": "^2.17.0"
+  }
+}

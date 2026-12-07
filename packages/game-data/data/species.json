@@ -1,0 +1,389 @@
+{
+  "balanceStatus": "assumed",
+  "source": "prototypes/feel/src/config.ts, 2026-12-02. Not playtested. The ai blocks come from docs/content/fish-ai/phase-3-fish-ai.md (v3) and are not from the prototype.",
+  "species": [
+    {
+      "id": "tilapia",
+      "nameVi": "Cá rô phi",
+      "nameEn": "Tilapia",
+      "weightKg": [
+        0.3,
+        0.9
+      ],
+      "forcePerKgN": 16,
+      "enduranceS": 8,
+      "hookHoldS": 1.8,
+      "boltDistanceM": 3.2,
+      "bolt": {
+        "mult": [
+          0.8,
+          1.0
+        ],
+        "durS": [
+          0.4,
+          0.7
+        ],
+        "tellS": 0
+      },
+      "docileUntilBolt": false,
+      "docileBehaviors": [],
+      "behaviors": [
+        {
+          "name": "DART",
+          "weight": 3,
+          "mult": [
+            0.8,
+            1.0
+          ],
+          "durS": [
+            0.3,
+            0.7
+          ],
+          "toward": false,
+          "lateral": "flip"
+        },
+        {
+          "name": "DART_IN",
+          "weight": 1.5,
+          "mult": [
+            0.7,
+            1.0
+          ],
+          "durS": [
+            0.3,
+            0.6
+          ],
+          "toward": true,
+          "lateral": "flip"
+        },
+        {
+          "name": "PAUSE",
+          "weight": 2,
+          "mult": [
+            0.05,
+            0.15
+          ],
+          "durS": [
+            0.2,
+            0.5
+          ],
+          "toward": false,
+          "lateral": "none"
+        }
+      ],
+      "bite": {
+        "kind": "nibble",
+        "nibbles": [
+          3,
+          6
+        ],
+        "gapS": [
+          0.25,
+          0.55
+        ],
+        "nibbleDepthM": [
+          0.03,
+          0.05
+        ],
+        "nibbleWidthS": 0.14,
+        "takeDepthM": 0.14,
+        "takeHoldS": 0.5,
+        "takeRampS": 0.1,
+        "releasePopDelayS": 0.15,
+        "releasePopHeightM": 0.02
+      },
+      "ai": {
+        "cruiseSpeedMs": 0.6,
+        "notice": {
+          "radiusM": 4,
+          "chancePerS": 0.3
+        },
+        "approachSpeedMs": 0.8,
+        "inspect": {
+          "durationS": [
+            1,
+            3
+          ],
+          "takeChance": 0.9
+        },
+        "spook": {
+          "splashRadiusM": 0,
+          "strikeRadiusM": 0
+        },
+        "signs": {
+          "kind": "dimples",
+          "ambientPerFishPerMin": 0.2,
+          "approach": {
+            "mode": "once",
+            "chance": 0.5,
+            "distM": [
+              0.6,
+              2
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "common_carp",
+      "nameVi": "Cá chép",
+      "nameEn": "Common Carp",
+      "weightKg": [
+        1.5,
+        5
+      ],
+      "forcePerKgN": 15,
+      "enduranceS": 28,
+      "hookHoldS": 3.5,
+      "boltDistanceM": 4,
+      "bolt": {
+        "mult": [
+          1.0,
+          1.15
+        ],
+        "durS": [
+          2,
+          3.5
+        ],
+        "tellS": 0.4
+      },
+      "docileUntilBolt": false,
+      "docileBehaviors": [],
+      "behaviors": [
+        {
+          "name": "RUN",
+          "weight": 4,
+          "mult": [
+            0.85,
+            1.0
+          ],
+          "durS": [
+            3,
+            6
+          ],
+          "toward": false,
+          "lateral": "random"
+        },
+        {
+          "name": "RESIST",
+          "weight": 3,
+          "mult": [
+            0.4,
+            0.6
+          ],
+          "durS": [
+            2,
+            4
+          ],
+          "toward": false,
+          "lateral": "random"
+        },
+        {
+          "name": "REST",
+          "weight": 1.5,
+          "mult": [
+            0.05,
+            0.15
+          ],
+          "durS": [
+            1,
+            2.5
+          ],
+          "toward": false,
+          "lateral": "none"
+        }
+      ],
+      "bite": {
+        "kind": "lift",
+        "touches": [
+          1,
+          2
+        ],
+        "touchGapS": [
+          0.8,
+          1.5
+        ],
+        "touchDepthM": 0.035,
+        "liftHeightM": 0.07,
+        "liftS": 0.7,
+        "holdS": 0.5,
+        "runS": 1.2,
+        "runDistM": 0.8,
+        "windowDelayS": 0.4,
+        "touchS": 0.4,
+        "holdSideM": 0.05,
+        "runDepthM": 0.2,
+        "runTilt": 0.6
+      },
+      "ai": {
+        "cruiseSpeedMs": 0.4,
+        "notice": {
+          "radiusM": 7,
+          "chancePerS": 0.15
+        },
+        "approachSpeedMs": 0.35,
+        "inspect": {
+          "durationS": [
+            4,
+            10
+          ],
+          "takeChance": 0.7
+        },
+        "spook": {
+          "splashRadiusM": 4,
+          "strikeRadiusM": 8
+        },
+        "signs": {
+          "kind": "bubbles",
+          "ambientPerFishPerMin": 0.29,
+          "approach": {
+            "mode": "trail",
+            "everyS": [
+              3,
+              5
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "grass_carp",
+      "nameVi": "Cá trắm cỏ",
+      "nameEn": "Grass Carp",
+      "weightKg": [
+        3,
+        7
+      ],
+      "forcePerKgN": 13,
+      "enduranceS": 28,
+      "hookHoldS": 3,
+      "boltDistanceM": 6,
+      "bolt": {
+        "mult": [
+          1.4,
+          1.6
+        ],
+        "durS": [
+          2.5,
+          4
+        ],
+        "tellS": 0.8
+      },
+      "docileUntilBolt": true,
+      "docileBehaviors": [
+        {
+          "name": "FOLLOW",
+          "weight": 1,
+          "mult": [
+            0.12,
+            0.25
+          ],
+          "durS": [
+            2,
+            4
+          ],
+          "toward": false,
+          "lateral": "random"
+        }
+      ],
+      "behaviors": [
+        {
+          "name": "RUN",
+          "weight": 4,
+          "mult": [
+            1.0,
+            1.3
+          ],
+          "durS": [
+            2.5,
+            4.5
+          ],
+          "toward": false,
+          "lateral": "random"
+        },
+        {
+          "name": "RESIST",
+          "weight": 2,
+          "mult": [
+            0.5,
+            0.7
+          ],
+          "durS": [
+            1.5,
+            3
+          ],
+          "toward": false,
+          "lateral": "random"
+        },
+        {
+          "name": "REST",
+          "weight": 1.5,
+          "mult": [
+            0.05,
+            0.15
+          ],
+          "durS": [
+            1,
+            2
+          ],
+          "toward": false,
+          "lateral": "none"
+        }
+      ],
+      "bite": {
+        "kind": "drift",
+        "twitchM": 0.06,
+        "pauseS": [
+          0.6,
+          1.0
+        ],
+        "driftS": 2.4,
+        "driftDistM": 1.0,
+        "sinkStartS": 1.4,
+        "sinkDepthM": 0.2,
+        "windowDelayS": 0.6,
+        "twitchS": 0.3,
+        "twitchTilt": 0.15,
+        "sinkStartDepthM": 0.01,
+        "sinkStartTilt": 0.4,
+        "endTilt": 0.6,
+        "driftCurve": 2
+      },
+      "ai": {
+        "cruiseSpeedMs": 0.45,
+        "notice": {
+          "radiusM": 9,
+          "chancePerS": 0.12
+        },
+        "approachSpeedMs": 0.3,
+        "inspect": {
+          "durationS": [
+            6,
+            14
+          ],
+          "takeChance": 0.6,
+          "stillBait": {
+            "minFactor": 0.2,
+            "fullAfterS": 60
+          }
+        },
+        "spook": {
+          "splashRadiusM": 6,
+          "strikeRadiusM": 12
+        },
+        "signs": {
+          "kind": "swirl",
+          "ambientPerFishPerMin": 0.34,
+          "approach": {
+            "mode": "once",
+            "chance": 0.6,
+            "distM": [
+              3,
+              5
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

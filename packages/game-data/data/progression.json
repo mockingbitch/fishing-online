@@ -1,0 +1,19 @@
+{
+  "balanceStatus": "assumed",
+  "source": "docs/content/progression/phase-5-journal-and-hooks.md v2; docs/design/phase-5-journal.md section 2",
+  "note": "fromFrac is the share of a species' weightKg range, (w - min) / (max - min), from which a fish takes the class. On the uniform weight draw, good is about 27 % and trophy about 7 % of hooked fish. Stamp conditions may only be loosened: see progression.lock.json.",
+  "weightClasses": [
+    { "id": "normal", "nameVi": "Thường", "nameEn": "Regular", "fromFrac": 0, "highlight": false },
+    { "id": "good", "nameVi": "Đẹp", "nameEn": "Good", "fromFrac": 0.73, "highlight": false },
+    { "id": "trophy", "nameVi": "Cúp", "nameEn": "Trophy", "fromFrac": 0.929, "highlight": true }
+  ],
+  "stamps": [
+    { "id": "first_tilapia", "nameVi": "Con rô phi đầu tiên", "nameEn": "First Tilapia", "when": { "species": "tilapia", "minCount": 1 } },
+    { "id": "first_common_carp", "nameVi": "Con chép đầu tiên", "nameEn": "First Common Carp", "when": { "species": "common_carp", "minCount": 1 } },
+    { "id": "first_grass_carp", "nameVi": "Con trắm cỏ đầu tiên", "nameEn": "First Grass Carp", "when": { "species": "grass_carp", "minCount": 1 } },
+    { "id": "journal_complete", "nameVi": "Đủ mặt cá trong hồ", "nameEn": "Every Fish in the Lake", "when": { "speciesAll": ["tilapia", "common_carp", "grass_carp"], "minCount": 1 } },
+    { "id": "trophy_tilapia", "nameVi": "Rô phi cỡ Cúp", "nameEn": "Trophy Tilapia", "when": { "species": "tilapia", "minClass": "trophy" } },
+    { "id": "trophy_common_carp", "nameVi": "Chép cỡ Cúp", "nameEn": "Trophy Common Carp", "when": { "species": "common_carp", "minClass": "trophy" } },
+    { "id": "trophy_grass_carp", "nameVi": "Trắm cỏ cỡ Cúp", "nameEn": "Trophy Grass Carp", "when": { "species": "grass_carp", "minClass": "trophy" } }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "note": "JSON merge patch (RFC 7386) over packages/game-data/data, keyed by data file name without .json. A 120 s day for tests and `make server-short-day`: every period and the weather turn over within minutes. Applied by fixtures.mjs (JS) and gamedatatest.ShortDayDir (Go); the result must pass the same validation as the real data. docs/design/phase-6-day-night-weather.md section 1.",
+  "fishing": {
+    "worldClock": { "dayLengthS": 120, "blendS": 5 },
+    "weather": { "slotS": 40, "blendS": 5 }
+  }
+}

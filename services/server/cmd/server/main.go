@@ -1,0 +1,308 @@
+// Command server is the single backend process of Ultimate Fishing Journey.
+// It serves the health and version endpoints, owns the database schema and,
+// since Phase 1, hosts the game sessions behind the /ws WebSocket endpoint.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"runtime"
+	"syscall"
+	"time"
+
+	"github.com/ufj/server/internal/auth"
+	"github.com/ufj/server/internal/config"
+	"github.com/ufj/server/internal/gamedata"
+	"github.com/ufj/server/internal/httpapi"
+	"github.com/ufj/server/internal/logging"
+	"github.com/ufj/server/internal/origin"
+	"github.com/ufj/server/internal/progress"
+	"github.com/ufj/server/internal/session"
+	"github.com/ufj/server/internal/store"
+	"github.com/ufj/server/internal/uuid"
+	"github.com/ufj/server/internal/wsapi"
+)
+
+const (
+	version = "0.0.0"
+	phase   = "6"
+
+	migrateTimeout  = 30 * time.Second
+	shutdownTimeout = 10 * time.Second
+	// catchDrainTimeout bounds how long shutdown waits for queued catch
+	// records to reach the database. It has its own clock: the HTTP
+	// shutdown may already have used up shutdownTimeout.
+	catchDrainTimeout = 10 * time.Second
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// After the first signal, hand signals back to the runtime so a second
+	// Ctrl+C kills a shutdown that is taking too long.
+	context.AfterFunc(ctx, stop)
+	err := run(ctx, os.Getenv, os.Stderr)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "server:", err)
+		os.Exit(1)
+	}
+}
+
+// notMigrated is the readiness check of a process that started without a
+// database: never ready, with a reason of its own.
+type notMigrated struct{}
+
+func (notMigrated) Ping(context.Context) error { return httpapi.ErrNotMigrated }
+
+// readinessFor picks what /readyz asks: the database itself when its schema
+// was verified at startup, otherwise the check that is never ready.
+func readinessFor(db httpapi.Pinger, schemaVerified bool) httpapi.Pinger {
+	if !schemaVerified {
+		return notMigrated{}
+	}
+	return db
+}
+
+// teardown is the shutdown of the process, in the order of the Phase 4
+// design (section 3): stop the game, wait for the sessions (no landing can
+// be submitted after that), drain the catch writer with a clock of its
+// own, close the database. run defers it once and fills it in as the parts
+// are built, so every return path, early or late, runs exactly the steps
+// for what exists, in this order.
+type teardown struct {
+	logger       *slog.Logger
+	drainTimeout time.Duration
+
+	stopGame func()
+	sessions interface{ Wait() }
+	writer   interface {
+		Close(ctx context.Context) error
+	}
+	db interface{ Close() }
+}
+
+func (t *teardown) run() {
+	if t.stopGame != nil {
+		t.stopGame()
+	}
+	if t.sessions != nil {
+		t.sessions.Wait()
+	}
+	if t.writer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), t.drainTimeout)
+		if err := t.writer.Close(ctx); err != nil {
+			t.logger.Error("catch writer did not drain", "err", err)
+		}
+		cancel()
+	}
+	if t.db != nil {
+		t.db.Close()
+	}
+}
+
+// run starts the server and blocks until ctx is cancelled or the listener
+// fails. It returns nil after a clean shutdown.
+func run(ctx context.Context, getenv func(string) string, logOut io.Writer) error {
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	logger := logging.New(logOut, cfg.LogLevel, cfg.LogFormat)
+
+	// Game data and the origin list are checked before anything is opened:
+	// a bad file or setting must stop the process, not surface mid-game.
+	data, err := gamedata.Load(cfg.GameDataDir)
+	if err != nil {
+		return fmt.Errorf("game data (GAME_DATA_DIR=%s): %w", cfg.GameDataDir, err)
+	}
+	origins, err := wsapi.ParseOrigins(cfg.WSAllowedOrigins)
+	if err != nil {
+		return fmt.Errorf("WS_ALLOWED_ORIGINS: %w", err)
+	}
+	logger.Info("game data loaded", "dir", cfg.GameDataDir, "zones", len(data.Zones))
+
+	td := &teardown{logger: logger, drainTimeout: catchDrainTimeout}
+	defer td.run()
+
+	db, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	td.db = db
+
+	schemaVerified := true
+	migrateCtx, cancel := context.WithTimeout(ctx, migrateTimeout)
+	applied, err := db.Migrate(migrateCtx, logger)
+	cancel()
+	switch {
+	case err == nil:
+		logger.Info("database schema is up to date", "migrations_applied", applied)
+	case cfg.DatabaseOptional && errors.Is(err, store.ErrUnreachable) && ctx.Err() == nil:
+		// Development switch, and no database server answered. Only that
+		// is excused: a server that answers and refuses, a failed
+		// migration, a checksum mismatch or a lost connection still stop
+		// the process below. The game runs from memory, so /ws works;
+		// /readyz keeps answering 503 and nothing is persisted. The schema
+		// was NOT checked or migrated: restart without the switch once the
+		// database is back.
+		logger.Warn("DATABASE_OPTIONAL is set: starting WITHOUT a database. Development only; "+
+			"migrations were not applied, /readyz reports 503 (not_migrated) until restart and nothing will be persisted",
+			"err", err)
+		schemaVerified = false
+	default:
+		return fmt.Errorf("migrate database: %w", err)
+	}
+
+	// Listen before serving so a taken port is reported as a startup error.
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", cfg.Addr, err)
+	}
+	// Serve closes it too; this covers the returns before Serve starts.
+	defer ln.Close()
+
+	// The rooms submit every landed fish here; it writes off the tick.
+	catches := store.NewCatchWriter(db, logger, store.DefaultCatchQueueLen)
+	td.writer = catches
+
+	// gameCtx ends the sessions and the WebSocket connections. It is
+	// cancelled on the shutdown signal (via ctx) or when run returns.
+	gameCtx, stopGame := context.WithCancel(ctx)
+	td.stopGame = stopGame
+	sessionCfg := session.DefaultConfig()
+	sessionCfg.Catches = catches
+	sessionCfg.WeatherSalt = cfg.WeatherSalt
+	// The fish journal reads the database plus the records still queued.
+	// Without a verified database there is no journal (and no CatchNews).
+	var journal *httpapi.Journal
+	if schemaVerified {
+		reader := store.JournalReader{DB: db, Writer: catches}
+		sessionCfg.Journal = reader
+		rules, err := progress.NewRules(data)
+		if err != nil {
+			return fmt.Errorf("game data progression: %w", err)
+		}
+		journal = httpapi.NewJournal(reader, rules)
+		// A landed fish drops the account's cached journal right after the
+		// record is queued, so the next read includes it.
+		sessionCfg.Catches = invalidatingSink{sink: catches, journal: journal}
+	}
+	sessions, err := session.NewManager(gameCtx, data, sessionCfg, logger)
+	if err != nil {
+		return err
+	}
+	td.sessions = sessions
+	wsCfg := wsapi.DefaultConfig(sessionCfg.TickRateHz, origins)
+	wsCfg.MaxConnsPerIP = cfg.WSMaxConnsPerIP
+
+	// Accounts exist only with a verified database. Without one
+	// (DATABASE_OPTIONAL) every account endpoint and /ws answer 503.
+	var (
+		accounts *auth.Service
+		httpAcc  *httpapi.Accounts
+	)
+	if schemaVerified {
+		authCfg := auth.DefaultConfig(cfg.AuthTokenKey)
+		setLimit(&authCfg.Limits.PairMax, cfg.AuthLoginPairMax)
+		setLimit(&authCfg.Limits.BlockMax, cfg.AuthLoginIPMax)
+		setLimit(&authCfg.Limits.AccountSlowAfter, cfg.AuthLoginAccountSlowAfter)
+		setLimit(&authCfg.Limits.RegisterSuccessMax, cfg.AuthRegisterPerHour)
+		setLimit(&authCfg.Limits.RegisterAttemptMax, cfg.AuthRegisterAttemptsPerHour)
+		setLimit(&authCfg.Limits.IPBurst, cfg.AuthIPBurst)
+		if cfg.AuthIPRatePerSecond > 0 {
+			authCfg.Limits.IPRate = cfg.AuthIPRatePerSecond
+		}
+		accounts, err = auth.NewService(db, authCfg, logger)
+		if err != nil {
+			return err
+		}
+		wsCfg.Accounts = accounts
+		// The catch history also lists fish still waiting to be written.
+		recent := store.RecentReader{DB: db, Writer: catches}
+		httpAcc = &httpapi.Accounts{Service: accounts, Catches: recent, Journal: journal, CookieSecure: cfg.AuthCookieSecure, Origins: origin.New(origins)}
+		if !cfg.AuthCookieSecure {
+			logger.Warn("AUTH_COOKIE_SECURE is off: the session cookie is sent over plain HTTP. Development only")
+		}
+	}
+	ws := wsapi.NewHandler(gameCtx, sessions, wsCfg, logger)
+	if accounts != nil {
+		accounts.SetRevoker(ws)
+	}
+
+	// A process that skipped the migrations must not report ready when the
+	// database comes back later: its schema was never checked.
+	readiness := readinessFor(db, schemaVerified)
+
+	srv := &http.Server{
+		Handler: httpapi.NewHandler(logger, readiness, httpapi.BuildInfo{
+			Version:   version,
+			Phase:     phase,
+			GoVersion: runtime.Version(),
+		}, ws, httpAcc),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 16,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+	logger.Info("server listening", "addr", ln.Addr().String(), "version", version, "phase", phase)
+
+	select {
+	case err := <-serveErr:
+		// Serve only returns on its own when the listener broke.
+		stopGame()
+		sessions.Wait()
+		return fmt.Errorf("http server: %w", err)
+	case <-ctx.Done():
+		logger.Info("shutdown signal received")
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown http server: %w", err)
+	}
+	if err := <-serveErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("http server: %w", err)
+	}
+	// http.Server.Shutdown does not track hijacked (WebSocket) connections.
+	// gameCtx is already cancelled, so sessions have closed their peers and
+	// each connection is sending its close frame; wait for them here.
+	sessions.Wait()
+	if err := ws.Wait(shutdownCtx); err != nil {
+		return err
+	}
+	logger.Info("server stopped")
+	return nil
+}
+
+// invalidatingSink queues a landed fish, then drops the account's cached
+// journal. It runs on the tick: both calls are non-blocking.
+type invalidatingSink struct {
+	sink    session.CatchSink
+	journal interface{ Invalidate(userID uuid.UUID) }
+}
+
+func (s invalidatingSink) Submit(rec store.CatchRecord) bool {
+	ok := s.sink.Submit(rec)
+	s.journal.Invalidate(rec.UserID)
+	return ok
+}
+
+// setLimit replaces a limiter threshold when the setting is given.
+func setLimit(dst *int, v int) {
+	if v > 0 {
+		*dst = v
+	}
+}

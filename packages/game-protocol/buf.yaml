@@ -1,0 +1,12 @@
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+  except:
+    # One file per package for now; revisit when the protocol grows.
+    - PACKAGE_VERSION_SUFFIX
+breaking:
+  use:
+    - WIRE

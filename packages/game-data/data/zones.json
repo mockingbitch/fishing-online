@@ -1,0 +1,251 @@
+{
+  "balanceStatus": "assumed",
+  "zones": [
+    {
+      "id": "freshwater_lake_01",
+      "nameVi": "Hồ nước ngọt",
+      "kind": "natural_lake",
+      "inMvp": true,
+      "maxPlayers": 8,
+      "methods": [
+        "float"
+      ],
+      "species": [
+        "tilapia",
+        "common_carp",
+        "grass_carp"
+      ],
+      "castDistanceM": [
+        10,
+        25
+      ],
+      "world": {
+        "lake": {
+          "centerX": 0,
+          "centerZ": 60,
+          "radiusX": 70,
+          "radiusZ": 50
+        },
+        "shoreBandM": 14,
+        "spawnPoints": [
+          {
+            "x": -14,
+            "z": 6,
+            "yaw": 0
+          },
+          {
+            "x": -10,
+            "z": 6,
+            "yaw": 0
+          },
+          {
+            "x": -6,
+            "z": 6,
+            "yaw": 0
+          },
+          {
+            "x": -2,
+            "z": 6,
+            "yaw": 0
+          },
+          {
+            "x": 2,
+            "z": 6,
+            "yaw": 0
+          },
+          {
+            "x": 6,
+            "z": 6,
+            "yaw": 0
+          },
+          {
+            "x": 10,
+            "z": 6,
+            "yaw": 0
+          },
+          {
+            "x": 14,
+            "z": 6,
+            "yaw": 0
+          }
+        ]
+      },
+      "movement": {
+        "walkSpeedMs": 1.6,
+        "runSpeedMs": 3.6
+      },
+      "features": {
+        "reedArcs": [
+          {
+            "id": "reeds_east",
+            "fromDeg": 347,
+            "toDeg": 19
+          },
+          {
+            "id": "reeds_northeast",
+            "fromDeg": 40,
+            "toDeg": 60
+          },
+          {
+            "id": "reeds_north",
+            "fromDeg": 93,
+            "toDeg": 112
+          },
+          {
+            "id": "reeds_northwest",
+            "fromDeg": 147,
+            "toDeg": 165
+          },
+          {
+            "id": "reeds_southwest",
+            "fromDeg": 200,
+            "toDeg": 219
+          },
+          {
+            "id": "reeds_southeast",
+            "fromDeg": 310,
+            "toDeg": 326
+          }
+        ]
+      },
+      "journalHints": {
+        "tilapia": {
+          "hintVi": "Ăn rỉa quanh bến, phao nhấp liên tục",
+          "hintEn": "Nibbles around the landing bay; the float bobs again and again",
+          "region": "landing_bay",
+          "periodHintVi": "Ban đêm ít ăn"
+        },
+        "common_carp": {
+          "hintVi": "Thích thềm dốc, nâng phao lên rồi kéo đi",
+          "hintEn": "Keeps to the drop-off shelf; lifts the float, then pulls it away",
+          "region": "shelf",
+          "periodHintVi": "Chạng vạng và ban đêm hay vào sát bờ"
+        },
+        "grass_carp": {
+          "hintVi": "Lảng vảng trước bãi sậy, kéo phao trôi ngang",
+          "hintEn": "Cruises along the reed edge; drags the float sideways",
+          "region": "reed_edge"
+        }
+      },
+      "habitats": {
+        "regions": [
+          {
+            "id": "landing_bay",
+            "nameVi": "Bến câu",
+            "circle": {
+              "x": 0,
+              "z": 24,
+              "radiusM": 26
+            },
+            "density": {
+              "tilapia": 1.8,
+              "common_carp": 1.0,
+              "grass_carp": 0.05
+            },
+            "densityAt": {
+              "night": {
+                "tilapia": 1.26,
+                "common_carp": 1.3
+              }
+            }
+          },
+          {
+            "id": "reed_edge",
+            "nameVi": "Trước bãi sậy",
+            "shoreBand": {
+              "distM": [
+                0,
+                14
+              ],
+              "reedArcsOnly": true
+            },
+            "density": {
+              "tilapia": 0.05,
+              "common_carp": 0.1,
+              "grass_carp": 2.8
+            },
+            "densityAt": {
+              "night": {
+                "grass_carp": 2.4
+              }
+            }
+          },
+          {
+            "id": "margin",
+            "nameVi": "Mép nông",
+            "shoreBand": {
+              "distM": [
+                0,
+                8
+              ],
+              "reedArcsOnly": false
+            },
+            "density": {
+              "tilapia": 1.2,
+              "common_carp": 0.1,
+              "grass_carp": 0.05
+            },
+            "densityAt": {
+              "twilight": {
+                "tilapia": 1.0,
+                "common_carp": 1.6
+              },
+              "night": {
+                "tilapia": 0.6,
+                "common_carp": 1.0
+              }
+            }
+          },
+          {
+            "id": "shelf",
+            "nameVi": "Thềm dốc",
+            "shoreBand": {
+              "distM": [
+                8,
+                22
+              ],
+              "reedArcsOnly": false
+            },
+            "density": {
+              "tilapia": 0.08,
+              "common_carp": 1.0,
+              "grass_carp": 0.1
+            },
+            "densityAt": {
+              "twilight": {
+                "common_carp": 0.75
+              },
+              "night": {
+                "tilapia": 0.04,
+                "common_carp": 0.8
+              }
+            }
+          },
+          {
+            "id": "open_water",
+            "nameVi": "Nước sâu",
+            "shoreBand": {
+              "distM": [
+                22,
+                null
+              ],
+              "reedArcsOnly": false
+            },
+            "density": {
+              "tilapia": 0.03,
+              "common_carp": 0.25,
+              "grass_carp": 0.06
+            },
+            "densityAt": {
+              "night": {
+                "tilapia": 0.015,
+                "common_carp": 0.2
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "note": "Only the MVP lake lives here. Zones planned for later phases are tracked in docs/content/backlog.md. Angles are degrees around the lake centre: 0 points along +x and they grow toward +z. shoreBand.distM is metres from the shoreline toward the centre, [from, to); to = null means up to the centre. Habitat regions are tested in order and the first match wins. No region listed before a reedArcsOnly band may cover any part of that band on a reed arc (checked by validate.mjs and the server loader); reeds_southeast starts at 310 deg because the landing_bay circle covers its band up to 308.37 deg (2026-12-03, assumed). Densities are fish per 100 square metres. regions[].densityAt overrides the density of some species in a named density set (twilight, night; docs/content/world/day-night-weather.md v2.1 section 4, assumed); a species a set does not list keeps its plain density. fishing.json worldClock.periods name the set each period uses."
+}
