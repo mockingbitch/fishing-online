@@ -11,6 +11,7 @@ export interface HudRefs {
   position: RefObject<HTMLElement | null>;
   pending: RefObject<HTMLElement | null>;
   correction: RefObject<HTMLElement | null>;
+  camera: RefObject<HTMLElement | null>;
   fishing: FishingHudRefs;
 }
 
@@ -54,6 +55,7 @@ export function GameCanvas({ hud, quality, muted, transport, onGame, authCheck =
           position: hud.position.current,
           pending: hud.pending.current,
           correction: hud.correction.current,
+          camera: hud.camera.current,
         },
         quality: initialQuality.current,
         muted: initialMuted.current,

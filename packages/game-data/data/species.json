@@ -1,6 +1,6 @@
 {
   "balanceStatus": "assumed",
-  "source": "prototypes/feel/src/config.ts, 2026-12-02. Not playtested. The ai blocks come from docs/content/fish-ai/phase-3-fish-ai.md (v3) and are not from the prototype.",
+  "source": "prototypes/feel/src/config.ts, 2026-12-02. Not playtested. The ai blocks come from docs/content/fish-ai/phase-3-fish-ai.md (v3) and are not from the prototype. The bottomBite blocks (rod tip signal of bottom fishing) come from docs/content/techniques/bottom-fishing.md v2 section 4, 2026-12-09, assumed: not simulated against players, not playtested. grass_carp bottomBite.twitchM was lowered from 0.015 to 0.005 after the adversarial review of 2026-12-09 (the opening twitch rang 7-8 strokes, like a common carp knock; it now rings 2-3), assumed.",
   "species": [
     {
       "id": "tilapia",
@@ -91,6 +91,28 @@
         "takeRampS": 0.1,
         "releasePopDelayS": 0.15,
         "releasePopHeightM": 0.02
+      },
+      "bottomBite": {
+        "kind": "tap",
+        "taps": [
+          3,
+          6
+        ],
+        "tapDownS": 0.1,
+        "tapUpS": 0.1,
+        "tapDepthM": [
+          0.012,
+          0.018
+        ],
+        "gapS": [
+          0.2,
+          0.45
+        ],
+        "takeRampS": 0.1,
+        "takeDepthM": 0.05,
+        "takeHoldS": 0.5,
+        "releaseS": 0.1,
+        "releaseKickM": 0.01
       },
       "ai": {
         "cruiseSpeedMs": 0.6,
@@ -214,6 +236,26 @@
         "holdSideM": 0.05,
         "runDepthM": 0.2,
         "runTilt": 0.6
+      },
+      "bottomBite": {
+        "kind": "pull",
+        "knocks": [
+          1,
+          2
+        ],
+        "knockS": 0.3,
+        "knockDepthM": 0.02,
+        "knockGapS": [
+          0.8,
+          1.5
+        ],
+        "pullS": 1.2,
+        "pullDepthM": 0.12,
+        "holdS": 0.6,
+        "runS": 0.6,
+        "runDepthM": 0.22,
+        "windowDelayS": 0.4,
+        "releaseS": 0.15
       },
       "ai": {
         "cruiseSpeedMs": 0.4,
@@ -348,6 +390,22 @@
         "sinkStartTilt": 0.4,
         "endTilt": 0.6,
         "driftCurve": 2
+      },
+      "bottomBite": {
+        "kind": "dropback",
+        "twitchS": 0.3,
+        "twitchM": 0.005,
+        "pauseS": [
+          0.6,
+          1.0
+        ],
+        "riseS": 0.1,
+        "riseM": 0.05,
+        "slackS": 0.5,
+        "pullS": 1.2,
+        "pullDepthM": 0.1,
+        "holdS": 0.6,
+        "releaseS": 0.15
       },
       "ai": {
         "cruiseSpeedMs": 0.45,

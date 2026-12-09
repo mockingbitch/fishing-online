@@ -5,7 +5,7 @@ Nội dung ngoài phạm vi phase hiện tại. Không đưa vào `packages/game
 | Tên | Loại | Phase dự kiến | Phụ thuộc | Trạng thái |
 |---|---|---|---|---|
 | Hồ dịch vụ (`service_pond`) | Khu vực | Phase 6 | Interest management, 24 vị trí câu, quản lý loài và mật độ cá | Đã chốt sức chứa tối đa 24 người/hồ (PLAN.md mục 2.2, 7.4, 16); chưa thiết kế |
-| Câu đáy | Kỹ thuật câu | Phase 6 | Bộ chỉ báo tín hiệu đầu cần | Chưa thiết kế |
+| Câu đáy | Kỹ thuật câu | Phase 6 | Bộ chỉ báo tín hiệu đầu cần; loader nhiều method; playtest ba loài (cho C+) | Đề xuất v2 (C′: chuông + đầu cần, Fish AI không đổi) đã qua review đối kháng và được người dùng duyệt 2026-12-09, đang làm: `docs/content/techniques/bottom-fishing.md`. Để sau: C+ (lọc loài theo cá thể ở B1), chạm dây, đi lại khi gác cần, chuông có vị trí |
 | Hộp lưỡi: lưỡi chuyên dụng đổi loài cắn (tác động của cỡ lưỡi) | Thiết bị | Sau playtest | Fish AI: cá nhớ mồi đã chê hoặc lọc ở bước phát hiện; lưỡi phải có cái giá lên chính loài mục tiêu | Bản v1 bị review bác 2026-12-03 (lưỡi to vẫn 57 % rô phi ở bến, lưỡi cơ bản bị lấn át, lưỡi nhỏ xóa khoảnh khắc của rô phi); xem `docs/content/progression/phase-5-journal-and-hooks.md` mục 8 |
 | Economy, cửa hàng, bán cá, nâng cấp thiết bị | Tiến trình | Sau Phase 7 | Chống bot (PLAN 12.4); fight có thể thua | Dời khỏi Phase 5 theo quyết định người dùng 2026-12-03 |
 | Bảng kỷ lục của hồ, bảng xếp hạng | Tiến trình | Sau Phase 7 | Chống bot | Dời khỏi Phase 5 |
@@ -68,3 +68,14 @@ Xác nhận bởi hai vòng review đối kháng của Phase 2, ngày 2026-12-02
 | Ghi buổi vào `catch_records` | Sửa schema, `/decision` | Sổ cá ghi "bắt lúc chạng vạng" |
 | Dự báo thời tiết | Lịch phải bí mật nếu thời tiết tác động lên cá | |
 | Mây thể tích, hạt mưa ở Low, âm thanh thu thật, pha mặt trăng, đèn đội đầu | | Ngoài bản nhỏ của v1 |
+
+## Từ review đối kháng cổng đọc được (Phase 6, 2026-12-08)
+
+| Việc | Ghi chú |
+|---|---|
+| Hiệu chỉnh sàn 20 px / ΔL\* 3 bằng người nhìn | Bài thử phát hiện bắt buộc chọn trên các crop sát ngưỡng (25–40 px). Hiện là sàn kỹ thuật; mặt nước có vân sóng che lấp |
+| Đo lăn tăn so với mưa | Cặp nhiễu của phép đo không thấy vòng mưa nhấp nháy (mưa đứng yên khi đo). Spec mục 1 đòi lăn tăn phân biệt được với hạt mưa |
+| Độ lặp giữa các lượt đo | Hai lượt cùng code lệch tới 2 lần ở dòng sát ngưỡng (vị trí cá, dấu hiệu rút lại). Cần nhiều mẫu mỗi điều kiện |
+| Exposure theo độ cao mặt trời lúc chạng vạng | Sau sàn ánh sáng, độ rọi chạng vạng ≥ đêm, nhưng đường exposure lúc chạng vạng (≈ 1,1) thấp hơn đêm (≈ 1,85), nên trên màn hình chạng vạng trời quang vẫn tối hơn đêm. Sửa đường exposure là đổi cách nhìn toàn cảnh; cần duyệt bằng ảnh |
+| Đo ở độ phân giải khác 720p và DPR 2, trên GPU thật | Số pixel không bất biến theo độ phân giải |
+| Camera góc nhìn thứ nhất: phao ở cảnh chính chưa đo | Inset vẫn có trong góc nhìn thứ nhất |

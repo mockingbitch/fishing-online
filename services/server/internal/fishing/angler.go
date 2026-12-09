@@ -53,6 +53,9 @@ const (
 	// CastInvalidInput: a position, the yaw or the power is NaN or infinite.
 	// A well-behaved client never causes this.
 	CastInvalidInput
+	// CastMethodNotAllowed: the zone does not offer the requested fishing
+	// method (an empty method included).
+	CastMethodNotAllowed
 )
 
 // Outcome is how a cast ended.
@@ -113,6 +116,9 @@ type Result struct {
 	// FightTicks is the length of the fight in server ticks; zero when no
 	// fish was hooked.
 	FightTicks uint32
+	// Method is the fishing method of the cast that ended; every Result
+	// has it. The method was chosen by the player, so it is public.
+	Method gamedata.Method
 }
 
 // EventKind tells what a Tick produced.
@@ -145,10 +151,17 @@ type View struct {
 	DragN          float64
 	Reeling        bool
 
+	// Method is the fishing method of the cast; empty when idle.
+	Method gamedata.Method
+
 	// FloatDy, FloatDx, FloatTilt: the float's offset from rest at this very
-	// tick. Zero outside PhaseBiting. This is the only form in which the
-	// bite script ever leaves the angler: the pose of now, never of later.
+	// tick. Zero outside PhaseBiting and always zero when bottom fishing.
+	// This (or TipDy) is the only form in which the bite script ever leaves
+	// the angler: the pose of now, never of later.
 	FloatDy, FloatDx, FloatTilt float64
+	// TipDy: the rod tip deflection at this very tick, metres, negative is
+	// down. Non-zero only in PhaseBiting when bottom fishing.
+	TipDy float64
 
 	// The fields below are zero outside PhaseFighting.
 	// FishX, FishZ: where the line enters the water above the fish.
@@ -181,11 +194,15 @@ type Config struct {
 	cooldownTicks uint32
 	// maxFightTicks is limits.maxFightS in ticks.
 	maxFightTicks uint32
+	// methods are the fishing methods the zone offers, in file order.
+	methods []gamedata.Method
 }
 
 // NewConfig prepares a zone for fishing. It fails when the zone is unknown or
-// cannot be fished, or when the fight step rate is not a whole multiple of
-// the tick rate.
+// cannot be fished, when the fight step rate is not a whole multiple of the
+// tick rate, when the zone lists no fishing method, or when the zone offers
+// bottom fishing and a species has no rod tip signal or one with a segment
+// too short for the tick rate.
 func NewConfig(data *gamedata.Data, zoneID string, tickRateHz int) (*Config, error) {
 	if data == nil || data.Gear == nil || data.Fishing == nil {
 		return nil, fmt.Errorf("fishing: game data is incomplete")
@@ -217,12 +234,38 @@ func NewConfig(data *gamedata.Data, zoneID string, tickRateHz int) (*Config, err
 		}
 		cfg.species = append(cfg.species, sp)
 	}
+	if len(zone.Methods) == 0 {
+		// A nil list would refuse every cast, the float included.
+		return nil, fmt.Errorf("fishing: zone %q lists no fishing method", zoneID)
+	}
+	cfg.methods = append([]gamedata.Method(nil), zone.Methods...)
+	if cfg.Allows(gamedata.MethodBottom) {
+		for _, sp := range cfg.species {
+			if sp.BottomBite == nil {
+				return nil, fmt.Errorf("fishing: zone %q offers bottom fishing but species %q has no bottomBite", zoneID, sp.ID)
+			}
+			if err := sp.BottomBite.CheckBottomTicks(tickRateHz, data.Fishing.SettleS); err != nil {
+				return nil, fmt.Errorf("fishing: species %q: %w", sp.ID, err)
+			}
+		}
+	}
 	cfg.castTicks = ticksRounded(data.Fishing.CastFlightS * cfg.tickRate)
 	cfg.maxFightTicks = ticksCeil(data.Fishing.MaxFightS * cfg.tickRate)
 	if data.Fishing.CastCooldownS > 0 {
 		cfg.cooldownTicks = ticksCeil(data.Fishing.CastCooldownS * cfg.tickRate)
 	}
 	return cfg, nil
+}
+
+// Allows reports whether the zone offers the fishing method. The empty
+// method is never offered.
+func (c *Config) Allows(m gamedata.Method) bool {
+	for _, allowed := range c.methods {
+		if m == allowed {
+			return true
+		}
+	}
+	return false
 }
 
 // SubSteps returns how many fight steps one Tick runs.
@@ -290,7 +333,9 @@ type Angler struct {
 	strikePending   bool
 	retrievePending bool
 
-	// The cast.
+	// The cast. method is set when a cast is accepted and cleared when it
+	// ends.
+	method           gamedata.Method
 	originX, originZ float64
 	yaw              float64
 	distanceM        float64
@@ -311,10 +356,12 @@ func NewAngler(cfg *Config, rng Rand) *Angler {
 }
 
 // Cast starts a cast from (originX, originZ) in direction yaw, where forward
-// is (sin yaw, cos yaw). power in [0, 1] maps onto the zone's cast distance
-// range and is clamped. The caller has already checked that the player
-// stands still.
-func (a *Angler) Cast(originX, originZ, yaw, power float64) CastResult {
+// is (sin yaw, cos yaw), with the given fishing method. power in [0, 1] maps
+// onto the zone's cast distance range and is clamped. The caller has already
+// checked that the player stands still. The checks run in a fixed order:
+// already fishing, too soon, invalid input, method not allowed (the empty
+// method included), target not water.
+func (a *Angler) Cast(originX, originZ, yaw, power float64, method gamedata.Method) CastResult {
 	if a.phase != PhaseIdle {
 		return CastAlreadyFishing
 	}
@@ -324,6 +371,9 @@ func (a *Angler) Cast(originX, originZ, yaw, power float64) CastResult {
 	if !finite(originX) || !finite(originZ) || !finite(yaw) || !finite(power) {
 		return CastInvalidInput
 	}
+	if !a.cfg.Allows(method) {
+		return CastMethodNotAllowed
+	}
 	power = clamp(power, 0, 1)
 	span := a.cfg.zone.CastDistanceM
 	distance := span[0] + float64(power*(span[1]-span[0]))
@@ -332,6 +382,7 @@ func (a *Angler) Cast(originX, originZ, yaw, power float64) CastResult {
 	if !a.cfg.world.InWater(x, z) {
 		return CastTargetNotWater
 	}
+	a.method = method
 	a.originX, a.originZ, a.yaw = originX, originZ, yaw
 	a.distanceM = distance
 	a.floatX, a.floatZ = x, z
@@ -472,10 +523,16 @@ func (a *Angler) View() View {
 		FloatZ:     a.floatZ,
 		DragN:      a.dragN,
 		Reeling:    a.reeling,
+		Method:     a.method,
 	}
 	if a.phase == PhaseBiting {
 		pose := a.script.PoseAt(a.biteTime())
-		v.FloatDy, v.FloatDx, v.FloatTilt = pose.Dy, pose.Dx, pose.Tilt
+		if a.method == gamedata.MethodBottom {
+			// A rod tip script moves Dy only; nothing goes into the float.
+			v.TipDy = pose.Dy
+		} else {
+			v.FloatDy, v.FloatDx, v.FloatTilt = pose.Dy, pose.Dx, pose.Tilt
+		}
 	}
 	if a.phase == PhaseFighting {
 		f := &a.fight
@@ -517,10 +574,12 @@ func (a *Angler) params() FightParams {
 
 // OfferBite is how the fish AI hands a fish to the angler: an individual of
 // the given species and weight has taken the bait. It starts that species'
-// float signal and reports true. It reports false, and changes nothing, when
-// the angler is not waiting with a float on the water, when the species is
-// not one of the zone's, or when the weight is not a finite number; the
-// caller then lets the fish go.
+// signal for the cast's method (float signal, or rod tip signal when bottom
+// fishing) and reports true. It reports false, and changes nothing, when the
+// angler is not waiting with its bait in the water, when the species is not
+// one of the zone's, when bottom fishing and the species has no rod tip
+// signal, or when the weight is not a finite number; the caller then lets
+// the fish go.
 //
 // It is called after the angler's Tick of the same server tick, so the tick
 // of the offer is bite time 0 and View().PhaseTicks is 0 in it. The weight is
@@ -539,9 +598,17 @@ func (a *Angler) OfferBite(speciesID string, weightKg float64) bool {
 	if species == nil {
 		return false
 	}
+	bottom := a.method == gamedata.MethodBottom
+	if bottom && species.BottomBite == nil {
+		return false
+	}
 	a.species = species
 	a.weightKg = clamp(weightKg, species.WeightKg[0], species.WeightKg[1])
-	a.script = MakeBiteScript(a.species, a.cfg.fishing.BiteLeadInS, a.cfg.fishing.SettleS, a.rng)
+	if bottom {
+		a.script = MakeBottomBiteScript(a.species, a.cfg.fishing.BiteLeadInS, a.cfg.fishing.SettleS, a.rng)
+	} else {
+		a.script = MakeBiteScript(a.species, a.cfg.fishing.BiteLeadInS, a.cfg.fishing.SettleS, a.rng)
+	}
 	a.enter(PhaseBiting)
 	return true
 }
@@ -600,7 +667,10 @@ func (a *Angler) stepFight() Event {
 }
 
 // finish ends the cast and forgets the fish. Only the drag setting survives.
+// The result carries the method of the cast that ended.
 func (a *Angler) finish(result Result) Event {
+	result.Method = a.method
+	a.method = ""
 	a.species = nil
 	a.weightKg = 0
 	a.script = BiteScript{}

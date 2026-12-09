@@ -42,7 +42,7 @@ export class RemotePlayers implements GameSystem {
   private tickRateHz = 0;
   private rosterDirty = true;
   private readonly idleRig = createRigFrame();
-  private light: RigLight = { night: 0, skyLight: [1, 1, 1], illuminance: 1, keyLight: [0, 0, 0], skyRadiance: 0 };
+  private light: RigLight = { night: 0, skyLight: [1, 1, 1], illuminance: 1, keyLight: [0, 0, 0], skyRadiance: 0, weather: { cover: 0 } };
 
   constructor(options: RemotePlayersOptions) {
     this.options = options;

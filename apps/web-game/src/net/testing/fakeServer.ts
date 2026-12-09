@@ -3,6 +3,7 @@ import fishingData from '@ufj/game-data/fishing' with { type: 'json' };
 import { stepMovement, type MoveInput, type MoveState, type MoveZone } from '@ufj/game-data/movement';
 import {
   ClientMessageSchema,
+  FishingMethod,
   FishingPhase,
   FishingResult_BreakCause,
   FishingResult_Outcome,
@@ -139,7 +140,7 @@ interface FakePlayer {
   backlogTicks: number;
   dragN: number;
   angler: FakeAngler | null;
-  pendingCast: { yaw: number; power: number } | null;
+  pendingCast: { yaw: number; power: number; method: FishingMethod } | null;
   /** Tick in which the player last actually moved. */
   movedTick: bigint;
   /** Fishing messages taken since the last tick. */
@@ -378,10 +379,10 @@ export class FakeServer {
             return;
           }
           case 'castRequest': {
-            const { yaw, power } = payload.value;
+            const { yaw, power, method } = payload.value;
             this.fishingReceived.push({ playerId: player.id, case: 'castRequest', yaw, power });
             // Like every command, it takes effect on the next tick. A second cast before then replaces the first.
-            if (!this.fishing.ignoreCasts) player.pendingCast = { yaw, power };
+            if (!this.fishing.ignoreCasts) player.pendingCast = { yaw, power, method };
             return;
           }
           case 'strikeRequest':
@@ -556,7 +557,7 @@ export class FakeServer {
       player.pendingCast = null;
       const standing = player.movedTick < this.serverTick - 1n && !player.queue.some((entry) => entry.input.dirX !== 0 || entry.input.dirZ !== 0);
       const secondsSinceCastEnded = Number(this.serverTick - player.castEndedTick) / this.options.tickRateHz;
-      const cast = this.fishing.cast({ x: player.state.x, z: player.state.z, standing, fishing: wasFishing.has(player.id), secondsSinceCastEnded }, pendingCast.yaw, pendingCast.power);
+      const cast = this.fishing.cast({ x: player.state.x, z: player.state.z, standing, fishing: wasFishing.has(player.id), secondsSinceCastEnded }, pendingCast.yaw, pendingCast.power, pendingCast.method);
       if (typeof cast === 'number') {
         player.peer?.deliver(encode({ case: 'castRejected', value: { reason: cast } }));
       } else {

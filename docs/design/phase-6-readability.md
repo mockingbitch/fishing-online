@@ -5,9 +5,9 @@
   - nó trái với chân thực: phải làm mờ que phát sáng, còn vật đổi sáng theo hướng camera;
   - tốn 9–11 ngày.
 - **Quyết định nền** (PLAN.md mục 16, người dùng chốt 2026-12-04):
-  - ~~tiêu chí một chiều: tương phản ≥ 0,8 lần ngày/quang~~ — **thay cùng ngày (v1.1):** ánh sáng đúng vật lý cho tỉ số âm u/mưa ban ngày chỉ 0,1–0,3, nên cổng đổi thành sàn tuyệt đối: phân vị 95 của |ΔL\*| trong ROI ≥ 3 (`assumed`) ở mọi buổi × thời tiết; tỉ số chỉ báo cáo; bóng cá ban đêm không gate;
+  - ~~tiêu chí một chiều: tương phản ≥ 0,8 lần ngày/quang~~ — **thay cùng ngày (v1.1):** ánh sáng đúng vật lý cho tỉ số âm u/mưa ban ngày chỉ 0,1–0,3, nên cổng đổi thành sàn tuyệt đối: ~~phân vị 95 của |ΔL\*| trong ROI ≥ 3~~ — **từ 2026-12-08:** ít nhất 20 pixel trong ROI có |ΔL\*| ≥ 3 (`assumed`, sàn kỹ thuật) ở mọi buổi × thời tiết, phao đứng yên ở cảnh chính chỉ báo cáo; thêm sàn ánh sáng chạng vạng (spec mục 7); tỉ số chỉ báo cáo; bóng cá ban đêm không gate;
   - ưu tiên chân thực, không chuẩn hóa độ sáng vật theo nền, không trợ giúp phi vật lý.
-- **Tiêu chí:** `docs/content/world/day-night-weather.md` mục 7 (v2.3).
+- **Tiêu chí:** `docs/content/world/day-night-weather.md` mục 7 (v2.4).
 - **v1.1 (2026-12-04):** sửa theo review đối kháng — nhất quán năng lượng dưới mây (`weather.transmission`), thích nghi kẹp ≥ 1, bóng cá chọn lớp theo glint so với nước, dấu hiệu bỏ emissive. Các mục 3 và 4 bên dưới đọc theo cổng mới: "tỉ số ≥ 0,8" ở đó chỉ còn là chỉ số báo cáo.
 
 ## 1. Nguyên tắc
@@ -103,17 +103,67 @@ Mọi thay đổi phải có lý do vật lý hoặc quang học độc lập v�
   - có thay đổi code sau khi xem kết quả thì tăng seed và ghi lại số lần thử.
   - Không làm thêm chỗ đứng: hook `placePlayer` chưa có, ghi là giới hạn.
 
-### Tiêu chí đạt
+### Tiêu chí đạt (v2.4, 2026-12-08)
 
-- Calib (24 điều kiện) và tập giữ lại, ở Low và High, mọi đối tượng: tỉ số ≥ 0,8.
-- Tính theo khoảng tin cậy: dòng đạt khi tỉ số − nhiễu ≥ 0,8; dòng không đạt khi tỉ số + nhiễu < 0,8; còn lại ghi CHƯA KIỂM CHỨNG.
-- Báo thêm các dòng có tỉ số > 2 để người dùng thấy ban đêm dễ đọc hơn bao nhiêu (không gate).
+- Cổng xem `day-night-weather.md` mục 7 v2.4 và PLAN.md mục 16:
+  - **Đạt:** trong ROI có ít nhất 20 pixel với |ΔL\*| ≥ 3 sau khi trừ cặp nhiễu.
+  - **Không đạt:** số pixel cộng nhiễu vẫn dưới 20.
+  - **Chưa kiểm chứng:** mọi trường hợp còn lại.
+- Đối tượng gate: phao inset, cắn inset, cắn cảnh chính, ba loại dấu hiệu, bóng cá. Bóng cá được miễn khi trời tối hẳn.
+- Chỉ báo cáo: phao ở cảnh chính, p95 và tỉ số so với ngày/quang.
+- Dòng gate dưới 40 px bị gắn cờ "sát sàn" và chuyển sang playtest.
+- Tiêu chí tỉ số ≥ 0,8 (v2.2) đã bỏ.
 - Kiểm thêm:
   - sàn đêm 0,016;
-  - sàn ΔL\* của cắn câu lúc trưa quang;
   - `make check`;
   - main chunk < 2000 kB;
-  - smoke.
+  - smoke thường, `--first-person` và `--day-cycle`.
+
+### Kết quả đo 2026-12-08 (sau khi sửa sàn hoàng hôn và nâng fill đêm; SwiftShader, 1280×720)
+
+| Lượt | Low: đạt / hỏng | High: đạt / hỏng | Dòng sát sàn (Low / High) |
+|---|---|---|---|
+| Calib (24 điều kiện) | 158 / 1 | 156 / 3 | 1 / 1 |
+| Seed 5 (giữ lại, luật v5) | 125 / 2 | 122 / 5 | 6 / 1 |
+| Hố cũ seed 4 (0,0585 và 0,6215) | 49 / 0 | 48 / 1 | 4 / 0 |
+| Dải hoàng hôn giữ lại (seed 20261208, ghi trước khi đo) | 146 / 1 | 144 / 3 | 14 / 8 |
+
+- Không có dòng nào chưa kiểm chứng.
+- **Mọi dòng hỏng đều là bóng cá ở cảnh chính.** Chúng rơi vào hai vùng:
+  - rạng đông hoặc hoàng hôn dưới mây và mưa: 0–19 px; ở t 0,0305 và 0,613 đã chạm sàn nền tối (BG_FLOOR);
+  - ban ngày mưa ở High: 12–19 px.
+- Trước bản sửa review, bóng cá được miễn khi `night > 0`, nên các dòng hoàng hôn này không bị tính.
+- Các dòng sát sàn phần lớn là gợn lăn tăn và bóng cá dưới mây và mưa lúc hoàng hôn (20–39 px).
+- Hố tối ở t 0,0585 (seed 4) đã hết: phao, cắn và dấu hiệu đều đạt.
+- Sàn đêm (rain, t 0,99) thấp nhất là 0,01609 ở Low và 0,01641 ở High; ngưỡng là 0,016.
+- Lúc hoàng hôn, trời quang hiện tối hơn trời âm u (0,0146–0,0153 so với 0,026–0,028). Đây là giới hạn đã biết, xem backlog.
+- Người dùng chốt ngày 2026-12-09: bóng cá được miễn gate khi tối (đêm hẳn hoặc nước dưới BG_FLOOR); ban ngày, kể cả âm u và mưa, vẫn gate.
+
+### Bóng cá, sửa và đo lại 2026-12-09 (chỉ đo bóng cá)
+
+Lượt đo 2026-12-08 lộ ra hai lỗi trình bày:
+
+1. **Dưới mây game vẫn vẽ lớp lấp lánh.** Ban ngày âm u và mưa, game chọn lớp lấp lánh (+5–9 mã sRGB), mà lớp này lẫn vào nước mưa sáng ở High.
+   - Sửa: lấp lánh nhân (1 − độ phủ mây), vì không có tia nắng thì nước vỡ không lấp lánh (`assumed`).
+2. **Màu "lưng tối" cố định bị phơi sáng kéo lên.** Màu (0,01; 0,025; 0,03) đi qua exposure, nên sáng gần bằng nước âm u buổi sáng.
+   - Lượt đo seed 6 sau bản sửa 1: buổi sáng âm u chỉ 0–19 px, buổi chiều 167–184 px.
+   - Sửa: lưng cá màu đen, tức lấy đi một phần cố định (độ đục) của ánh sáng nước trả về, ở mọi mức sáng.
+
+Kết quả sau cả hai bản sửa (SwiftShader, 1280×720). Mỗi tập giữ lại được rút và ghi lại trước khi đo:
+
+| Lượt | Low: đạt / hỏng | High: đạt / hỏng | Sát sàn (Low / High) |
+|---|---|---|---|
+| Calib (24 điều kiện) | 13 / 0 | 13 / 0 | 0 / 0 |
+| Seed 7 (giữ lại, luật v7) | 13 / 0 | 13 / 0 | 0 / 0 |
+| Dải sáng sớm, chạng vạng giữ lại (seed 20261209: 0,0453 / 0,1122 / 0,1205 / 0,1376 / 0,5251 / 0,6455) | 15 / 0 | 14 / **1** | 1 / 0 |
+| Seed 6 (đã xem, kiểm hồi quy) | 15 / 0 | 15 / 0 | 0 / 2 |
+| Dải chạng vạng 2026-12-08 (đã xem) | 14 / 0 | 14 / 0 | 0 / 0 |
+
+- **Dòng hỏng duy nhất:** High, t 0,1122, âm u, 18 px (Low cùng điều kiện 38 px, sát sàn).
+  - Lúc chụp, cá ở khoảng cách trung bình nên độ đục chỉ 0,25, làm nước tối đi khoảng 25 % trên nền nước tối (bgY 0,035), sát ngưỡng ΔL\* 3.
+  - Đây là tập giữ lại nên không chỉnh số theo nó.
+  - Cách sửa có thể: tăng `shadowMaxAlpha` (0,5) hoặc làm bóng đậm sớm hơn khi cá tới gần. Cả hai là thay đổi độ rõ của bóng cá ở mọi buổi. **Người dùng chốt 2026-12-09: chấp nhận như hiện tại, ghi là giới hạn đã biết, để playtest quyết bóng cá có cần đậm hơn không.**
+- **Phần chưa đo lại:** các đối tượng khác (phao, cắn, dấu hiệu) không đo lại; hai bản sửa chỉ đổi lớp bóng cá.
 
 ### Kiểm bằng mắt
 

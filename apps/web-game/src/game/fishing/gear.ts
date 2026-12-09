@@ -1,6 +1,7 @@
 import fishingFile from '@ufj/game-data/fishing';
 import gearFile from '@ufj/game-data/gear';
 import speciesFile from '@ufj/game-data/species';
+import type { BellParams } from '@ufj/game-data/bell';
 
 /**
  * The numbers of the default loadout that the client needs to draw things: how far
@@ -22,6 +23,13 @@ export interface FishingGear {
   castCooldownSeconds: number;
   /** Furthest any species carries the float sideways during a bite (species.json), metres. */
   maxFloatDriftM: number;
+  /**
+   * The bite bell of bottom fishing (fishing.json methods.bottom.bell): presentation only, the
+   * server ignores it. Null when game-data offers no bottom fishing.
+   */
+  bell: BellParams | null;
+  /** Largest rod tip deflection the server may send (fishing.json methods.bottom.maxTipDeflectM), metres; 0 without bottom fishing. */
+  maxTipDeflectM: number;
 }
 
 /** @throws if game-data's default loadout names gear that does not exist. */
@@ -31,6 +39,7 @@ export function loadDefaultGear(): FishingGear {
   const reel = gearFile.reels.find((item) => item.id === loadout.reel);
   const line = gearFile.lines.find((item) => item.id === loadout.line);
   if (!rod || !reel || !line) throw new Error('game-data default loadout refers to gear that does not exist');
+  const bottom = (fishingFile as { methods?: { bottom?: { maxTipDeflectM: number; bell: BellParams } } }).methods?.bottom;
   return {
     rodPowerN: rod.powerN,
     maxDragN: reel.maxDragN,
@@ -42,6 +51,8 @@ export function loadDefaultGear(): FishingGear {
     castFlightSeconds: fishingFile.cast.flightS,
     castCooldownSeconds: fishingFile.cast.cooldownS,
     maxFloatDriftM: Math.max(0, ...speciesFile.species.map((item) => sidewaysTravel(item.bite))),
+    bell: bottom?.bell ?? null,
+    maxTipDeflectM: bottom?.maxTipDeflectM ?? 0,
   };
 }
 

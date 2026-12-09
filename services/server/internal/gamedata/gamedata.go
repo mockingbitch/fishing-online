@@ -64,10 +64,12 @@ func (d *Data) SpeciesByID(id string) *Species {
 type Zone struct {
 	ID         string
 	MaxPlayers int
-	// Methods lists the fishing methods of the zone, from zones.json. Phase 4
-	// supports exactly one, "float"; a catch record stores Methods[0]. Nil
-	// only for a zone parsed on its own without the field; Load requires it.
-	Methods  []string
+	// Methods lists the fishing methods of the zone, from zones.json, in
+	// file order: no duplicates, and the first is MethodFloat, the default
+	// when a player joins (docs/design/phase-6-bottom-fishing.md section 1.7).
+	// Nil only for a zone parsed on its own without the field; Load
+	// requires it.
+	Methods  []Method
 	World    World
 	Movement Movement
 	// Fishing is nil only for a zone parsed on its own by ParseZones from a
@@ -235,6 +237,19 @@ func (d *Data) checkReferences() error {
 		}
 	}
 	errs = append(errs, d.checkDensitySets()...)
+	// Rule 5: no rod tip signal bends the tip further than the bound.
+	if bottom, ok := d.Fishing.Methods[MethodBottom]; ok {
+		for _, sp := range d.Species {
+			if sp.BottomBite == nil {
+				continue
+			}
+			for _, a := range sp.BottomBite.Amplitudes() {
+				if a.Value > bottom.MaxTipDeflectM {
+					errs = append(errs, fmt.Errorf("species.%s.bottomBite.%s: %g m exceeds fishing.methods.bottom.maxTipDeflectM", sp.ID, a.Name, a.Value))
+				}
+			}
+		}
+	}
 	for _, id := range sortedZoneIDs(d.Zones) {
 		zone := d.Zones[id]
 		if zone.Fishing == nil {
@@ -243,6 +258,20 @@ func (d *Data) checkReferences() error {
 		}
 		if zone.Methods == nil {
 			errs = append(errs, fmt.Errorf("zones.%s: methods is required", id))
+		}
+		bottom := false
+		for _, m := range zone.Methods {
+			if _, described := d.Fishing.Methods[m]; !described {
+				errs = append(errs, fmt.Errorf("zones.%s.methods: %q is not described in fishing.methods", id, m))
+			}
+			bottom = bottom || m == MethodBottom
+		}
+		if bottom {
+			for _, sp := range zone.Fishing.Species {
+				if species := d.SpeciesByID(sp); species != nil && species.BottomBite == nil {
+					errs = append(errs, fmt.Errorf("species.%s.bottomBite: is required, zone %s offers bottom fishing", sp, id))
+				}
+			}
 		}
 		if zone.Habitats == nil {
 			errs = append(errs, fmt.Errorf("zones.%s: features and habitats are required", id))
@@ -532,21 +561,42 @@ func buildZone(rz rawZone, where string) (*Zone, []error) {
 }
 
 // supportedMethods are the fishing methods the server can simulate. The
-// list in validate.mjs (METHODS) is wider: it names methods planned for later
-// phases, which this server must refuse rather than run as float fishing.
-var supportedMethods = map[string]bool{"float": true}
+// list in validate.mjs (METHODS) is the same; a method of a later phase must
+// be refused here rather than run as another one.
+var supportedMethods = map[Method]bool{MethodFloat: true, MethodBottom: true}
 
-// buildMethods checks the methods of a zone: exactly one, and supported.
-func buildMethods(methods []string, fail func(format string, args ...any)) []string {
-	if len(methods) != 1 {
-		fail(".methods: must list exactly one method, has %d", len(methods))
+// buildMethods checks the methods of a zone (rule 1): not empty, no
+// duplicates, every one supported, and the first is float.
+func buildMethods(methods []string, fail func(format string, args ...any)) []Method {
+	if len(methods) == 0 {
+		fail(".methods: must be a non-empty list")
 		return nil
 	}
-	if !supportedMethods[methods[0]] {
-		fail(".methods: %q is not supported by the server (only \"float\")", methods[0])
+	out := make([]Method, 0, len(methods))
+	seen := make(map[Method]bool, len(methods))
+	ok := true
+	for _, raw := range methods {
+		m := Method(raw)
+		if !supportedMethods[m] {
+			fail(".methods: %q is not supported by the server (float, bottom)", raw)
+			ok = false
+			continue
+		}
+		if seen[m] {
+			fail(".methods: %q is listed twice", raw)
+			ok = false
+		}
+		seen[m] = true
+		out = append(out, m)
+	}
+	if methods[0] != string(MethodFloat) {
+		fail(".methods: the first method must be %q, the default when a player joins", MethodFloat)
+		ok = false
+	}
+	if !ok {
 		return nil
 	}
-	return append([]string(nil), methods...)
+	return out
 }
 
 // buildZoneFishing reads the fishing fields of a zone. Once one of them is

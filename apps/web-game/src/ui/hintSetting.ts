@@ -9,6 +9,7 @@ export const CONTROL_HINTS: readonly { keys: string; action: string }[] = [
   { keys: 'Shift', action: 'run' },
   { keys: 'Drag', action: 'look around' },
   { keys: 'Wheel', action: 'zoom · drag knob in a fight' },
+  { keys: 'V', action: 'first / third person (or zoom all the way in)' },
   { keys: 'Hold click / Space', action: 'wind up, release to cast' },
   { keys: 'Click / Space', action: 'strike · hold to reel' },
   { keys: 'Q / E', action: 'loosen / tighten the drag' },

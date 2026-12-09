@@ -29,6 +29,9 @@ export interface FishingHudTargets {
   result?: HudElement | null;
   retrieve?: HudElement | null;
   zoomFrame?: HudElement | null;
+  zoomLabel?: HudElement | null;
+  /** The method selector button (B). */
+  method?: HudElement | null;
 }
 
 export interface ZoomRectSource {
@@ -84,6 +87,7 @@ export function createFishingHud(targets: FishingHudTargets, frame: FishingFrame
       // The zoom frame and the result live outside the root's flow; hide them too.
       hidden('zoomFrame', true);
       hidden('result', true);
+      hidden('method', true);
       return;
     }
     text('prompt', m.prompt);
@@ -104,6 +108,11 @@ export function createFishingHud(targets: FishingHudTargets, frame: FishingFrame
     hidden('power', !m.powerVisible);
     style('powerFill', 'width', pct(m.powerPercent));
     hidden('retrieve', !m.retrieveVisible);
+    // Written only when the selection or its availability changes (a key press, a phase change).
+    hidden('method', !m.methodVisible);
+    text('method', m.methodText);
+    data('method', 'enabled', m.methodEnabled ? 'true' : 'false');
+    data('method', 'method', frame.selectedMethod);
 
     hidden('result', m.resultKey === '');
     text('result', m.resultText);
@@ -111,6 +120,7 @@ export function createFishingHud(targets: FishingHudTargets, frame: FishingFrame
     data('result', 'highlight', m.resultHighlight ? 'true' : 'false');
 
     hidden('zoomFrame', !m.zoomVisible);
+    text('zoomLabel', m.zoomLabel);
     if (m.zoomVisible) {
       const rect = zoom.zoomRect;
       style('zoomFrame', 'left', pct(rect.x * 100));
@@ -124,7 +134,7 @@ export function createFishingHud(targets: FishingHudTargets, frame: FishingFrame
     frameUpdate: write,
     /** The game stopped: nothing fishing-related may stay on screen. */
     clear() {
-      for (const name of ['root', 'zoomFrame', 'result', 'power', 'retrieve', 'notice'] as const) {
+      for (const name of ['root', 'zoomFrame', 'result', 'power', 'retrieve', 'notice', 'method'] as const) {
         const el = targets[name];
         if (el) el.hidden = true;
       }

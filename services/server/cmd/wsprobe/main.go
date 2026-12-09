@@ -18,7 +18,8 @@
 //	iplimit   opens sockets from this machine until the per-address limits refuse them
 //	emptyidle a joined client sends only empty messages until the server closes it
 //	names     tries a list of display names and prints the verdict for each
-//	fish      plays whole casts (-plan land,miss,break,lost,...) reacting only to what a client sees, tick by tick
+//	fish      plays whole casts (-plan land,miss,break,lost,...) reacting only to what a client sees, tick by tick; -method float|bottom picks the fishing method
+//	bottom    fish with -method bottom: reacts to the rod tip (tip_dy) and checks that every entry says BOTTOM and no float pose is sent
 //	fishflood spams fishing messages to show the per-tick drag bound and the rate limit
 //	fishburst sends "press reel, 3 drag clicks, release" in one burst, then a strike behind reel messages
 //	signs     one client fishes at the landing; a second walks far along the bank; shows who is sent which surface signs
@@ -58,12 +59,13 @@ import (
 var (
 	url      = flag.String("url", "ws://127.0.0.1:8080/ws", "WebSocket URL of the server")
 	zone     = flag.String("zone", "freshwater_lake_01", "zone id to join")
-	scenario = flag.String("scenario", "demo", "demo, full, bad, slow or load")
+	scenario = flag.String("scenario", "demo", "demo, full, bad, slow, load, fish, bottom, ... (see the package comment)")
 	duration = flag.Duration("duration", 10*time.Second, "how long the measuring scenarios run")
 	plan     = flag.String("plan", "land,miss,break", "fish: what to try on each cast, in order: land, miss, break or lost")
 	anglers  = flag.Int("anglers", 1, "fish: how many clients fish at once, each following the plan")
 	quiet    = flag.Bool("quiet", false, "fish: print results only")
 	reaction = flag.Int("reaction", 0, "fish: ticks the bot waits between seeing the float's signal and striking (6 is 200 ms)")
+	method   = flag.String("method", "float", "fish: fishing method of every cast, float or bottom (the bottom scenario forces bottom)")
 	httpBase = flag.String("http", "", "base URL of the HTTP API (default: scheme and host of -url)")
 	password = flag.String("password", "probe-password-0001", "password of the probe accounts probe01..probe24")
 )
@@ -94,6 +96,9 @@ func main() {
 	case "names":
 		err = names(ctx)
 	case "fish":
+		err = fish(ctx)
+	case "bottom":
+		*method = "bottom"
 		err = fish(ctx)
 	case "fishflood":
 		err = fishFlood(ctx)
@@ -792,6 +797,27 @@ func shouldStrike(fs *ufjv1.FishingState) (bool, string) {
 	return false, ""
 }
 
+// shouldStrikeTip is shouldStrike for bottom fishing: the rod tip is pulled
+// down at least 4 cm (a take, a pull or a run; taps and knocks stay within
+// 2 cm).
+func shouldStrikeTip(fs *ufjv1.FishingState) (bool, string) {
+	if fs.GetTipDy() <= -0.04 {
+		return true, "rod tip pulled down"
+	}
+	return false, ""
+}
+
+// wireCastMethod maps -method onto the wire.
+func wireCastMethod() (ufjv1.FishingMethod, error) {
+	switch *method {
+	case "float":
+		return ufjv1.FishingMethod_FISHING_METHOD_FLOAT, nil
+	case "bottom":
+		return ufjv1.FishingMethod_FISHING_METHOD_BOTTOM, nil
+	}
+	return 0, fmt.Errorf("unknown -method %q (float or bottom)", *method)
+}
+
 // tally counts what the anglers of one run got.
 type tally struct {
 	mu       sync.Mutex
@@ -867,6 +893,9 @@ func sendReel(ctx context.Context, c *client, reeling bool, drag int32) error {
 
 // fish plays the plan once per angler and prints what each one sees.
 func fish(ctx context.Context) error {
+	if _, err := wireCastMethod(); err != nil {
+		return err
+	}
 	steps := strings.Split(*plan, ",")
 	for _, st := range steps {
 		switch st {
@@ -932,11 +961,17 @@ func fishOne(ctx context.Context, c *client, steps []string, total *tally) error
 	defer stopMoves()
 	go sendInputs(moveCtx, c, 0, 0, false)
 
+	castMethod, err := wireCastMethod()
+	if err != nil {
+		return err
+	}
+	bottom := castMethod == ufjv1.FishingMethod_FISHING_METHOD_BOTTOM
+	castMsg := &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_CastRequest{CastRequest: &ufjv1.CastRequest{Yaw: 0, Power: 0.5, Method: castMethod}}}
 	for n, step := range steps {
-		if err := c.send(ctx, &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_CastRequest{CastRequest: &ufjv1.CastRequest{Yaw: 0, Power: 0.5}}}); err != nil {
+		if err := c.send(ctx, castMsg); err != nil {
 			return err
 		}
-		say("cast %d (%s): CastRequest yaw=0 power=0.5", n+1, step)
+		say("cast %d (%s): CastRequest yaw=0 power=0.5 method=%v", n+1, step, castMethod)
 
 		var (
 			phase      ufjv1.FishingPhase
@@ -963,7 +998,7 @@ func fishOne(ctx context.Context, c *client, steps []string, total *tally) error
 				// The spacing after the previous cast: ask again shortly,
 				// as a client would.
 				time.Sleep(100 * time.Millisecond)
-				if err := c.send(ctx, &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_CastRequest{CastRequest: &ufjv1.CastRequest{Yaw: 0, Power: 0.5}}}); err != nil {
+				if err := c.send(ctx, castMsg); err != nil {
 					return err
 				}
 
@@ -1002,6 +1037,17 @@ func fishOne(ctx context.Context, c *client, steps []string, total *tally) error
 					continue
 				}
 				floatX, floatZ, floatSet = fs.GetFloatX(), fs.GetFloatZ(), true
+				// Every entry of a cast says its method; a bottom cast never
+				// moves the float and a float cast never moves the tip.
+				if fs.GetMethod() != castMethod {
+					return fmt.Errorf("tick %d: entry with method %v, cast with %v", snap.GetServerTick(), fs.GetMethod(), castMethod)
+				}
+				if bottom && (fs.GetFloatDy() != 0 || fs.GetFloatDx() != 0 || fs.GetFloatTilt() != 0) {
+					return fmt.Errorf("tick %d: float pose on a bottom cast: %v", snap.GetServerTick(), fs)
+				}
+				if (!bottom || fs.GetPhase() != ufjv1.FishingPhase_FISHING_PHASE_BITING) && fs.GetTipDy() != 0 {
+					return fmt.Errorf("tick %d: tip_dy %v in %v with method %v", snap.GetServerTick(), fs.GetTipDy(), fs.GetPhase(), fs.GetMethod())
+				}
 				if fs.GetPhase() == ufjv1.FishingPhase_FISHING_PHASE_WAITING && landedTick == 0 {
 					landedTick = snap.GetServerTick()
 				}
@@ -1011,10 +1057,17 @@ func fishOne(ctx context.Context, c *client, steps []string, total *tally) error
 				}
 				switch phase {
 				case ufjv1.FishingPhase_FISHING_PHASE_BITING:
+					if bottom && strikeTick == 0 {
+						say("tick %d: tip_dy %.4f m", snap.GetServerTick(), fs.GetTipDy())
+					}
 					if strikeTick == 0 {
-						if ok, why := shouldStrike(fs); ok {
+						ok, why := shouldStrike(fs)
+						if bottom {
+							ok, why = shouldStrikeTip(fs)
+						}
+						if ok {
 							strikeTick = snap.GetServerTick() + uint64(*reaction)
-							say("tick %d: %s (dy %.3f, dx %.3f, tilt %.2f) -> strike in %d ticks", snap.GetServerTick(), why, fs.GetFloatDy(), fs.GetFloatDx(), fs.GetFloatTilt(), *reaction)
+							say("tick %d: %s (dy %.3f, dx %.3f, tilt %.2f, tip %.3f) -> strike in %d ticks", snap.GetServerTick(), why, fs.GetFloatDy(), fs.GetFloatDx(), fs.GetFloatTilt(), fs.GetTipDy(), *reaction)
 						}
 					}
 					if !struck && strikeTick != 0 && snap.GetServerTick() >= strikeTick {

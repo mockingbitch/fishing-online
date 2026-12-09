@@ -60,3 +60,13 @@ export function interpolateFloatPose(previous: FloatSample | null, current: Floa
 export function crossedBelow(previousDy: number, dy: number, depthM: number): boolean {
   return dy < -depthM && previousDy >= -depthM;
 }
+
+/**
+ * The rod tip deflection between two server states (bottom fishing, tip_dy), on the same
+ * clock as the float. With no earlier state the newest is drawn as it is. Never beyond what
+ * the server sent.
+ */
+export function interpolateTipDy(previous: { tipDy: number } | null, current: { tipDy: number }, alpha: number): number {
+  const from = previous ?? current;
+  return from.tipDy + (current.tipDy - from.tipDy) * alpha;
+}

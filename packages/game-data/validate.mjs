@@ -196,6 +196,119 @@ const biteSpecs = {
   },
 };
 
+// Rod tip signal of bottom fishing (docs/design/phase-6-bottom-fishing.md section 3,
+// docs/content/techniques/bottom-fishing.md section 3.2). Only Dy moves: the tip deflection in
+// metres, negative is down. The server builds the keyframes (fishing.MakeBottomBiteScript).
+const bottomBiteSpecs = {
+  tap: {
+    kind: SKIP,
+    taps: range(1, { integer: true }),
+    tapDownS: pos,
+    tapUpS: pos,
+    tapDepthM: posRange,
+    gapS: posRange,
+    takeRampS: pos,
+    takeDepthM: pos,
+    takeHoldS: pos,
+    releaseS: pos,
+    releaseKickM: nonNeg,
+  },
+  pull: {
+    kind: SKIP,
+    knocks: range(0, { integer: true }),
+    knockS: pos,
+    knockDepthM: pos,
+    knockGapS: posRange,
+    pullS: pos,
+    pullDepthM: pos,
+    holdS: pos,
+    runS: pos,
+    runDepthM: pos,
+    windowDelayS: pos,
+    releaseS: pos,
+  },
+  dropback: {
+    kind: SKIP,
+    twitchS: pos,
+    twitchM: pos,
+    pauseS: posRange,
+    riseS: pos,
+    riseM: pos,
+    slackS: pos,
+    pullS: pos,
+    pullDepthM: pos,
+    holdS: pos,
+    releaseS: pos,
+  },
+};
+
+// Every segment of a rod tip signal lasts at least this many server ticks (rule 4), so the
+// tick sampling cannot cut a tap or a pull away.
+export const BOTTOM_MIN_SEGMENT_TICKS = 3;
+// The bottom strike window equals the float window of the same species within this (rule 6).
+export const BOTTOM_WINDOW_TOLERANCE_S = 0.05;
+
+/** The segments of a bottom bite that rule 4 bounds, as [name, seconds]. */
+export function bottomSegments(b) {
+  switch (b.kind) {
+    case 'tap':
+      return [['tapDownS', b.tapDownS], ['tapUpS', b.tapUpS], ['gapS[0]', b.gapS?.[0]], ['takeRampS', b.takeRampS], ['takeHoldS', b.takeHoldS], ['releaseS', b.releaseS]];
+    case 'pull':
+      return [['knockS/2', b.knockS / 2], ['knockGapS[0]', b.knockGapS?.[0]], ['pullS', b.pullS], ['holdS', b.holdS], ['runS', b.runS], ['releaseS', b.releaseS]];
+    case 'dropback':
+      return [['twitchS/2', b.twitchS / 2], ['pauseS[0]', b.pauseS?.[0]], ['riseS', b.riseS], ['slackS', b.slackS], ['pullS', b.pullS], ['holdS', b.holdS], ['releaseS', b.releaseS]];
+    default:
+      return [];
+  }
+}
+
+/** The largest |Dy| each amplitude of a bottom bite reaches (rule 5), as [name, metres]. */
+export function bottomAmplitudes(b) {
+  switch (b.kind) {
+    case 'tap':
+      return [['tapDepthM[1]', b.tapDepthM?.[1]], ['takeDepthM', b.takeDepthM], ['releaseKickM', b.releaseKickM]];
+    case 'pull':
+      return [['knockDepthM', b.knockDepthM], ['pullDepthM', b.pullDepthM], ['runDepthM', b.runDepthM]];
+    case 'dropback':
+      return [['twitchM', b.twitchM], ['riseM', b.riseM], ['pullDepthM', b.pullDepthM]];
+    default:
+      return [];
+  }
+}
+
+/** Length of the strike window of a bottom bite, before the grace (rule 6); NaN when unknown. */
+export function bottomWindowS(b) {
+  switch (b?.kind) {
+    case 'tap':
+      return b.takeRampS + b.takeHoldS;
+    case 'pull':
+      return b.pullS + b.holdS + b.runS - b.windowDelayS;
+    case 'dropback':
+      return b.pullS + b.holdS;
+    default:
+      return Number.NaN;
+  }
+}
+
+/** Length of the strike window of a float bite, before the grace (rule 6); NaN when unknown. */
+export function floatWindowS(b) {
+  switch (b?.kind) {
+    case 'nibble':
+      return b.takeRampS + b.takeHoldS;
+    case 'lift':
+      return b.liftS + b.holdS + b.runS - b.windowDelayS;
+    case 'drift':
+      return b.driftS - b.windowDelayS;
+    default:
+      return Number.NaN;
+  }
+}
+
+/** True when seconds lasts at least BOTTOM_MIN_SEGMENT_TICKS ticks at SESSION_TICK_HZ (rounding error forgiven). */
+function atLeastMinTicks(seconds) {
+  return isNum(seconds) && seconds * SESSION_TICK_HZ >= BOTTOM_MIN_SEGMENT_TICKS - TICK_EPS;
+}
+
 const speciesSpec = {
   id: snakeId,
   nameVi: str,
@@ -211,6 +324,8 @@ const speciesSpec = {
   docileBehaviors: SKIP,
   behaviors: SKIP,
   bite: SKIP,
+  // Optional: the rod tip signal when bottom fishing. Required for a species of a zone that offers bottom.
+  bottomBite: SKIP,
   ai: SKIP,
 };
 
@@ -221,6 +336,7 @@ export function validateSpecies(file) {
     if (!['balanceStatus', 'playtestedOn', 'source', 'note', 'species'].includes(key)) problems.push(`species: unknown key "${key}"`);
   }
   const bites = new Map();
+  const bottomBites = new Map();
   checkList(file.species, 'species', problems, (sp, w) => {
     checkObject(sp, w, speciesSpec, problems);
     checkObject(sp.bolt, `${w}.bolt`, { mult: posRange, durS: posRange, tellS: nonNeg }, problems);
@@ -266,8 +382,39 @@ export function validateSpecies(file) {
       if (bites.has(signature)) problems.push(`${w}.bite: identical to ${bites.get(signature)}; each species needs its own float signal`);
       bites.set(signature, w);
     }
+
+    if (sp.bottomBite !== undefined) checkBottomBite(sp, w, bottomBites, problems);
   });
   return problems;
+}
+
+/** Rules 3, 4 (segments), 6, 7 and 8 of docs/design/phase-6-bottom-fishing.md section 3. */
+function checkBottomBite(sp, w, bottomBites, problems) {
+  const b = sp.bottomBite;
+  const bw = `${w}.bottomBite`;
+  if (!isObj(b) || !bottomBiteSpecs[b.kind]) {
+    problems.push(`${bw}.kind: must be one of ${Object.keys(bottomBiteSpecs).join(', ')}`);
+    return;
+  }
+  const before = problems.length;
+  checkObject(b, bw, bottomBiteSpecs[b.kind], problems);
+  if (problems.length > before) return; // the rules below need every field
+  for (const [name, seconds] of bottomSegments(b)) {
+    if (!atLeastMinTicks(seconds)) {
+      problems.push(`${bw}.${name}: ${seconds} s is shorter than ${BOTTOM_MIN_SEGMENT_TICKS} ticks at ${SESSION_TICK_HZ} Hz`);
+    }
+  }
+  if (b.kind === 'pull' && b.windowDelayS >= b.pullS + b.holdS + b.runS) {
+    problems.push(`${bw}.windowDelayS: the strike window would open after the take has ended`);
+  }
+  const bottomWindow = bottomWindowS(b);
+  const floatWindow = floatWindowS(sp.bite);
+  if (isNum(floatWindow) && !(Math.abs(bottomWindow - floatWindow) <= BOTTOM_WINDOW_TOLERANCE_S + TICK_EPS)) {
+    problems.push(`${bw}: the strike window lasts ${bottomWindow} s, the float window ${floatWindow} s; they must match within ${BOTTOM_WINDOW_TOLERANCE_S} s`);
+  }
+  const signature = canonical(b);
+  if (bottomBites.has(signature)) problems.push(`${bw}: identical to ${bottomBites.get(signature)}; each species needs its own rod tip signal`);
+  bottomBites.set(signature, w);
 }
 
 // ---------------------------------------------------------------- gear
@@ -672,6 +819,10 @@ export function validateZones(file, speciesIds) {
       for (const entry of list) if (!isKnown(entry)) problems.push(`${w}.${name}: unknown value ${JSON.stringify(entry)}`);
     };
     checkSet(zone.methods, 'methods', (m) => METHODS.includes(m));
+    // Joining a room always starts with the float (PLAN.md 16): the client picks methods[0].
+    if (Array.isArray(zone.methods) && zone.methods.length > 0 && zone.methods[0] !== 'float') {
+      problems.push(`${w}.methods: the first method must be "float", the default when a player joins`);
+    }
     checkSet(zone.species, 'species', (s) => speciesIds.has(s));
     checkWorld(zone, w, problems);
     checkMovement(zone, w, problems);
@@ -872,11 +1023,35 @@ function checkWeather(weather, problems) {
   if (states.length > 0 && !irreducible(states)) problems.push(`${w}.states: every state must be reachable from every other one`);
 }
 
+// Fishing methods (docs/design/phase-6-bottom-fishing.md section 3, rule 2). bell is read by the
+// client's bell only (bell.mjs); the server ignores it.
+const methodSpecs = {
+  float: { nameVi: str },
+  bottom: { nameVi: str, maxTipDeflectM: pos, bell: SKIP },
+};
+
+function checkMethods(methods, problems) {
+  if (!isObj(methods)) {
+    problems.push('fishing.methods: must be an object');
+    return;
+  }
+  for (const key of Object.keys(methods)) {
+    if (!(key in methodSpecs)) problems.push(`fishing.methods: unknown key "${key}"`);
+  }
+  if (!isObj(methods.float)) problems.push('fishing.methods.float: is required; every other method comes on top of it');
+  for (const [id, spec] of Object.entries(methodSpecs)) {
+    if (methods[id] !== undefined) checkObject(methods[id], `fishing.methods.${id}`, spec, problems);
+  }
+  if (isObj(methods.bottom)) {
+    checkObject(methods.bottom.bell, 'fishing.methods.bottom.bell', { strokeM: pos, heavyM: pos, clunkSpeedMs: pos, maxStrokesPerS: pos }, problems);
+  }
+}
+
 export function validateFishing(file) {
   const problems = [];
   if (!checkHeader(file, 'fishing', problems)) return problems;
   for (const key of Object.keys(file)) {
-    if (!['balanceStatus', 'playtestedOn', 'source', 'note', 'simulation', 'cast', 'bite', 'fight', 'input', 'limits', 'fishAi', 'session', 'worldClock', 'weather'].includes(key)) {
+    if (!['balanceStatus', 'playtestedOn', 'source', 'note', 'simulation', 'cast', 'bite', 'methods', 'fight', 'input', 'limits', 'fishAi', 'session', 'worldClock', 'weather'].includes(key)) {
       problems.push(`fishing: unknown key "${key}"`);
     }
   }
@@ -885,6 +1060,11 @@ export function validateFishing(file) {
   // cooldownS is the minimum time between the end of one cast and the start of the next.
   checkObject(file.cast, 'fishing.cast', { flightS: pos, cooldownS: nonNeg }, problems);
   checkObject(file.bite, 'fishing.bite', { leadInS: nonNeg, strikeGraceS: nonNeg, settleS: pos }, problems);
+  // The rod tip settles for settleS at the end of a bottom bite too (rule 4).
+  if (isObj(file.bite) && isNum(file.bite.settleS) && !atLeastMinTicks(file.bite.settleS)) {
+    problems.push(`fishing.bite.settleS: ${file.bite.settleS} s is shorter than ${BOTTOM_MIN_SEGMENT_TICKS} ticks at ${SESSION_TICK_HZ} Hz`);
+  }
+  checkMethods(file.methods, problems);
   // How far one ReelInput message may turn the drag, in clicks.
   checkObject(file.input, 'fishing.input', { maxDragStepsPerMessage: intIn(1, 50) }, problems);
   // A fight nobody is playing must end: after this long the hook is lost.
@@ -1108,6 +1288,108 @@ export function checkProgressionLock(lock, data) {
   return problems;
 }
 
+/**
+ * Bell boundary of a pull (docs/design/phase-6-bottom-fishing.md section 3): the bell turns heavy
+ * when the pull reaches heavyM, which must happen in [windowStart - 0.2 s, windowStart] and at
+ * least two ticks from both ends, so the heavy bell marks the opening of the window at every
+ * sampling phase. Times are from the start of the pull; null when the rule holds.
+ */
+export const PULL_HEAVY_LEAD_S = 0.2;
+export const PULL_HEAVY_MARGIN_TICKS = 2;
+export function pullHeavyProblem(b, heavyM) {
+  if (!(b.pullDepthM > heavyM)) return `pullDepthM ${b.pullDepthM} m never reaches the heavy bell (${heavyM} m) during the pull`;
+  const touch = (b.pullS * heavyM) / b.pullDepthM;
+  const lo = b.windowDelayS - PULL_HEAVY_LEAD_S;
+  const hi = b.windowDelayS;
+  const margin = PULL_HEAVY_MARGIN_TICKS / SESSION_TICK_HZ;
+  if (touch < lo + margin - TICK_EPS || touch > hi - margin + TICK_EPS) {
+    return `the pull reaches the heavy bell ${touch.toFixed(4)} s in, it must lie in [${(lo + margin).toFixed(4)}, ${(hi - margin).toFixed(4)}] (windowStart - ${PULL_HEAVY_LEAD_S} s .. windowStart, ${PULL_HEAVY_MARGIN_TICKS} ticks from each end)`;
+  }
+  return null;
+}
+
+/**
+ * Bell cadence of a bottom bite (docs/content/techniques/bottom-fishing.md sections 2 and 3.3),
+ * checked on the data alone so that `npm run validate` catches it before the Go vectors are
+ * regenerated. bell.test.mjs checks the same rules on the sampled series (M1, M2); this is the
+ * cheaper, earlier net. The Go loader ignores fishing.methods.bottom.bell, so these rules live here
+ * only.
+ *
+ * - Quiet amplitude: the shallow moves before the window (tilapia taps, common carp knocks, grass
+ *   carp twitch) stay light: their deepest point is below heavyM (by more than BELL_DEPTH_EPS_M), so
+ *   no "keng" rings before the window opens. No margin is needed beyond that: the tip signal is
+ *   linear between keyframes (BiteScript.PoseAt), so a tick sample is never deeper than the deepest
+ *   keyframe; the client feeds the bell exactly the server's samples, one per tick (bellTrack.ts),
+ *   never the per-frame interpolated tip; and bell.mjs decides heavy on dy interpolated linearly
+ *   between two samples, which never goes past either sample. A lost snapshot only joins two
+ *   segments, which is the same straight-line argument. BELL_DEPTH_EPS_M covers the rounding on
+ *   the way: tip_dy is a float32 on the wire (about 2e-9 m at 3 cm) and the Go vectors store whole
+ *   micrometres.
+ * - Slow rise: the way back up of those moves rings strokes, it must not clunk: its speed is below
+ *   clunkSpeedMs (by more than BELL_SPEED_EPS_MS). Sampling at the server tick never makes a slow
+ *   segment faster (a tick across a corner averages two speeds), and a lost snapshot only averages
+ *   more, so no margin is needed beyond the rounding.
+ * - Clunk: the grass carp's slack rise (riseM / riseS) and the release of every species after the
+ *   window (tilapia (takeDepthM + releaseKickM) / releaseS, common carp runDepthM / releaseS, grass
+ *   carp pullDepthM / releaseS) are at least clunkSpeedMs * BELL_CLUNK_MARGIN. The rise is the
+ *   grass carp's signature "cạch" (section 2). The release "cạch" is what the proposal tells for the
+ *   tilapia ("giật muộn thì nghe cạch: mồi đã mất"); it is required of the two carps too, because a
+ *   slow release would ring 25-55 strokes right after the window closes, which sounds like a new
+ *   bite and invites a strike that can only miss.
+ *
+ * Why BELL_CLUNK_MARGIN (1.25, assumed): every segment lasts >= 3 ticks (rule 4), so a fast segment
+ * keeps at least two whole ticks at its keyframe speed, and one lost snapshot still leaves one of
+ * them whole. The server does drop frames to a peer whose queue is full (session/peer.go Send), and
+ * the client then feeds the bell one longer segment that mixes fast ticks with the slower tick
+ * next to them, at a lower speed. With the margin a merged segment of k fast ticks and one still
+ * tick still clunks when k >= 4 (k / (k + 1) * 1.25 >= 1). It is a cushion for a few lost
+ * snapshots in a row, not a bound derived from them; not playtested.
+ * Returns the problems, empty when the rules hold.
+ */
+export const BELL_DEPTH_EPS_M = 1e-6;
+export const BELL_SPEED_EPS_MS = 1e-4;
+export const BELL_CLUNK_MARGIN = 1.25;
+export function bellCadenceProblems(b, bell) {
+  const problems = [];
+  if (!isObj(b) || !isObj(bell) || !isNum(bell.heavyM) || !isNum(bell.clunkSpeedMs)) return problems;
+  const quietBelow = bell.heavyM - BELL_DEPTH_EPS_M;
+  const slowBelow = bell.clunkSpeedMs - BELL_SPEED_EPS_MS;
+  const clunkMin = bell.clunkSpeedMs * BELL_CLUNK_MARGIN;
+  /** @type {Array<[string, number]>} */ let quiet = [];
+  /** @type {Array<[string, number]>} */ let slow = [];
+  /** @type {Array<[string, number]>} */ let clunk = [];
+  switch (b.kind) {
+    case 'tap':
+      quiet = [['tapDepthM[1]', b.tapDepthM?.[1]]];
+      slow = [['tapDepthM[1] / tapUpS', b.tapDepthM?.[1] / b.tapUpS]];
+      clunk = [['(takeDepthM + releaseKickM) / releaseS', (b.takeDepthM + b.releaseKickM) / b.releaseS]];
+      break;
+    case 'pull':
+      quiet = [['knockDepthM', b.knockDepthM]];
+      slow = [['knockDepthM / (knockS / 2)', b.knockDepthM / (b.knockS / 2)]];
+      clunk = [['runDepthM / releaseS', b.runDepthM / b.releaseS]];
+      break;
+    case 'dropback':
+      quiet = [['twitchM', b.twitchM]];
+      slow = [['twitchM / (twitchS / 2)', b.twitchM / (b.twitchS / 2)]];
+      clunk = [['riseM / riseS', b.riseM / b.riseS], ['pullDepthM / releaseS', b.pullDepthM / b.releaseS]];
+      break;
+    default:
+      return problems;
+  }
+  // A NaN or infinite value (a missing key or a zero duration) is reported by the per-kind checks.
+  for (const [name, m] of quiet) {
+    if (Number.isFinite(m) && !(m < quietBelow)) problems.push(`${name} ${m} m reaches bell.heavyM (${bell.heavyM} m) before the window opens, so the bell would ring "keng" there; it must stay below ${bell.heavyM} m (by more than ${BELL_DEPTH_EPS_M} m)`);
+  }
+  for (const [name, v] of slow) {
+    if (Number.isFinite(v) && !(v < slowBelow)) problems.push(`${name} = ${v.toFixed(4)} m/s would clunk on the way up; it must stay below bell.clunkSpeedMs = ${bell.clunkSpeedMs} m/s (by more than ${BELL_SPEED_EPS_MS} m/s)`);
+  }
+  for (const [name, v] of clunk) {
+    if (Number.isFinite(v) && !(v >= clunkMin - TICK_EPS)) problems.push(`${name} = ${v.toFixed(4)} m/s is no clunk; it must be >= bell.clunkSpeedMs * ${BELL_CLUNK_MARGIN} = ${clunkMin.toFixed(4)} m/s`);
+  }
+  return problems;
+}
+
 // ---------------------------------------------------------------- all
 export function validateAll(data) {
   if (!isObj(data)) return ['data: must be an object with species, gear, zones, fishing and progression'];
@@ -1165,6 +1447,36 @@ export function validateAll(data) {
     for (const set of [...sets].sort()) {
       if (!periods.some((p) => p.fish === set)) cross.push(`zones: density set ${set} is used by no period of fishing.worldClock`);
     }
+  }
+  // Fishing methods (docs/design/phase-6-bottom-fishing.md section 3, rules 1, 5 and 9, the bell
+  // boundary of the common carp, and the bell cadence of every species).
+  const methods = isObj(data.fishing) && isObj(data.fishing.methods) ? data.fishing.methods : undefined;
+  const bottom = methods && isObj(methods.bottom) ? methods.bottom : undefined;
+  for (const zone of zones) {
+    if (!methods || !Array.isArray(zone.methods)) continue;
+    for (const m of zone.methods) {
+      if (METHODS.includes(m) && !isObj(methods[m])) cross.push(`zones.${zone.id}.methods: "${m}" is not described in fishing.methods`);
+    }
+    if (!zone.methods.includes('bottom')) continue;
+    for (const id of Array.isArray(zone.species) ? zone.species : []) {
+      const s = speciesById.get(id);
+      if (s && s.bottomBite === undefined) cross.push(`species.${id}.bottomBite: is required, zone ${zone.id} offers bottom fishing`);
+    }
+  }
+  for (const s of speciesList.filter(isObj)) {
+    const b = s.bottomBite;
+    if (!isObj(b) || !bottomBiteSpecs[b.kind]) continue;
+    if (bottom && isNum(bottom.maxTipDeflectM)) {
+      for (const [name, metres] of bottomAmplitudes(b)) {
+        if (isNum(metres) && metres > bottom.maxTipDeflectM) cross.push(`species.${s.id}.bottomBite.${name}: ${metres} m exceeds fishing.methods.bottom.maxTipDeflectM`);
+      }
+    }
+    const heavyM = bottom && isObj(bottom.bell) ? bottom.bell.heavyM : undefined;
+    if (b.kind === 'pull' && isNum(heavyM)) {
+      const problem = pullHeavyProblem(b, heavyM);
+      if (problem) cross.push(`species.${s.id}.bottomBite: ${problem}`);
+    }
+    if (bottom) for (const problem of bellCadenceProblems(b, bottom.bell)) cross.push(`species.${s.id}.bottomBite: ${problem}`);
   }
   // Weight classes split each species' range in whole grams, so the range must span at least two.
   for (const sp of speciesList.filter(isObj)) {

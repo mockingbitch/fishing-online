@@ -2,6 +2,7 @@
 // saves screenshots of each stage for a human to look at. Usage:
 //   node scripts/fishing-shots.mjs <output-dir> [low|high] [url]
 import puppeteer from 'puppeteer-core';
+import { findChrome } from './lib/chrome.mjs';
 import { loginIfAsked } from './lib/account.mjs';
 
 const outDir = process.argv[2];
@@ -9,7 +10,7 @@ const quality = process.argv[3] ?? 'high';
 const base = process.argv[4] ?? 'http://localhost:5173/';
 if (!outDir) throw new Error('usage: node scripts/fishing-shots.mjs <output-dir> [low|high] [url]');
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const chromePath = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const chromePath = findChrome();
 
 const browser = await puppeteer.launch({
   executablePath: chromePath,

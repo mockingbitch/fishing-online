@@ -4,9 +4,11 @@ import type { FishingEvent, GameClient } from '../../net/gameClient';
 import type { GameSystem } from '../engine/GameLoop';
 import { fishingConfig } from './fishingConfig';
 import type { FishingIntents } from './fishingInput';
-import { crossedBelow, interpolateFloatPose, snapshotAlpha } from './floatPose';
+import { BellTrack } from './bellTrack';
+import { crossedBelow, interpolateFloatPose, interpolateTipDy, snapshotAlpha } from './floatPose';
 import { createFishingFrame, isOnWater, type FishingFrame, type LocalCue } from './frame';
 import type { FishingGear } from './gear';
+import { methodFromWire, methodToWire, nextMethod, type MethodId } from './method';
 import { ReelSender } from './reelSender';
 import { ServerTickClock } from './serverClock';
 import { FishingViewState } from './viewState';
@@ -26,6 +28,8 @@ export interface FishingSessionOptions {
   stillInputsAcknowledged?: () => number;
   /** Milliseconds on the same monotonic clock the GameClient stamps snapshots with. */
   now?: () => number;
+  /** Fishing methods the zone offers (zones.json), the default first. Absent: float only. */
+  methods?: readonly MethodId[];
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -53,6 +57,8 @@ export class FishingSession implements GameSystem {
   readonly view = new FishingViewState();
   /** Fishing requests sent since the game started, by kind. For diagnostics and tests. */
   readonly sent = { cast: 0, strike: 0, reel: 0, retrieve: 0 };
+  /** The own bite bell (bottom fishing), fed tick by tick from the server's states. */
+  readonly bell: BellTrack;
 
   private readonly options: FishingSessionOptions;
   private readonly now: () => number;
@@ -67,8 +73,16 @@ export class FishingSession implements GameSystem {
   private chargePower = 0;
   private chargeSeconds = 0;
   private castYaw: number | null = null;
-  /** A released cast waiting for the player to have stood still long enough for the server. */
-  private heldCast: { yaw: number; power: number } | null = null;
+  /** A released cast waiting for the player to have stood still long enough for the server. Keeps the method chosen at release. */
+  private heldCast: { yaw: number; power: number; method: MethodId } | null = null;
+  private readonly methods: readonly MethodId[];
+  /** The method the next cast asks for (B, the HUD button). Intent only. */
+  private selected: MethodId;
+  /**
+   * After a join or a resume the selection follows the method of the cast the server says is out,
+   * so a reload in the middle of a bottom cast does not flip the choice back to float.
+   */
+  private adoptServerMethod = true;
   private castPendingSeconds = 0;
   private requestCooldown = 0;
   private requestSentThisFrame = false;
@@ -89,6 +103,9 @@ export class FishingSession implements GameSystem {
   constructor(options: FishingSessionOptions) {
     this.options = options;
     this.now = options.now ?? (() => performance.now());
+    this.methods = options.methods && options.methods.length > 0 ? [...options.methods] : ['float'];
+    this.selected = this.methods[0] as MethodId;
+    this.bell = new BellTrack(options.gear.bell);
     options.client.onFishing = this.receive;
   }
 
@@ -152,6 +169,25 @@ export class FishingSession implements GameSystem {
     this.options.intents.events.push('retrieve');
   }
 
+  /** The method button of the HUD. Same as pressing B. */
+  requestToggleMethod(): void {
+    this.options.intents.events.push('toggle-method');
+  }
+
+  /** The method the next cast asks for. */
+  get selectedMethod(): MethodId {
+    return this.selected;
+  }
+
+  /**
+   * Whether B changes the selection now: only while idle, not winding up a cast, with no released
+   * cast waiting to be sent, and in a zone that offers more than one method. Changing method while
+   * a line is out would need a new cast anyway (cooldown and landing settle apply).
+   */
+  get methodChoosable(): boolean {
+    return this.methods.length > 1 && this.view.status === 'idle' && this.chargeSource === null && this.heldCast === null;
+  }
+
   /**
    * Forgets everything about the current cast: the game stopped or the connection is
    * gone. The next frame shows no line in the water, no gauge, no result.
@@ -163,6 +199,8 @@ export class FishingSession implements GameSystem {
     this.cancelCharge();
     this.castYaw = null;
     this.heldCast = null;
+    this.bell.reset();
+    this.adoptServerMethod = true;
     this.idleSinceMs = Number.NEGATIVE_INFINITY;
     this.wasIdle = true;
     this.reel.reset();
@@ -186,6 +224,7 @@ export class FishingSession implements GameSystem {
       return;
     }
     if (!this.wasJoined || state.tickRateHz !== this.tickRateHz) {
+      if (!this.wasJoined) this.adoptServerMethod = true;
       this.wasJoined = true;
       this.tickRateHz = state.tickRateHz;
       this.clock = new ServerTickClock(state.tickRateHz, fishingConfig.clock);
@@ -244,6 +283,9 @@ export class FishingSession implements GameSystem {
         case 'toggle-zoom':
           this.zoomEnabled = !this.zoomEnabled;
           break;
+        case 'toggle-method':
+          if (this.methodChoosable) this.selected = nextMethod(this.methods, this.selected);
+          break;
       }
     }
     intents.events.length = 0;
@@ -263,7 +305,7 @@ export class FishingSession implements GameSystem {
       if (view.status !== 'idle') this.heldCast = null;
       else if ((this.options.stillInputsAcknowledged?.() ?? Number.POSITIVE_INFINITY) >= fishingConfig.input.castStillInputs && this.idleSeconds >= this.castCooldownSeconds) {
         this.heldCast = null;
-        this.sendCast(held.yaw, held.power);
+        this.sendCast(held.yaw, held.power, held.method);
       }
     }
 
@@ -320,6 +362,9 @@ export class FishingSession implements GameSystem {
     f.facingYaw = this.facingYaw;
     f.zoomEnabled = this.zoomEnabled;
     f.tickSeconds = this.tickRateHz > 0 ? 1 / this.tickRateHz : 0;
+    f.selectedMethod = this.selected;
+    f.methodChoosable = this.methodChoosable;
+    f.methodsOffered = this.methods.length;
 
     const current = view.current;
     // Draw one tick behind the newest state, moving from the one before it towards it.
@@ -358,17 +403,25 @@ export class FishingSession implements GameSystem {
       if (f.dragN === 0) f.dragN = this.options.gear.initialDragN;
     }
 
-    // The float is where the server says it is, tick by tick; nothing about its future is known here.
+    // What the server says is out decides what is drawn; with nothing out, what the player chose hangs on the line.
+    f.method = current ? methodFromWire(current.method) : this.selected;
+
+    // The float (or the rod tip) is where the server says it is, tick by tick; nothing about its future is known here.
     f.cues.length = 0;
     if (current && isOnWater(current.phase)) {
       const earlier = view.previous && isOnWater(view.previous.phase) ? view.previous : null;
       interpolateFloatPose(earlier, current, earlier ? alpha : 1, f.floatPose);
+      f.tipDy = interpolateTipDy(earlier, current, earlier ? alpha : 1);
       if (crossedBelow(this.lastFloatDy, f.floatPose.dy, fishingConfig.float.plipDepthM)) f.cues.push('plip');
       this.lastFloatDy = f.floatPose.dy;
     } else {
       f.floatPose.dy = f.floatPose.dx = f.floatPose.tilt = 0;
+      f.tipDy = 0;
       this.lastFloatDy = 0;
     }
+    // Bell strokes rung from the server's ticks, timed against the drawing clock.
+    f.bells.length = 0;
+    this.bell.drain(clock && clock.synced ? tickNow : Number.NaN, this.tickRateHz, fishingConfig.bottom.bell, f.bells);
 
     f.result = view.result && !f.charging && this.resultAge < fishingConfig.hud.resultSeconds ? view.result : null;
     f.resultSerial = view.resultSerial;
@@ -382,7 +435,8 @@ export class FishingSession implements GameSystem {
       if (!cue) continue;
       // A new fight starts with the server believing the reel is still.
       if (cue === 'hook-set') this.reel.reset();
-      f.cues.push(cue);
+      // The sinker of a bottom cast hits the water harder than a float.
+      f.cues.push(cue === 'landing' && f.method === 'bottom' ? 'sinker-landing' : cue);
     }
     view.cues.length = 0;
     f.news.length = 0;
@@ -410,8 +464,21 @@ export class FishingSession implements GameSystem {
         this.cancelCharge();
         this.heldCast = null;
         this.castYaw = null;
+        this.bell.reset();
+        this.adoptServerMethod = true;
       }
       this.view.apply(event);
+      if (event.kind === 'snapshot') {
+        const view = this.view;
+        const current = view.current && view.currentTick === event.serverTick ? view.current : null;
+        // One server tick, one sample of the bell; anything but a bottom cast on the water ends its run.
+        if (current || view.status !== 'cast-pending') this.bell.push(event.serverTick, this.tickRateHz, current);
+        if (this.adoptServerMethod) {
+          this.adoptServerMethod = false;
+          const method = current ? methodFromWire(current.method) : null;
+          if (method && this.methods.includes(method)) this.selected = method;
+        }
+      }
     }
     inbox.length = 0;
   }
@@ -449,12 +516,13 @@ export class FishingSession implements GameSystem {
     // The rod swings on release; the request follows as soon as the server will accept it.
     this.localCues.push('cast-swing');
     const still = this.options.stillInputsAcknowledged?.() ?? Number.POSITIVE_INFINITY;
-    if (still >= fishingConfig.input.castStillInputs) this.sendCast(yaw, power);
-    else this.heldCast = { yaw, power };
+    const method = this.selected;
+    if (still >= fishingConfig.input.castStillInputs) this.sendCast(yaw, power, method);
+    else this.heldCast = { yaw, power, method };
   }
 
-  private sendCast(yaw: number, power: number): void {
-    this.options.client.sendCast(yaw, power);
+  private sendCast(yaw: number, power: number, method: MethodId): void {
+    this.options.client.sendCast(yaw, power, methodToWire(method));
     this.requestSentThisFrame = true;
     this.sent.cast++;
     this.castPendingSeconds = 0;

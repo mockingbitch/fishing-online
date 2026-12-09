@@ -82,6 +82,12 @@ export const fishingConfig = {
     radiusTipM: 0.004,
     /** How far the tip is pulled towards the line at full bend (tension >= rod power). */
     maxTipPullM: 1.5,
+    /**
+     * Part of the rod, from the tip, that bends with the bottom rod tip deflection (tip_dy): 0.35 of
+     * 3.2 m, about 1.1 m, so the painted tip and the bell dip while the dark blank stays still on its
+     * rests. assumed, not playtested.
+     */
+    tipFlexFraction: 0.35,
     /** Elevation above the horizon, radians, per situation. */
     carryElevation: 1.1,
     waitElevation: 0.8,
@@ -173,6 +179,112 @@ export const fishingConfig = {
     shakeFromStrain: 0.8,
     shakeM: 0.25,
   },
+  /**
+   * Bottom fishing (Phase 6, docs/content/techniques/bottom-fishing.md 3.3, 3.4 and section 4;
+   * docs/design/phase-6-bottom-fishing.md section 6). Presentation only: the server decides the
+   * method, where the sinker lands, the bite and the tip deflection; these numbers only say how
+   * the rod, the inset, the cameras and the bell show it. Every number `assumed`, not playtested.
+   */
+  bottom: {
+    /** The rod on its rests: elevation above the horizon, radians (34 degrees). */
+    restElevationRad: 0.6,
+    /** Front and rear rests, metres ahead of the angler along the cast. */
+    frontRestM: 0.7,
+    rearRestM: 0.1,
+    /** Height of the rear rest's fork above the ground; the front one follows from the elevation. */
+    rearRestHeightM: 0.2,
+    /**
+     * The rests stand this far to the angler's right of the cast line, so the butt does not go
+     * through the legs. Not in the proposal; chosen by eye. `assumed`.
+     */
+    restSideM: 0.35,
+    restDiameterM: 0.02,
+    /** Painted tip: this length of the rod's end in orange and white bands, as on real quiver tips. */
+    paintedTipM: 0.3,
+    paintedTipDiameterM: 0.009,
+    paintedBands: 6,
+    /** The sinker that replaces the float. */
+    sinkerDiameterM: 0.03,
+    /** Rope slack while the line runs from the tip down to the sinker (tightened to the bell). */
+    lineSlack: 0.004,
+    /** Splash of the sinker: a column of water this high and wide, for this long. */
+    splashHeightM: 0.55,
+    splashDiameterM: 0.16,
+    splashSeconds: 0.45,
+    /** The bell: clipped this far down the rod from the tip, hanging this far below its clip, about 13 px in the inset. */
+    bellFromTipM: 0.22,
+    bellDropM: 0.03,
+    bellDiameterM: 0.022,
+    /** How the bell swings: radians per m/s of tip speed, the most it swings, and its spring (1/s) and damping. */
+    bellSwingPerMs: 6,
+    bellMaxSwingRad: 0.9,
+    bellSpringRate: 22,
+    bellDamping: 5,
+    /** Pose of the free right arm while the rod rests, radians (walkCycle conventions). */
+    restArmShoulder: 0.05,
+    restArmElbow: 0.2,
+    /**
+     * Rod tip inset: the camera stands to the right of the cast, `sideM` across from the tip, `backM`
+     * back towards the angler, `heightM` above the ground, looking up (about 29 degrees) at the tip at
+     * rest, so the rod is seen side-on against the sky. `widthM` of the world fits across the inset at the tip.
+     * It aims `lookBelowM` under the tip at rest: the inset is about 0.38 m tall at the tip, so the tip at
+     * rest sits in its upper part and a pull of up to maxTipDeflectM (0.3 m) stays in frame (aimed at the
+     * tip itself, a 0.14 m dip already reached the bottom edge in contrast-shots). Assumed.
+     */
+    tipInset: { sideM: 1.6, backM: 0.3, heightM: 1.1, widthM: 0.6, lookBelowM: 0.1 },
+    /** A glow stick on the tip at night, switched on with the float's (night.glowFrom). */
+    tipGlowLengthM: 0.05,
+    tipGlowDiameterM: 0.008,
+    /**
+     * "Waiting on the bottom" framing of the third-person camera while the rod rests (WAITING, BITING):
+     * looking at a point between the rests and the tip at `targetHeightM`, from `distanceM`, turned
+     * `yawOffsetRad` (70 degrees) from the cast towards its left so the camera stands on the right and
+     * sees the rod side-on, at `pitch`. Rates in 1/s. Any drag or zoom hands the camera back to the player.
+     * When the rod no longer rests, the camera turns back to the cast direction at `turnRate` (unless the
+     * player took it), until within `returnDoneRad`. All assumed (not playtested).
+     */
+    waitView: { distanceM: 4.0, yawOffsetRad: 1.22, pitch: 0.04, targetHeightM: 1.8, blendRate: 2.5, turnRate: 2.5, returnDoneRad: 0.01 },
+    /** First person while the rod rests: the look turns to the cast direction and its pitch eases to this (slightly up, the tip in the upper third). Assumed. */
+    firstPersonWaitPitch: -0.05,
+    firstPersonPitchRate: 2.5,
+    /**
+     * The bite bell's voice (WebAudio, no files). Light about 1.1 kHz, heavy about 0.7 kHz, below the
+     * clicks of rain, crickets and birds; inharmonic partials (ratios to the fundamental); ring times.
+     * Not positioned (centred). Each stroke ducks the ambience by `duckDb` for `duckS`: a mixing help,
+     * not physics, the same by day and night (PLAN.md section 16, "Câu đáy (Phase 6)").
+     */
+    bell: {
+      lightHz: 1100,
+      heavyHz: 700,
+      lightDecayS: 0.3,
+      heavyDecayS: 0.8,
+      partials: [1, 2.76, 5.4] as const,
+      partialGains: [1, 0.42, 0.18] as const,
+      /** Gain of a stroke at `fullSpeedMs` of tip speed or faster; slower strokes are quieter, down to `minShare`. */
+      gain: 0.22,
+      fullSpeedMs: 0.15,
+      minShare: 0.35,
+      /** The clunk: a short dull knock (a low tone plus filtered noise). */
+      clunkHz: 190,
+      clunkS: 0.09,
+      clunkGain: 0.3,
+      duckDb: -4,
+      duckS: 1.5,
+      /** A stroke is never scheduled further ahead than this (a clock that jumped). */
+      maxLeadS: 0.25,
+      /**
+       * A stroke already this late when it reaches the audio is dropped, not played at once: after a
+       * hidden tab or a long frame the states pile up, and their strokes would all sound in one burst
+       * (seen: 73 at once). While the tab is hidden no frame runs, so the bell does not ring at all;
+       * on return only the strokes of the last moment play. Assumed, not playtested.
+       */
+      staleS: 0.25,
+      /** At most this many strokes go to the audio in one frame (the newest kept): a cap behind staleS. Assumed. */
+      maxPerDrain: 8,
+    },
+    /** Other players' bells stay silent: only their rod is drawn. */
+    otherBellsEnabled: false,
+  },
   effects: {
     ripples: 14,
     /** The fish's shadow shows within this distance of the angler and is fully dark this much closer. */
@@ -230,7 +342,13 @@ export const fishingConfig = {
     glintShare: 0.05,
     waterReflectance: 0.1,
     streakMaxAlpha: 0.45,
-    /** Colour of the dark back. */
-    shadowColor: [0.01, 0.025, 0.03] as const,
+    /**
+     * Colour of the dark back: black, so the patch takes away a fixed share (its opacity) of the light
+     * the water returns, whatever the light and the exposure. The fish's back blocks what the broken
+     * mirror would return; it does not glow a colour of its own. A fixed dark colour (0.01, 0.025, 0.03
+     * until 2026-12-09) went through the exposure like everything else and was about as bright as dull
+     * overcast water on mornings (contrast run 2026-12-09: 0-19 px against 167-184 px in the afternoon).
+     */
+    shadowColor: [0, 0, 0] as const,
   },
 } as const;

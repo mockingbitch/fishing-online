@@ -108,6 +108,11 @@ export class FishingAudio {
         case 'landing':
           this.splash(0.5);
           break;
+        case 'sinker-landing':
+          // A lead sinker: a heavier, deeper plop than the float's.
+          this.splash(0.75);
+          this.tone(170, 70, 0.18, 0.22, 'sine');
+          break;
         case 'hook-set':
           this.splash(0.9);
           break;

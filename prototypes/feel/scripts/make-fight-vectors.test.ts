@@ -231,8 +231,9 @@ it('game-data matches the configuration the prototype was tuned with', () => {
   expect(fishing.cast.flightS).toBe(proto.session.castFlightS);
   for (const sp of species) {
     const original = proto.species[sp.id as proto.SpeciesId];
-    // `ai` (pre-bite behaviour) is not part of the prototype; `spawnWeight` is no longer part of game-data.
-    const { nameEn: _nameEn, ai: _ai, behaviors, docileBehaviors, bite, ...restWithoutBite } = sp;
+    // `ai` (pre-bite behaviour) and `bottomBite` (rod tip signal of bottom fishing, Phase 6, Go only)
+    // are not part of the prototype; `spawnWeight` is no longer part of game-data.
+    const { nameEn: _nameEn, ai: _ai, bottomBite: _bottomBite, behaviors, docileBehaviors, bite, ...restWithoutBite } = sp;
     const literals = PROTOTYPE_BITE_LITERALS[bite.kind];
     for (const [key, value] of Object.entries(literals)) expect(bite[key]).toBe(value);
     const rest = {

@@ -1,4 +1,8 @@
+import fishingFile from '@ufj/game-data/fishing';
 import type { FishingState } from '@ufj/game-protocol';
+
+/** fishing.json methods.bottom.maxTipDeflectM: the server's data never moves the tip further (gamedata validates it). */
+const maxTipDeflectM = (fishingFile as { methods?: { bottom?: { maxTipDeflectM?: number } } }).methods?.bottom?.maxTipDeflectM;
 
 /**
  * Sanity limits for fishing messages. The client renders these numbers (positions,
@@ -10,6 +14,14 @@ export const FISHING_LIMITS = {
   maxAbs: 1e6,
   /** Largest float offset accepted (float_dy, float_dx), metres, and largest float_tilt. */
   maxFloatOffset: 100,
+  /**
+   * Largest rod tip deflection accepted (tip_dy), metres: twice game-data's methods.bottom.maxTipDeflectM
+   * (0.3 m, so 0.6 m), never below 0.05 m. The server's data never goes past maxTipDeflectM; the
+   * factor two leaves room for float32 rounding and for a client whose game-data is a little behind
+   * the server's, so a slightly deeper pull does not end the connection, while an absurd value
+   * still cannot bend the rod into the ground.
+   */
+  maxTipDy: Math.max(0.05, 2 * (typeof maxTipDeflectM === 'number' && Number.isFinite(maxTipDeflectM) ? maxTipDeflectM : 0)),
 } as const;
 
 const sane = (value: number, max: number = FISHING_LIMITS.maxAbs): boolean => Number.isFinite(value) && Math.abs(value) <= max;
@@ -40,5 +52,6 @@ export function fishingStateProblem(state: FishingState): string | null {
   for (const [name, value] of float) {
     if (!sane(value, FISHING_LIMITS.maxFloatOffset)) return `${name} is ${value}`;
   }
+  if (!sane(state.tipDy, FISHING_LIMITS.maxTipDy)) return `tip_dy is ${state.tipDy}`;
   return null;
 }

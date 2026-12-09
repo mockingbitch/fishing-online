@@ -8,7 +8,8 @@
       "inMvp": true,
       "maxPlayers": 8,
       "methods": [
-        "float"
+        "float",
+        "bottom"
       ],
       "species": [
         "tilapia",
@@ -247,5 +248,5 @@
       }
     }
   ],
-  "note": "Only the MVP lake lives here. Zones planned for later phases are tracked in docs/content/backlog.md. Angles are degrees around the lake centre: 0 points along +x and they grow toward +z. shoreBand.distM is metres from the shoreline toward the centre, [from, to); to = null means up to the centre. Habitat regions are tested in order and the first match wins. No region listed before a reedArcsOnly band may cover any part of that band on a reed arc (checked by validate.mjs and the server loader); reeds_southeast starts at 310 deg because the landing_bay circle covers its band up to 308.37 deg (2026-12-03, assumed). Densities are fish per 100 square metres. regions[].densityAt overrides the density of some species in a named density set (twilight, night; docs/content/world/day-night-weather.md v2.1 section 4, assumed); a species a set does not list keeps its plain density. fishing.json worldClock.periods name the set each period uses."
+  "note": "Only the MVP lake lives here. Zones planned for later phases are tracked in docs/content/backlog.md. Angles are degrees around the lake centre: 0 points along +x and they grow toward +z. shoreBand.distM is metres from the shoreline toward the centre, [from, to); to = null means up to the centre. Habitat regions are tested in order and the first match wins. No region listed before a reedArcsOnly band may cover any part of that band on a reed arc (checked by validate.mjs and the server loader); reeds_southeast starts at 310 deg because the landing_bay circle covers its band up to 308.37 deg (2026-12-03, assumed). Densities are fish per 100 square metres. regions[].densityAt overrides the density of some species in a named density set (twilight, night; docs/content/world/day-night-weather.md v2.1 section 4, assumed); a species a set does not list keeps its plain density. fishing.json worldClock.periods name the set each period uses. methods lists the fishing methods of a zone; the first one is the default when a player joins and must be float (2026-12-09, docs/design/phase-6-bottom-fishing.md section 1.7)."
 }

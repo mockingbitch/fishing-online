@@ -12,7 +12,7 @@ paths:
 
 ## Dây câu và cần câu
 - XPBD chỉ tính hình dạng dây để vẽ. Lực căng là đầu vào từ server, không phải đầu ra của XPBD.
-- Độ cong cần là hàm của lực căng nhận từ server và thông số cần trong `game-data`.
+- Độ cong cần là hàm của lực căng nhận từ server và thông số cần trong `game-data`; khi câu đáy và chưa có lực căng, ngọn cần cong theo `tip_dy` server gửi (PLAN.md mục 16, 2026-12-09).
 - Dây không được xuyên địa hình và phải võng khi chùng.
 
 ## Vòng lặp và rendering

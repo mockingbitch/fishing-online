@@ -2,7 +2,8 @@
 /**
  * Writes testdata/movement-vectors.json from the reference implementation.
  * The Go server replays these vectors in its tests, which is what keeps the
- * two implementations identical. Run with --check to verify without writing.
+ * two implementations identical. Run with --check to verify without writing: the check
+ * recomputes every expectation from the stored inputs (see the comment at --check).
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { clampDirection, stepMovement } from './movement.mjs';
@@ -116,8 +117,34 @@ if (process.argv.includes('--check')) {
   } catch {
     /* missing file is reported below */
   }
-  if (current !== text) {
-    console.error('movement vectors are out of date; run: node make-movement-vectors.mjs');
+  // The boundary probes are drawn with Math.cos/Math.sin, which V8 does not promise to round the
+  // same way in every Node release (Node 24.21 differs from the generating release by one ulp on a
+  // few angles). So the probes are not regenerated here: the stored inputs are kept and only the
+  // expectations are recomputed from them. The walking cases use no trigonometry to build inputs
+  // and are compared whole.
+  const stale = (() => {
+    let stored;
+    try {
+      stored = JSON.parse(current);
+    } catch {
+      return 'missing or unreadable';
+    }
+    const { walkable: storedWalkable, clamp: storedClamp, ...storedRest } = stored;
+    const { walkable: _w, clamp: _c, ...rest } = vectors;
+    if (JSON.stringify(storedRest) !== JSON.stringify(rest)) return 'walking cases differ';
+    if (!Array.isArray(storedWalkable) || storedWalkable.length !== walkable.length) return 'walkable probe count differs';
+    if (!Array.isArray(storedClamp) || storedClamp.length !== clamp.length) return 'clamp probe count differs';
+    for (const [i, w] of storedWalkable.entries()) {
+      if (isWalkable(zone.world, w.x, w.z) !== w.expect) return `walkable[${i}] expectation differs`;
+    }
+    for (const [i, c] of storedClamp.entries()) {
+      const r = clampDirection(c.dirX, c.dirZ);
+      if (!Object.is(r.dirX, c.expectX) || !Object.is(r.dirZ, c.expectZ)) return `clamp[${i}] expectation differs`;
+    }
+    return null;
+  })();
+  if (stale) {
+    console.error(`movement vectors are out of date (${stale}); run: node make-movement-vectors.mjs`);
     process.exit(1);
   }
   console.log('movement vectors: up to date');

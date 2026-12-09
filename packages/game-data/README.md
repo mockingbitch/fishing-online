@@ -38,6 +38,10 @@ Mỗi khu vực có `world`: hồ là một ellipse (`lake`), người chơi đi
 
 `testdata/movement-vectors.json` được sinh từ bản tham chiếu (`node make-movement-vectors.mjs`). Test của server Go chạy lại các vector này, nhờ đó hai bản cài đặt không lệch nhau. Sửa luật di chuyển thì phải sinh lại vector và sửa cả hai phía trong cùng thay đổi.
 
+`testdata/bottom-tip-vectors.json` (Phase 6, câu đáy) thì ngược lại: do server Go sinh (`cd services/server && GEN_BOTTOM_VECTORS=1 go test -count=1 ./internal/fishing -run TestBottomTipVectors`). Tín hiệu đầu cần chỉ viết bằng Go; phía JavaScript chỉ đọc file này để kiểm luật chuông. Đổi `bottomBite`, `fishing.bite.leadInS` hoặc `settleS` thì phải sinh lại trong cùng thay đổi.
+
+`bell.mjs` (export `@ufj/game-data/bell`) là hàm thuần biến chuỗi `tip_dy` thành tiếng chuông (`light`, `heavy`, `clunk`), chỉ để trình bày; client đưa vào đó mỗi tick server một mẫu (`bellTrack.ts`). `bell.test.mjs` chạy luật M1, bộ phân loại M2 (`docs/design/phase-6-bottom-fishing.md` mục 5) và quỹ phản xạ theo chuông (≥ 0,4 s mỗi loài, `assumed`) trên vector trên. Phần luật chuông kiểm được trên dữ liệu thuần (độ sâu và tốc độ của cú gõ, nhích, đoạn bật, đoạn nhả so với `heavyM` và `clunkSpeedMs`) nằm trong `validate.mjs` (`bellCadenceProblems`), nên `npm run validate` bắt được trước khi sinh lại vector; loader Go bỏ qua `bell` nên không kiểm phần này. Hai chỗ đã chốt khi cài đặt: tiếng `clunk` không bị trần `maxStrokesPerS` bỏ (mỗi chuỗi đi lên nhanh chỉ có một), và các luật im lặng của trắm bỏ qua một tick sát biên đoạn, vì server lấy mẫu theo tick nên đoạn bắt đầu giữa tick đã làm mẫu của tick trước nhích.
+
 ## Hạng cỡ và dấu mốc
 
 Thiết kế: `docs/design/phase-5-journal.md` mục 2 và 3. Hạng của một con cá tính theo gram: `minG = round(weightKg[0]·1000)`, `maxG = round(weightKg[1]·1000)`, `frac = (w − minG)/(maxG − minG)` kẹp vào [0, 1], lấy lớp cao nhất có `fromFrac ≤ frac`. Bản tham chiếu là `classIndexOf` và `classFloorG` trong `validate.mjs`; server Go (`gamedata.ClassOf`, `gamedata.ClassFloorG`) làm cùng phép tính. Client không tính hạng, chỉ hiện id do server gửi.

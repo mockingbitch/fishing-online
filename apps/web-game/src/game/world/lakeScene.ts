@@ -182,6 +182,11 @@ export class LakeScene {
     for (const mesh of meshes) this.shadows?.addShadowCaster(mesh);
   }
 
+  /** Whether the sun's shadow map draws this mesh now (false with shadows off). For diagnostics. */
+  castsShadow(mesh: AbstractMesh | null): boolean {
+    return mesh !== null && (this.shadows?.getShadowMap()?.renderList?.includes(mesh) ?? false);
+  }
+
   setQuality(level: QualityLevel): void {
     if (level === this.level || this.disposed) return;
     this.level = level;

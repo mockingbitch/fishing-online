@@ -18,7 +18,9 @@ export type FishingInputEvent =
   | 'space-up'
   | 'space-cancel'
   | 'retrieve'
-  | 'toggle-zoom';
+  | 'toggle-zoom'
+  /** B, or the HUD's method button: float or bottom for the next cast. Only takes effect while idle. */
+  | 'toggle-method';
 
 /** What the fishing session reads. FishingInput fills it from the DOM; tests fill it by hand. */
 export interface FishingIntents {
@@ -75,7 +77,7 @@ function isActivatable(target: unknown): boolean {
  *
  * - Left mouse button on the canvas, or Space: the primary action.
  * - Mouse wheel while `wheelAdjustsDrag`, or E (tighten) and Q (loosen): the drag knob.
- * - R: reel in. Z: float zoom on or off.
+ * - R: reel in. Z: float zoom on or off. B: float or bottom fishing for the next cast.
  *
  * The left button also orbits the camera. PressGesture decides which it is: see
  * `fishingConfig.input.dragThresholdPx`. Wheel travel and key repeats are added up
@@ -199,6 +201,10 @@ export class FishingInput {
         return;
       case 'KeyZ':
         if (!event.repeat) this.push('toggle-zoom');
+        return;
+      case 'KeyB':
+        // Not Ctrl/Cmd+B (the browser's bookmarks) nor Alt+B.
+        if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) this.push('toggle-method');
         return;
     }
   };

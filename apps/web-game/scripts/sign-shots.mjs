@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import fishing from '@ufj/game-data/fishing' with { type: 'json' };
 import puppeteer from 'puppeteer-core';
+import { findChrome } from './lib/chrome.mjs';
 import { loginIfAsked } from './lib/account.mjs';
 
 /** How far away the server still sends a sign to a player. */
@@ -19,7 +20,7 @@ const base = process.argv[3] ?? 'http://localhost:5173/';
 if (!outDir) throw new Error('usage: node scripts/sign-shots.mjs <output-dir> [url]');
 fs.mkdirSync(outDir, { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const chromePath = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const chromePath = findChrome();
 const CROP = { w: 260, h: 110 };
 /**
  * Seconds into a sign at which its picture is taken. The sign's clock is stopped at exactly

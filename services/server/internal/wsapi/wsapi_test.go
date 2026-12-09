@@ -1369,3 +1369,27 @@ func TestCloseCodesOfSeatReasons(t *testing.T) {
 		}
 	}
 }
+
+// TestCastMethodReachesTheRoom: the method of a CastRequest goes through the
+// handler unchanged; the room accepts BOTTOM in the lake (which offers it)
+// and rejects a value it does not know.
+func TestCastMethodReachesTheRoom(t *testing.T) {
+	s := newTestServer(t, nil, nil)
+	cl := s.dial()
+	id := cl.join().GetPlayerId()
+	cl.send(&ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_CastRequest{CastRequest: &ufjv1.CastRequest{Power: 0.5, Method: 42}}})
+	rej := cl.recvUntil("CastRejected", func(m *ufjv1.ServerMessage) bool { return m.GetCastRejected() != nil }).GetCastRejected()
+	if rej.GetReason() != ufjv1.CastRejected_REASON_INVALID_INPUT {
+		t.Fatalf("unknown method: %v, want INVALID_INPUT", rej)
+	}
+	cl.send(&ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_CastRequest{CastRequest: &ufjv1.CastRequest{Power: 0.5, Method: ufjv1.FishingMethod_FISHING_METHOD_BOTTOM}}})
+	snap := cl.recvUntil("snapshot with the cast", func(m *ufjv1.ServerMessage) bool {
+		if r := m.GetCastRejected(); r != nil {
+			t.Fatalf("bottom cast rejected: %v", r)
+		}
+		return m.GetSnapshot() != nil && fishingOf(m.GetSnapshot(), id) != nil
+	}).GetSnapshot()
+	if fs := fishingOf(snap, id); fs.GetMethod() != ufjv1.FishingMethod_FISHING_METHOD_BOTTOM {
+		t.Fatalf("cast shows method %v, want BOTTOM", fs.GetMethod())
+	}
+}

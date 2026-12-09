@@ -16,6 +16,10 @@
 //     hook loss, landing). One call is one fixed step of 1/stepHz seconds.
 //   - MakeBiteScript / PoseAt / StrikeAt: the float signal of each species and
 //     the strike window.
+//   - MakeBottomBiteScript: the rod tip signal of each species when bottom
+//     fishing (Phase 6). Go only: it has no counterpart in the prototype and
+//     is checked against packages/game-data/testdata/bottom-tip-vectors.json,
+//     which this package writes.
 //   - Angler: the fishing session of one player, counted in server ticks. This
 //     is what a room drives.
 //
@@ -35,7 +39,7 @@
 // All methods must be called from the room goroutine. Within one server tick:
 //
 //  1. Apply the player's messages, in arrival order:
-//     CastRequest      -> angler.Cast(player.X, player.Z, yaw, power)
+//     CastRequest      -> angler.Cast(player.X, player.Z, yaw, power, method)
 //     the room first checks angler.CastCooldown() (REASON_TOO_SOON) and
 //     that the player stands still (REASON_MOVING), in that order;
 //     a CastResult other than CastAccepted becomes a CastRejected.

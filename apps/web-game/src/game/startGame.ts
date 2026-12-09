@@ -1,3 +1,6 @@
+import { Frustum } from '@babylonjs/core/Maths/math.frustum';
+import { Vector3 } from '@babylonjs/core/Maths/math.vector';
+import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh';
 import { gameClientConfig } from '../net/config';
 import { GameClient, type KnownPlayer, type NetView, type SelfUpdate } from '../net/gameClient';
 import { Reconnector, type AuthCheck, type ReconnectStatus } from '../net/reconnect';
@@ -6,7 +9,11 @@ import { gameSocketUrl, webSocketTransport, type TransportFactory } from '../net
 import { Ambience, ambienceMix, createAmbienceMix } from './audio/ambience';
 import { audioFrameFrom, createAudioFrame } from './audio/audioParams';
 import { FishingAudio } from './audio/fishingAudio';
+import { BellAudio } from './audio/bellAudio';
+import { wantsBottomWait } from './camera/bottomWait';
 import { ThirdPersonCamera } from './camera/thirdPersonCamera';
+import type { ViewMode } from './camera/firstPerson';
+import { listenViewToggle } from './camera/viewToggle';
 import { createDebugReadout, type DebugTargets } from './debugReadout';
 import { engineConfig } from './engine/config';
 import { createFpsReadout, type TextTarget } from './engine/fpsReadout';
@@ -143,6 +150,18 @@ export interface GameDebug {
     noticeKind: string | null;
     drawn: ReturnType<FishingScene['debug']>;
     audio: { started: boolean; muted: boolean };
+    /** Bottom fishing (Phase 6): the selection, the drawn method, the tip, the bell and the camera framing. */
+    bottom: {
+      selected: string;
+      choosable: boolean;
+      method: string;
+      tipDy: number;
+      bellRung: { light: number; heavy: number; clunk: number };
+      bellPlayed: { light: number; heavy: number; clunk: number };
+      /** Strokes rung but not played: later than staleS when the frame came, or over maxPerDrain. */
+      bellDropped: number;
+      waitView: { active: boolean; taken: boolean; blend: number; returning: boolean };
+    };
   };
   /** Surface signs: what arrived, what was ignored and why, and what is on the water now. */
   signs(): { counts: SignIntake['counts']; queued: number; active: number; activeByShape: number[] };
@@ -157,6 +176,23 @@ export interface GameDebug {
   project(x: number, y: number, z: number): { x: number; y: number };
   /** Direction the third-person camera looks on the ground plane. */
   cameraYaw(): number;
+  /**
+   * The main camera's view (V switches it) and, for the own character, what that camera would
+   * draw this frame: enabled, visible, sharing a layer with the camera and inside its frustum.
+   */
+  cameraView(): {
+    mode: ViewMode;
+    pitch: number;
+    nearM: number;
+    layerMask: number;
+    bodyMeshes: number;
+    bodyDrawn: number;
+    rodHandDrawn: number;
+    rodDrawn: boolean;
+    rodTipInView: boolean;
+    rodGripInView: boolean;
+    bodyCastsShadow: boolean;
+  };
   /** Frames the game loop has run. */
   frames(): number;
   /** The float as drawn this frame, cheaply: [phase, dy, dx, tilt]. For sampling every frame. */
@@ -197,7 +233,7 @@ export interface GameHandle {
   readonly controlsUsed: Readable<boolean>;
   readonly debug: GameDebug;
   /** Fishing actions the UI offers as buttons. */
-  readonly fishing: { retrieve(): void };
+  readonly fishing: { retrieve(): void; toggleMethod(): void };
   /** Lake-wide lines about fish other players landed. Changes on events only. */
   readonly notices: NoticeBoard;
   /** Moves when the local player lands a fish or gets new CatchNews, so the journal can fetch again. */
@@ -309,6 +345,8 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
 
     const keyboard = new Keyboard(window);
     cleanup.push(() => keyboard.dispose());
+    // V: first or third person. Presentation only; nothing is sent.
+    cleanup.push(listenViewToggle(window, () => camera.toggleView()));
     const fishingInput = new FishingInput(canvas, window);
     cleanup.push(() => fishingInput.dispose());
     const gear = loadDefaultGear();
@@ -354,6 +392,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
       intents: fishingInput.intents,
       gear,
       cameraYaw: () => camera.orbit.yaw,
+      methods: zone.methods,
       movementKeysHeld: () => keyboard.keys.forward || keyboard.keys.back || keyboard.keys.left || keyboard.keys.right,
     });
     cleanup.push(() => session.dispose());
@@ -445,6 +484,9 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
     const ambience = new Ambience(() => audio.output);
     cleanup.push(() => ambience.dispose());
     const ambienceNow = createAmbienceMix();
+    // The own bite bell (bottom fishing); other players' bells stay silent.
+    const bellAudio = new BellAudio(() => audio.output, ambience);
+    cleanup.push(() => bellAudio.dispose());
     // Time of day and weather: the server's, unless a diagnostics override is set.
     const skyClock = new SkyClock(NOON_FRAC);
     const skyOverride: { dayFrac: number | null; weather: WeatherMix | null } = { dayFrac: null, weather: null };
@@ -468,6 +510,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
       session.stop();
       fishingScene.reset();
       ambience.dispose();
+      bellAudio.dispose();
       audio.dispose();
       hud.clear();
     };
@@ -488,7 +531,11 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
         camera.wheelZooms = !fighting;
         if (fighting) camera.setFight(frame.fishX, frame.fishZ, frame.strain);
         else camera.clearFight();
-        camera.update(frameSeconds, at.x, at.y, at.z);
+        // The rod rests on the bottom: the camera frames it side-on until the player turns away.
+        const rig = fishingScene.rig;
+        if (wantsBottomWait(frame) && rig.resting) camera.setBottomWait(view.facing, rig.restHand.x, rig.restHand.z, rig.tipAtRest.x, rig.tipAtRest.z);
+        else camera.clearBottomWait();
+        camera.update(frameSeconds, at.x, at.y, at.z, view.facing);
         // The sky follows the server's clock and weather on the drawing clock; held while there is no tick of the current room.
         skyClock.update(client.world, session.serverTickNow(), NOON_FRAC);
         drawnDayFrac = skyOverride.dayFrac ?? skyClock.dayFrac;
@@ -511,6 +558,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
         if (journalMoved) journalChanges.set(journalChanges.get() + 1);
         personalNews.update(frameSeconds);
         audio.play(frame.cues);
+        bellAudio.play(frame.bells);
         audio.playJournal(journalSounds);
         audio.update(frameSeconds, audioFrameFrom(frame, audioFrame));
         ambience.update(frameSeconds, ambienceMix(sky.periods, sky.weather, ambienceNow));
@@ -526,7 +574,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
       engine.loop.register(createFpsReadout(options.fpsTarget, engineConfig.fpsWindowSeconds, engineConfig.maxFrameSeconds));
     }
     if (options.debugTargets) {
-      engine.loop.register(createDebugReadout(options.debugTargets, sim, playerConfig.debugRefreshSeconds));
+      engine.loop.register(createDebugReadout(options.debugTargets, sim, playerConfig.debugRefreshSeconds, () => camera.mode));
     }
     engine.start();
 
@@ -610,6 +658,16 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
           noticeKind: session.view.notice?.kind ?? null,
           drawn: fishingScene.debug(),
           audio: { started: audio.started, muted: audio.muted },
+          bottom: {
+            selected: session.selectedMethod,
+            choosable: session.methodChoosable,
+            method: frame.method,
+            tipDy: frame.tipDy,
+            bellRung: { ...session.bell.counts },
+            bellPlayed: { ...bellAudio.played },
+            bellDropped: session.bell.dropped,
+            waitView: camera.bottomWait,
+          },
         }),
         signs: () => ({
           counts: { ...signIntake.counts },
@@ -640,6 +698,37 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
         },
         project: (x, y, z) => camera.projectToCanvas(x, y, z),
         cameraYaw: () => camera.orbit.yaw,
+        cameraView: () => {
+          const main = camera.camera;
+          const shown = (mesh: AbstractMesh) => mesh.isEnabled() && mesh.isVisible && (mesh.layerMask & main.layerMask) !== 0;
+          const drawn = (mesh: AbstractMesh) => shown(mesh) && main.isInFrustum(mesh);
+          const rodHand = new Set<AbstractMesh>(view.mannequin.rodHandMeshes);
+          const body = view.mannequin.meshes.filter((mesh) => !rodHand.has(mesh));
+          // The rod is always selected (its bounds are not refreshed), so points from the hand to the tip
+          // are tested against the frustum instead (a straight line: the bend is ignored).
+          const rod = fishingScene.casters[0];
+          const planes = Frustum.GetPlanes(main.getViewMatrix().multiply(main.getProjectionMatrix()));
+          const grip = { x: 0, y: 0, z: 0 };
+          view.mannequin.gripPosition(grip);
+          const tip = fishingScene.rig.tip;
+          const along = (u: number) => new Vector3(grip.x + (tip.x - grip.x) * u, grip.y + (tip.y - grip.y) * u, grip.z + (tip.z - grip.z) * u);
+          const tipInView = Frustum.IsPointInFrustum(along(1), planes);
+          const gripInView = Frustum.IsPointInFrustum(along(0), planes);
+          const rodInView = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1].some((u) => Frustum.IsPointInFrustum(along(u), planes));
+          return {
+            mode: camera.mode,
+            pitch: camera.mode === 'first' ? camera.firstPersonPitch : camera.orbit.pitch,
+            nearM: main.minZ,
+            layerMask: main.layerMask,
+            bodyMeshes: body.length,
+            bodyDrawn: body.filter(drawn).length,
+            rodHandDrawn: view.mannequin.rodHandMeshes.filter(drawn).length,
+            rodDrawn: rod !== undefined && shown(rod) && rodInView,
+            rodTipInView: tipInView,
+            rodGripInView: gripInView,
+            bodyCastsShadow: lake.castsShadow(body[0] ?? null),
+          };
+        },
         frames: () => engine.loop.frameCount,
         floatSample: () => [frame.phase, frame.floatPose.dy, frame.floatPose.dx, frame.floatPose.tilt],
         assetsSettled: () => lake.assetsSettled,
@@ -680,7 +769,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
           return { left: feet.x - halfWidth, right: feet.x + halfWidth, top: head.y, bottom: feet.y };
         },
       },
-      fishing: { retrieve: () => session.requestRetrieve() },
+      fishing: { retrieve: () => session.requestRetrieve(), toggleMethod: () => session.requestToggleMethod() },
       setQuality: (level) => {
         lake.setQuality(level);
         fishingScene.setQuality(level);

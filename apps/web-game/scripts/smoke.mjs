@@ -24,10 +24,18 @@
 // and a later probe brings the sky back and withdraws the problem (sky-probe-failure). --day-cycle (only that case, after logging in), against a server on the
 // short-day fixture: all four periods drawn within ~130 s, night above a brightness floor, and
 // the ground's diffuse colour at night not the day's.
-// Needs Google Chrome; set CHROME_PATH if it is not in the default macOS location.
+// --first-person (only that case, on a `?fake` page): V switches to first person, the own body is
+// left out while the rod is drawn, a click casts along the view, a fight turns the view to the fish
+// and keeps first person, the wheel leaves and re-enters it, V returns to third person.
+// --bottom (only that case, after logging in, against the real Phase 6 server): B selects bottom
+// fishing (HUD button follows), the cast goes out as bottom, the rod rests with the rod tip inset
+// and the "waiting on the bottom" framing, the tip moves and the bell rings on a bite, a strike on the
+// pulled-down tip, then the fight is reeled in to a result. No console errors.
+// Needs Google Chrome; set CHROME_PATH if it is not in a usual macOS or Linux location (lib/chrome.mjs).
 import zones from '@ufj/game-data/zones' with { type: 'json' };
 import os from 'node:os';
 import puppeteer from 'puppeteer-core';
+import { findChrome } from './lib/chrome.mjs';
 import { ensureLoggedIn } from './lib/account.mjs';
 import { readClientV2 } from './lib/client-adapter.mjs';
 
@@ -41,11 +49,15 @@ const allowNoDebugHook = args.includes('--no-debug-hook');
 // walk behaves at a very low frame rate without waiting for the machine to be busy.
 const cpuThrottle = Number(args.find((arg) => arg.startsWith('--cpu-throttle='))?.split('=')[1] ?? 1);
 const dayCycle = args.includes('--day-cycle');
+const firstPerson = args.includes('--first-person');
+const bottomOnly = args.includes('--bottom');
+// Only the case where the game's chunk cannot be fetched (runs on the in-page fake server).
+const gameChunkFailure = args.includes('--game-chunk-failure');
 const positional = args.filter((arg) => !arg.startsWith('--'));
 const url = positional[0] ?? 'http://localhost:5173/';
 const screenshotPath = positional[1];
 const chromePath =
-  process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+  findChrome();
 
 /** Pixels of a rectangle of a PNG screenshot, decoded inside the page. */
 const pixelsOf = (page, base64, rect) =>
@@ -788,6 +800,299 @@ async function fishingCase(browser, url, screenshotPath, failures) {
   return result;
 }
 
+/**
+ * First person (--first-person, only this case), on a `?fake` page: V switches the view, the own
+ * body and head are left out by the main camera while the rod is drawn, a click still casts and
+ * the cast follows the view's yaw after a drag-to-look, a fight turns the view towards the fish
+ * and keeps first person, the wheel leaves and re-enters first person, and V returns.
+ */
+async function firstPersonCase(browser, url, screenshotPath, failures) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  const result = {};
+  const fail = (text) => failures.push(`first-person: ${text}`);
+  const game = () => page.evaluate(() => window.__ufjDebug.game());
+  const fake = (call, ...list) => page.evaluate((name, values) => window.__ufjDebug.fake[name](...values), call, list);
+  const until = (what, predicate, timeout = 60000, arg = null) =>
+    page.waitForFunction(predicate, { timeout, polling: 100 }, arg).then(
+      () => true,
+      async () => {
+        fail(`timed out waiting for ${what}: ${JSON.stringify(await page.evaluate(() => ({ camera: window.__ufjDebug.game()?.camera, phase: window.__ufjDebug.game()?.fishing.phase })).catch(() => null))}`);
+        return false;
+      },
+    );
+  // Frames, not milliseconds: headless Chrome draws 2-12 frames a second.
+  const frames = async (n) => {
+    const start = (await game()).frames;
+    await page.waitForFunction((from, count) => window.__ufjDebug.game().frames >= from + count, { timeout: 60000, polling: 50 }, start, n);
+  };
+  const shot = async (name) => {
+    if (!screenshotPath) return;
+    const path = screenshotPath.replace(/\.png$/, `-first-person-${name}.png`);
+    await page.screenshot({ type: 'png', path });
+    (result.screenshots ??= []).push(path);
+  };
+  const angle = (a, b) => {
+    let d = (b - a + Math.PI) % (Math.PI * 2);
+    if (d < 0) d += Math.PI * 2;
+    return Math.abs(d - Math.PI);
+  };
+  try {
+    const fakeUrl = new URL(url);
+    fakeUrl.searchParams.set('fake', '');
+    await page.goto(fakeUrl.href, { waitUntil: 'load' });
+    await page.evaluate(() => localStorage.setItem('ufj.controlsHintDone.2', '1'));
+    await page.reload({ waitUntil: 'load' });
+    if (!(await until('the fake session and the world', () => window.__ufjDebug?.fake && window.__ufjDebug.game()?.net.state.kind === 'joined' && window.__ufjDebug.game().world.ready && window.__ufjDebug.game().assetsSettled))) return result;
+    await frames(3);
+    result.third = (await game()).camera;
+    if (result.third.mode !== 'third') fail(`the game does not start in third person: ${result.third.mode}`);
+    if (result.third.bodyDrawn === 0) fail('in third person the own body is not drawn');
+
+    // V: first person.
+    await page.mouse.move(640, 400);
+    await page.keyboard.press('KeyV');
+    if (!(await until('first person after V', () => window.__ufjDebug.game().camera.mode === 'first'))) return result;
+    await frames(3);
+    const first = await game();
+    result.first = first.camera;
+    result.readout = await page.evaluate(() => document.querySelector('[data-testid="debug-camera"]')?.textContent ?? null);
+    if (first.camera.bodyDrawn !== 0) fail(`${first.camera.bodyDrawn} of ${first.camera.bodyMeshes} own body meshes are still drawn in first person`);
+    if (!first.camera.rodDrawn) fail('the rod is not drawn in first person');
+    if (!(first.camera.nearM <= 0.1)) fail(`near plane ${first.camera.nearM} m would clip the rod`);
+    if (result.readout !== 'first person') fail(`the debug readout says "${result.readout}"`);
+    await shot('idle');
+
+    // Drag to look: turns the view, sends no cast.
+    const yawBefore = first.cameraYaw;
+    const pitchBefore = first.camera.pitch;
+    await page.mouse.move(640, 400);
+    await page.mouse.down();
+    await page.mouse.move(730, 430, { steps: 10 });
+    await frames(2);
+    await page.mouse.up();
+    await frames(2);
+    const looked = await game();
+    result.look = { yawTurned: angle(yawBefore, looked.cameraYaw), pitchFrom: pitchBefore, pitchTo: looked.camera.pitch, casts: looked.fishing.sent.cast };
+    if (!(result.look.yawTurned > 0.2)) fail(`a drag turned the first-person view only ${result.look.yawTurned} rad`);
+    if (!(looked.camera.pitch > pitchBefore)) fail('a downward drag did not tilt the first-person view down');
+    if (looked.fishing.sent.cast !== 0) fail('a drag to look sent a CastRequest');
+
+    // Click to cast: along the view's yaw.
+    await fake('holdAt', 'waiting');
+    const castYaw = (await game()).cameraYaw;
+    await page.mouse.move(640, 400);
+    await page.mouse.down();
+    await until('the cast to wind up', () => window.__ufjDebug.game().fishing.castPower > 0.15);
+    await page.mouse.up();
+    if (!(await until('the float on the water', () => window.__ufjDebug.game().fishing.phase === 2))) return result;
+    await frames(4);
+    const waiting = await game();
+    const floatBearing = Math.atan2(waiting.fishing.float.x - waiting.fishing.player.x, waiting.fishing.float.z - waiting.fishing.player.z);
+    result.cast = { castYaw, floatBearing, offRad: angle(castYaw, floatBearing), mode: waiting.camera.mode, zoomActive: waiting.fishing.drawn.zoomActive, rodDrawn: waiting.camera.rodDrawn, bodyDrawn: waiting.camera.bodyDrawn };
+    if (waiting.fishing.sent.cast !== 1) fail(`expected 1 CastRequest, sent ${waiting.fishing.sent.cast}`);
+    if (!(result.cast.offRad < 0.05)) fail(`the float landed ${result.cast.offRad} rad off the view's yaw`);
+    if (waiting.camera.mode !== 'first') fail('casting left first person');
+    if (!waiting.fishing.drawn.zoomActive) fail('the float inset is not shown while waiting in first person');
+    await shot('waiting');
+
+    // Look away from the float (a drag while waiting is not a strike), so the fight has to turn the view.
+    await page.mouse.move(640, 400);
+    await page.mouse.down();
+    await page.mouse.move(790, 400, { steps: 12 });
+    await frames(2);
+    await page.mouse.up();
+    await frames(2);
+    const away = await game();
+    result.lookedAway = { cameraYaw: away.cameraYaw, offFloatRad: angle(away.cameraYaw, floatBearing), strikes: away.fishing.sent.strike };
+    if (!(result.lookedAway.offFloatRad > 0.5)) fail(`could not look away from the float: ${JSON.stringify(result.lookedAway)}`);
+    if (away.fishing.sent.strike !== 0) fail('a drag to look while waiting sent a StrikeRequest');
+
+    // Bite, strike, fight: the view turns towards the fish and stays first person.
+    await fake('holdAt', 'biting');
+    // Strike on the dip, as a player would (an early strike misses).
+    if (!(await until('the bite', () => window.__ufjDebug.game().fishing.phase === 3 && window.__ufjDebug.game().fishing.float.dy < -0.1, 90000))) return result;
+    await fake('holdAt', 'near-break');
+    await page.keyboard.down('Space');
+    if (!(await until('the fight', () => window.__ufjDebug.game().fishing.phase === 4))) return result;
+    // About three seconds of game time at the fight camera's turn rate.
+    await page.waitForFunction(
+      () => {
+        const g = window.__ufjDebug.game();
+        const bearing = Math.atan2(g.fishing.fight.fishX - g.fishing.player.x, g.fishing.fight.fishZ - g.fishing.player.z);
+        let d = (bearing - g.cameraYaw + Math.PI) % (Math.PI * 2);
+        if (d < 0) d += Math.PI * 2;
+        return Math.abs(d - Math.PI) < 0.15;
+      },
+      { timeout: 60000, polling: 100 },
+    ).catch(() => {});
+    await until('high tension', () => window.__ufjDebug.game().fishing.fight.strain > 0.95, 90000);
+    await frames(3);
+    const fight = await game();
+    const fishBearing = Math.atan2(fight.fishing.fight.fishX - fight.fishing.player.x, fight.fishing.fight.fishZ - fight.fishing.player.z);
+    result.fight = { mode: fight.camera.mode, cameraYaw: fight.cameraYaw, fishBearing, offRad: angle(fight.cameraYaw, fishBearing), strain: fight.fishing.fight.strain, rodDrawn: fight.camera.rodDrawn, bodyDrawn: fight.camera.bodyDrawn };
+    if (fight.camera.mode !== 'first') fail('the fight left first person');
+    if (!(result.fight.offRad < 0.15)) fail(`the first-person fight view is ${result.fight.offRad} rad off the fish`);
+    if (fight.camera.bodyDrawn !== 0) fail('the own body is drawn in the first-person fight');
+    await shot('fight');
+    await page.keyboard.up('Space');
+    await fake('holdAt', null);
+    await until('the result', () => window.__ufjDebug.game().fishing.result !== null && window.__ufjDebug.game().fishing.status === 'idle', 120000);
+    await frames(3);
+    result.afterFight = (await game()).camera.mode;
+    if (result.afterFight !== 'first') fail('first person was not kept after the fight');
+    await shot('landed');
+
+    // Wheel out: third person at the closest zoom; wheel in from there: first person again.
+    await page.mouse.move(640, 400);
+    await page.mouse.wheel({ deltaY: 100 });
+    await until('third person after the wheel out', () => window.__ufjDebug.game().camera.mode === 'third');
+    await frames(3);
+    result.wheelOut = await game().then((g) => g.camera);
+    if (result.wheelOut.bodyDrawn === 0) fail('back in third person the own body is not drawn');
+    await page.mouse.wheel({ deltaY: -100 });
+    await until('first person after the wheel in at the closest zoom', () => window.__ufjDebug.game().camera.mode === 'first');
+    // V: back to third person, as everything else expects.
+    await page.keyboard.press('KeyV');
+    await until('third person after V', () => window.__ufjDebug.game().camera.mode === 'third');
+    await frames(2);
+    result.back = (await game()).camera;
+    if (Math.abs(result.back.nearM - result.third.nearM) > 1e-9 || result.back.layerMask !== result.third.layerMask) fail(`third person is not as before: ${JSON.stringify(result.back)}`);
+    await shot('back-third');
+
+    result.consoleErrors = errors.filter((text) => !/Failed to load resource/.test(text));
+    if (result.consoleErrors.length > 0) fail(`console errors: ${result.consoleErrors.join(' | ')}`);
+  } finally {
+    await page.close();
+  }
+  return result;
+}
+
+
+/**
+ * Phase 6, --bottom: one bottom-fishing cast against the real server (docs/design/phase-6-bottom-fishing.md).
+ * The player reacts only to what is drawn: the rod tip.
+ */
+async function bottomCase(browser, url, screenshotPath, failures) {
+  const fail = (text) => failures.push(`bottom: ${text}`);
+  const { page, errors, ready } = await openWorld(browser, url);
+  const result = {};
+  const game = () => page.evaluate(() => window.__ufjDebug.game());
+  const shot = async (name) => {
+    if (!screenshotPath) return;
+    const path = screenshotPath.replace(/\.png$/, `-bottom-${name}.png`);
+    await page.screenshot({ type: 'png', path });
+    (result.screenshots ??= []).push(path);
+  };
+  const until = async (what, test, timeoutMs) => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const g = await game();
+      if (test(g)) return g;
+      if (Date.now() > deadline) {
+        fail(`timed out waiting for ${what} (status ${g?.fishing.status}, phase ${g?.fishing.phase})`);
+        return null;
+      }
+      await sleep(60);
+    }
+  };
+  const button = () => page.evaluate(() => {
+    const el = document.querySelector('[data-testid="fishing-method"]');
+    return el ? { hidden: el.hidden, text: el.textContent, enabled: el.dataset.enabled, method: el.dataset.method } : null;
+  });
+  try {
+    if (!ready) fail('the world never became ready');
+    if (!(await until('the session', (g) => g?.net.state.kind === 'joined', 30000))) return result;
+    await sleep(1500);
+    const start = await game();
+    result.initial = { selected: start.fishing.bottom.selected, button: await button() };
+    if (start.fishing.bottom.selected !== 'float') fail(`the session does not start on float: ${start.fishing.bottom.selected}`);
+    await page.mouse.move(640, 300);
+    await page.keyboard.press('KeyB');
+    const chosen = await until('B to select bottom', (g) => g.fishing.bottom.selected === 'bottom', 5000);
+    if (!chosen) return result;
+    await sleep(300);
+    result.afterB = { selected: chosen.fishing.bottom.selected, drawn: chosen.fishing.bottom.method, sinker: chosen.fishing.drawn.bottom.sinkerVisible, button: await button() };
+    if (!result.afterB.button || result.afterB.button.hidden || !/Bottom/.test(result.afterB.button.text ?? '')) fail(`the HUD method button does not show bottom: ${JSON.stringify(result.afterB.button)}`);
+    if (!chosen.fishing.drawn.bottom.loaded) fail('the bottom tackle chunk did not load');
+    else if (!result.afterB.sinker) fail('no sinker hangs from the idle rod after B');
+    await shot('idle-sinker');
+
+    const sentBefore = chosen.fishing.sent.cast;
+    await page.mouse.down();
+    await sleep(800);
+    await page.mouse.up();
+    const waiting = await until('the sinker on the bottom', (g) => g.fishing.phase === 2 || (g.fishing.status === 'idle' && g.fishing.sent.cast > sentBefore && g.fishing.noticeKind), 20000);
+    if (!waiting || waiting.fishing.phase !== 2) {
+      fail(`the bottom cast did not reach WAITING: notice ${waiting?.fishing.noticeKind}`);
+      return result;
+    }
+    // While the line is out, B does nothing.
+    await page.keyboard.press('KeyB');
+    await sleep(2500);
+    const resting = await game();
+    const f = resting.fishing;
+    result.waiting = { drawn: f.bottom.method, selected: f.bottom.selected, resting: f.drawn.bottom.resting, inset: f.drawn.zoomActive, insetKind: f.drawn.insetKind, waitView: f.bottom.waitView, button: await button(), prompt: await page.evaluate(() => document.querySelector('[data-testid="fishing-prompt"]')?.textContent) };
+    if (f.bottom.method !== 'bottom') fail(`the server's method is not drawn as bottom: ${f.bottom.method}`);
+    if (f.bottom.selected !== 'bottom') fail('B changed the selection while the line was out');
+    if (!f.drawn.bottom.resting) fail('the rod does not rest on its rests in WAITING');
+    if (!f.drawn.zoomActive || f.drawn.insetKind !== 'tip') fail(`the rod tip inset is not on: ${f.drawn.zoomActive} ${f.drawn.insetKind}`);
+    if (!(f.bottom.waitView.active && f.bottom.waitView.blend > 0.5)) fail(`the "waiting on the bottom" framing is not applied: ${JSON.stringify(f.bottom.waitView)}`);
+    await shot('waiting');
+
+    // The bite: a player watching the rod tip strikes when it is pulled well down.
+    let biting = null;
+    let minTip = 0;
+    const deadline = Date.now() + 150000;
+    while (Date.now() < deadline) {
+      const g = await game();
+      if (g.fishing.status === 'idle' || g.fishing.phase === 4) break;
+      if (g.fishing.phase === 3) {
+        minTip = Math.min(minTip, g.fishing.bottom.tipDy);
+        if (g.fishing.bottom.tipDy < -0.035) {
+          biting = g;
+          break;
+        }
+      }
+      await sleep(30);
+    }
+    if (!biting) {
+      result.noBite = `no pulled-down tip within 150 s (lowest seen ${minTip})`;
+      console.log(`NOTE: bottom: ${result.noBite}; the strike and fight were NOT checked`);
+    } else {
+      await page.keyboard.down('Space');
+      await sleep(60);
+      await page.keyboard.up('Space');
+      result.bite = { tipDy: biting.fishing.bottom.tipDy, bellRung: biting.fishing.bottom.bellRung, bellPlayed: biting.fishing.bottom.bellPlayed, bellDropped: biting.fishing.bottom.bellDropped, bellAngle: biting.fishing.drawn.bottom.bellAngle };
+      const rung = biting.fishing.bottom.bellRung;
+      if (rung.light + rung.heavy + rung.clunk === 0) fail('the tip moved but the bell rang no stroke');
+      const after = await until('the strike to be answered', (g) => g.fishing.phase === 4 || g.fishing.status === 'idle', 8000);
+      result.strike = after ? { phase: after.fishing.phase, result: after.fishing.result } : null;
+      if (after?.fishing.phase === 4) {
+        await shot('fight');
+        // Reel it in: hold Space with the drag as it is, until a result.
+        await page.keyboard.down('Space');
+        const done = await until('the fight to end', (g) => g.fishing.status === 'idle' && g.fishing.result !== null, 180000);
+        await page.keyboard.up('Space');
+        result.outcome = done?.fishing.result ?? null;
+      } else {
+        result.outcome = after?.fishing.result ?? null;
+      }
+      await sleep(800);
+      await shot('result');
+    }
+    result.consoleErrors = unexpectedErrors(errors);
+    if (result.consoleErrors.length > 0) fail(`console errors: ${result.consoleErrors.join(' | ')}`);
+  } finally {
+    await page.close();
+  }
+  return result;
+}
+
 const browser = await puppeteer.launch({
   executablePath: chromePath,
   headless: true,
@@ -844,7 +1149,83 @@ async function authGateCase(browser, url, screenshotPath, failures, login) {
   }
 }
 
+/**
+ * The game's lazily loaded chunk (GameCanvas) cannot be fetched: the page must say so in
+ * Vietnamese with a reload button, not go blank (GameLoadBoundary). Dev serves the module at
+ * /src/ui/GameCanvas.tsx, a build at /assets/GameCanvas-<hash>.js; both are blocked.
+ */
+async function gameChunkFailureCase(browser, url, screenshotPath, failures) {
+  const fail = (text) => failures.push(`game-chunk-failure: ${text}`);
+  const page = await browser.newPage();
+  const errors = [];
+  const blocked = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  await page.setRequestInterception(true);
+  page.on('request', (request) => {
+    const path = new URL(request.url()).pathname;
+    if (path === '/src/ui/GameCanvas.tsx' || /\/assets\/GameCanvas-[^/]*\.js$/.test(path)) {
+      blocked.push(path);
+      void request.abort('failed');
+    } else void request.continue();
+  });
+  const result = {};
+  try {
+    const fakeUrl = new URL(url);
+    fakeUrl.searchParams.set('fake', '');
+    await page.goto(fakeUrl.href, { waitUntil: 'load' });
+    const shown = await page.waitForSelector('[data-testid="game-load-error"]', { timeout: 20000 }).then(() => true, () => false);
+    Object.assign(
+      result,
+      await page.evaluate(() => ({
+        rootChildren: document.getElementById('root')?.childElementCount ?? 0,
+        message: document.querySelector('[data-testid="game-load-error"] .login-error')?.textContent ?? null,
+        button: document.querySelector('[data-testid="game-load-error"] button')?.textContent ?? null,
+        statusPanel: document.querySelector('[data-testid="fps"]') !== null,
+        canvas: document.querySelector('canvas') !== null,
+      })),
+    );
+    result.blocked = [...new Set(blocked)];
+    result.errors = errors;
+    if (blocked.length === 0) fail('the GameCanvas chunk was never requested, so nothing was blocked');
+    if (!shown) fail('no game-load-error message after the chunk failed');
+    if (result.rootChildren === 0) fail('#root is empty: the page went blank');
+    if (!result.message?.includes('Không tải được trò chơi')) fail(`message: ${result.message}`);
+    if (result.button !== 'Tải lại trang') fail(`button: ${result.button}`);
+    if (screenshotPath) await page.screenshot({ path: screenshotPath });
+    // The reload button reloads; with the block lifted the game comes up.
+    blocked.length = 0;
+    page.removeAllListeners('request');
+    await page.setRequestInterception(false);
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load' }), page.click('[data-testid="game-load-error"] button')]);
+    result.afterReload = await page
+      .waitForFunction(() => window.__ufjDebug?.game()?.world.ready === true, { timeout: 60000 })
+      .then(() => 'world ready', () => 'world not ready');
+    if (result.afterReload !== 'world ready') fail('after the reload button the game did not come up');
+  } finally {
+    await page.close();
+  }
+  return result;
+}
+
 const failures = [];
+if (gameChunkFailure) {
+  let result;
+  try {
+    result = await gameChunkFailureCase(browser, url, screenshotPath, failures);
+  } finally {
+    await browser.close();
+  }
+  console.log(JSON.stringify(result, null, 2));
+  if (failures.length > 0) {
+    console.error(`SMOKE FAILED\n- ${failures.join('\n- ')}`);
+    process.exit(1);
+  }
+  console.log('SMOKE OK (--game-chunk-failure)');
+  process.exit(0);
+}
 // The session cookie goes into the browser's default context, which every page below shares.
 const login = await (async () => {
   const loginPage = await browser.newPage();
@@ -854,6 +1235,38 @@ const login = await (async () => {
     await loginPage.close();
   }
 })();
+if (firstPerson) {
+  // Only the first-person case: it runs on the in-page fake server and needs no login.
+  let result;
+  try {
+    result = await firstPersonCase(browser, url, screenshotPath, failures);
+  } finally {
+    await browser.close();
+  }
+  console.log(JSON.stringify(result, null, 2));
+  if (failures.length > 0) {
+    console.error(`SMOKE FAILED\n- ${failures.join('\n- ')}`);
+    process.exit(1);
+  }
+  console.log('SMOKE OK (--first-person)');
+  process.exit(0);
+}
+if (bottomOnly) {
+  let result = null;
+  try {
+    if (!login.loggedIn) failures.push(`bottom: could not log in (${login.why}); --bottom needs the real Phase 6 server`);
+    else result = await bottomCase(browser, url, screenshotPath, failures);
+  } finally {
+    await browser.close();
+  }
+  console.log(JSON.stringify(result, null, 2));
+  if (failures.length > 0) {
+    console.error(`SMOKE FAILED\n- ${failures.join('\n- ')}`);
+    process.exit(1);
+  }
+  console.log('SMOKE OK (--bottom)');
+  process.exit(0);
+}
 if (dayCycle) {
   // Only the day-cycle case: the rest of the smoke runs against the normal server.
   let result = null;
@@ -986,12 +1399,19 @@ try {
   });
 
   // Resize: the drawing buffer must follow the window.
+  // The resize lands on the next rendered frame (ResizeObserver), and SwiftShader can take more than
+  // 500 ms per frame, so wait for it with a deadline instead of a fixed sleep.
   await page.setViewport({ width: 900, height: 500 });
-  await new Promise((resolve) => setTimeout(resolve, 500));
-  state.canvasSizeAfterResize = await page.evaluate(() => {
-    const canvas = document.querySelector('canvas');
-    return canvas ? [canvas.width, canvas.height] : null;
-  });
+  const readCanvasSize = () =>
+    page.evaluate(() => {
+      const canvas = document.querySelector('canvas');
+      return canvas ? [canvas.width, canvas.height] : null;
+    });
+  const resizeDeadline = Date.now() + 5000;
+  do {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    state.canvasSizeAfterResize = await readCanvasSize();
+  } while (String(state.canvasSizeAfterResize) !== '900,500' && Date.now() < resizeDeadline);
   await page.setViewport({ width: 1280, height: 720 });
   await new Promise((resolve) => setTimeout(resolve, 500));
 

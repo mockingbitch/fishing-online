@@ -423,9 +423,10 @@ func (c *conn) readLoop(ctx context.Context) (*session.Member, error) {
 			}
 			req := payload.CastRequest
 			if !c.fish(ctx, member, now, session.FishCommand{
-				Kind:  session.FishCast,
-				Yaw:   float64(req.GetYaw()),
-				Power: float64(req.GetPower()),
+				Kind:   session.FishCast,
+				Yaw:    float64(req.GetYaw()),
+				Power:  float64(req.GetPower()),
+				Method: req.GetMethod(), // untrusted; the room checks it
 			}) {
 				return member, nil
 			}

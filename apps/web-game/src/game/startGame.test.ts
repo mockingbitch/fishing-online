@@ -110,6 +110,9 @@ vi.mock('./camera/thirdPersonCamera', () => ({
     snapBehind() {}
     setFight() {}
     clearFight() {}
+    setBottomWait() {}
+    clearBottomWait() {}
+    bottomWait = { active: false, taken: false, blend: 0 };
     update() {}
     dispose() {
       fakes.log.push('camera.dispose');
@@ -138,6 +141,7 @@ vi.mock('./fishing/fishingScene', () => ({
   FishingScene: class {
     casters = [];
     zoomCamera = {};
+    rig = { resting: false, restHand: { x: 0, y: 0, z: 0 }, tipAtRest: { x: 0, y: 0, z: 0 } };
     zoomRect = { x: 0.68, y: 0.6, w: 0.3, h: 0.34 };
     update() {}
     setLight() {}
@@ -249,8 +253,8 @@ describe('startGame', () => {
     expect(attached.size).toBe(1);
     // fishing session, movement, drawing, fishing HUD, FPS readout, debug readout
     expect(fakes.engines[0]).toMatchObject({ started: true, disposed: false, registered: 6 });
-    // movement keys (3), fishing input (6), audio waiting for a gesture (one function for both gesture events)
-    expect(listeners.size).toBe(10);
+    // movement keys (3), fishing input (6), audio waiting for a gesture (one function for both gesture events), view toggle (1)
+    expect(listeners.size).toBe(11);
     // fishing input: pointerdown and wheel (the camera is a stand-in here)
     expect(canvasListeners.size).toBe(2);
     // visibilitychange, for the surface signs

@@ -2,6 +2,7 @@ import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/p
 import type { MoveInput, MoveState } from '@ufj/game-data/movement';
 import {
   ClientMessageSchema,
+  FishingMethod,
   JoinRejected_Reason,
   ProtocolVersion,
   ServerMessageSchema,
@@ -324,10 +325,13 @@ export class GameClient {
     });
   }
 
-  /** Asks the server to cast. Intent only: where the float lands is the server's answer. Dropped unless joined. */
-  sendCast(yaw: number, power: number): void {
+  /**
+   * Asks the server to cast. Intent only: where the float lands is the server's answer. Dropped unless joined.
+   * @param method the fishing method chosen for this cast (intent, like the yaw); UNSPECIFIED is read as float
+   */
+  sendCast(yaw: number, power: number, method: FishingMethod = FishingMethod.UNSPECIFIED): void {
     if (this.view.state.kind !== 'joined') return;
-    this.send({ case: 'castRequest', value: { yaw, power } });
+    this.send({ case: 'castRequest', value: { yaw, power, method } });
   }
 
   sendStrike(): void {

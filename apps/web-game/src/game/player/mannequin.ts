@@ -30,6 +30,8 @@ const body = {
 export class Mannequin {
   readonly root: TransformNode;
   readonly meshes: Mesh[] = [];
+  /** Forearm and hand of the arm that holds the rod: still drawn in first person. */
+  readonly rodHandMeshes: Mesh[] = [];
 
   private readonly hips: TransformNode;
   private readonly torso: TransformNode;
@@ -89,6 +91,7 @@ export class Mannequin {
     }
     const right = this.arms[1];
     if (!right) throw new Error('mannequin has no right arm');
+    this.rodHandMeshes.push(...this.meshes.filter((mesh) => mesh.name === 'forearmRight' || mesh.name === 'handRight'));
     this.grip = this.node('grip', right.elbow, 0, -body.forearm - 0.02, 0);
     this.gripChain = [this.root, this.hips, this.torso, right.shoulder, right.elbow, this.grip];
   }
@@ -149,6 +152,7 @@ export class Mannequin {
     this.root.dispose(false, false);
     for (const material of this.materials) material.dispose();
     this.meshes.length = 0;
+    this.rodHandMeshes.length = 0;
   }
 
   private material(scene: Scene, name: string, color: Color3, roughness: number): PBRMaterial {

@@ -1,5 +1,6 @@
 import type { LakeWorld, MoveZone } from '@ufj/game-data/movement';
 import zonesFile from '@ufj/game-data/zones';
+import { zoneMethods, type MethodId } from '../fishing/method';
 
 /** The only zone of the MVP (PLAN.md 3.2). */
 export const MVP_ZONE_ID = 'freshwater_lake_01';
@@ -21,11 +22,13 @@ export interface ZoneDef extends MoveZone {
    * of reed beds, so the beds are drawn exactly in these arcs and nowhere else.
    */
   reedArcs: readonly ReedArc[];
+  /** Fishing methods the zone offers (zones.json `methods`); the first is the default. Never empty. */
+  methods: readonly MethodId[];
 }
 
 /** @throws if game-data has no zone with this id. */
 export function loadZone(id: string): ZoneDef {
   const zone = zonesFile.zones.find((candidate) => candidate.id === id);
   if (!zone) throw new Error(`game-data has no zone "${id}"`);
-  return { id: zone.id, world: zone.world, movement: zone.movement, reedArcs: zone.features.reedArcs };
+  return { id: zone.id, world: zone.world, movement: zone.movement, reedArcs: zone.features.reedArcs, methods: zoneMethods((zone as { methods?: string[] }).methods) };
 }

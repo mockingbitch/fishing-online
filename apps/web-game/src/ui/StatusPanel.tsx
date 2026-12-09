@@ -18,6 +18,7 @@ interface StatusPanelProps {
   positionRef: RefObject<HTMLElement | null>;
   pendingRef: RefObject<HTMLElement | null>;
   correctionRef: RefObject<HTMLElement | null>;
+  cameraRef: RefObject<HTMLElement | null>;
   quality: QualityLevel;
   onQuality: (level: QualityLevel) => void;
   muted: boolean;
@@ -55,7 +56,7 @@ function serverText(server: ServerStatus): { label: string; detail: string } {
 
 export function StatusPanel(props: StatusPanelProps) {
   const { clientVersion, buildMode, renderer, server, net, quality, onQuality, muted, onMuted, debugOpen, onDebugOpen } = props;
-  const { fpsRef, positionRef, pendingRef, correctionRef } = props;
+  const { fpsRef, positionRef, pendingRef, correctionRef, cameraRef } = props;
   const serverInfo = serverText(server);
   const view = useNetView(net);
   const connection = connectionText(view.state);
@@ -144,6 +145,12 @@ export function StatusPanel(props: StatusPanelProps) {
         <dt>Last correction</dt>
         <dd>
           <span ref={correctionRef} data-testid="debug-correction">
+            –
+          </span>
+        </dd>
+        <dt>Camera</dt>
+        <dd>
+          <span ref={cameraRef} data-testid="debug-camera">
             –
           </span>
         </dd>

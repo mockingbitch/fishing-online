@@ -65,6 +65,9 @@ export interface AudioOutput {
 
 interface Voices {
   ctx: AudioContext;
+  /** Every voice goes through this bus to the master gain, so the bell can duck the ambience. */
+  bus: GainNode;
+  output: AudioOutput;
   cicadas: GainNode;
   wind: GainNode;
   rain: GainNode;
@@ -85,6 +88,9 @@ export class Ambience {
   private nextCricketAt = 0;
   private dropDebt = 0;
   private disposed = false;
+  /** Context time until which the ambience is ducked, and by how much (a gain factor). */
+  private duckUntil = 0;
+  private duckGain = 1;
   readonly mix = createAmbienceMix();
 
   constructor(source: () => AudioOutput | null) {
@@ -96,18 +102,39 @@ export class Ambience {
     return this.voices !== null;
   }
 
+  /**
+   * Lowers the whole ambience by `db` (negative) until context time `until`: the bottom-fishing
+   * bell's mixing help (fishingConfig.bottom.bell.duckDb, duckS). Applied on the next update, at
+   * frame precision. A later or deeper duck extends it; nothing else changes.
+   */
+  duck(until: number, db: number): void {
+    if (!Number.isFinite(until) || !Number.isFinite(db)) return;
+    const gain = Math.pow(10, Math.min(0, db) / 20);
+    this.duckUntil = Math.max(this.duckUntil, until);
+    this.duckGain = Math.min(this.duckGain, gain);
+  }
+
+  /** Gain the ambience bus is heading for now (1 when not ducked). For diagnostics and tests. */
+  duckLevel(now: number): number {
+    return now < this.duckUntil ? this.duckGain : 1;
+  }
+
   update(frameSeconds: number, mix: AmbienceMix): void {
     if (this.disposed) return;
     Object.assign(this.mix, mix);
-    const output = this.source();
+    let output = this.source();
     if (!output) {
       this.voices = null;
       return;
     }
-    if (!this.voices || this.voices.ctx !== output.ctx) this.voices = this.build(output);
+    if (!this.voices || this.voices.ctx !== output.ctx || this.voices.output.noise !== output.noise) this.voices = this.build(output);
     const voices = this.voices;
     const { ctx } = output;
     const now = ctx.currentTime;
+    if (now >= this.duckUntil) this.duckGain = 1;
+    voices.bus.gain.setTargetAtTime(this.duckLevel(now), now, 0.04);
+    // The voices below play into the bus, not straight into the master gain.
+    output = voices.output;
     const g = ambienceConfig.gains;
     const fade = ambienceConfig.fadeS / 3;
     voices.cicadas.gain.setTargetAtTime(g.cicadas * mix.cicadas, now, fade);
@@ -153,11 +180,20 @@ export class Ambience {
         // Already stopped.
       }
     }
+    try {
+      this.voices?.bus.disconnect();
+    } catch {
+      // Already disconnected, or the context is closed.
+    }
     this.voices = null;
   }
 
-  private build({ ctx, master, noise }: AudioOutput): Voices {
+  private build({ ctx, master: out, noise }: AudioOutput): Voices {
     const sources: AudioScheduledSourceNode[] = [];
+    const bus = ctx.createGain();
+    bus.gain.value = 1;
+    bus.connect(out);
+    const master = bus;
     const loop = () => {
       const node = ctx.createBufferSource();
       node.buffer = noise;
@@ -224,7 +260,7 @@ export class Ambience {
     rain.gain.value = 0;
     loop().connect(rainHigh).connect(rainLow).connect(rain).connect(master);
 
-    return { ctx, cicadas, wind, rain, sources };
+    return { ctx, bus, output: { ctx, master: bus, noise }, cicadas, wind, rain, sources };
   }
 
   /** A short phrase of 2–5 rising whistles. */

@@ -12,9 +12,16 @@ import { isOnWater, type FishingFrame } from './frame';
 import { floatInsetWidthM, type FishingGear } from './gear';
 import type { Point3 } from './rope';
 
-/** Meshes with this layer are not drawn by the float inset: the angler and the rod would be in its way. */
-export const ANGLER_LAYER = 0x1;
-const ALL_BUT_ANGLER = 0x0ffffffe;
+import { ANGLER_LAYER, DEFAULT_CAMERA_LAYERS, OWN_BODY_LAYER, ROD_LAYER } from '../layers';
+
+export { ANGLER_LAYER, ROD_LAYER };
+/** The float inset leaves out the angler and the rod: they would be in its way. */
+const ALL_BUT_ANGLER = DEFAULT_CAMERA_LAYERS & ~ANGLER_LAYER & ~OWN_BODY_LAYER & ~ROD_LAYER;
+/** The rod tip inset (bottom fishing) draws the rod, rests and bell, and leaves the angler out. */
+const ROD_NOT_ANGLER = DEFAULT_CAMERA_LAYERS & ~ANGLER_LAYER & ~OWN_BODY_LAYER;
+
+/** What the inset shows: the float on the water, or the rod tip against the sky (bottom fishing). */
+export type InsetKind = 'float' | 'tip';
 
 export interface FishingSceneOptions {
   scene: Scene;
@@ -55,6 +62,7 @@ export class FishingScene {
   /** Width of water the inset shows: wide enough for the furthest drift in game-data. */
   private readonly insetWidthM: number;
   private zoomOn = false;
+  private kind: InsetKind = 'float';
 
   constructor(options: FishingSceneOptions) {
     this.options = options;
@@ -62,8 +70,10 @@ export class FishingScene {
     this.level = options.quality;
     this.insetWidthM = floatInsetWidthM(options.gear.maxFloatDriftM, fishingConfig.zoom.widthM, fishingConfig.zoom.driftMarginM);
 
-    // The angler is on its own layer so the float inset can leave it out.
-    for (const mesh of options.mannequin.meshes) mesh.layerMask = ANGLER_LAYER;
+    // The angler is on its own layers so the float inset can leave it out, and the first-person
+    // view its body and head (the hand that holds the rod stays with the rod).
+    const rodHand = new Set(options.mannequin.rodHandMeshes);
+    for (const mesh of options.mannequin.meshes) mesh.layerMask = rodHand.has(mesh) ? ANGLER_LAYER : OWN_BODY_LAYER;
     this.rig = new AnglerRig({
       scene: options.scene,
       name: 'fishing',
@@ -74,7 +84,7 @@ export class FishingScene {
       waterLevel: options.waterLevel,
       lineSegments: fishingConfig.line.segments,
       ripples: fishingConfig.effects.ripples,
-      rodLayerMask: ANGLER_LAYER,
+      rodLayerMask: ROD_LAYER,
     });
     this.casters = this.rig.casters;
 
@@ -100,6 +110,11 @@ export class FishingScene {
     return this.zoomOn;
   }
 
+  /** What the inset shows while it is on. */
+  get insetKind(): InsetKind {
+    return this.kind;
+  }
+
   setQuality(level: QualityLevel): void {
     this.level = level;
     this.applyZoomRect();
@@ -112,7 +127,8 @@ export class FishingScene {
 
   /** Numbers of what is drawn, for the smoke check. Allocates. */
   debug() {
-    return { ...this.rig.debug(), zoomActive: this.zoomOn };
+    const c = this.zoomCamera;
+    return { ...this.rig.debug(), zoomActive: this.zoomOn, insetKind: this.kind, inset: { x: c.position.x, y: c.position.y, z: c.position.z, fov: c.fov, layerMask: c.layerMask } };
   }
 
   /** Call once per frame, after the character has been posed and placed. */
@@ -126,7 +142,23 @@ export class FishingScene {
       this.zoomOn = wantZoom;
       this.scene.activeCameras = wantZoom ? [this.options.mainCamera, this.zoomCamera] : [this.options.mainCamera];
     }
-    if (wantZoom) {
+    const kind: InsetKind = this.rig.resting ? 'tip' : 'float';
+    if (kind !== this.kind) {
+      this.kind = kind;
+      this.zoomCamera.layerMask = kind === 'tip' ? ROD_NOT_ANGLER : ALL_BUT_ANGLER;
+    }
+    if (wantZoom && kind === 'tip') {
+      // Rod tip inset (bottom fishing): from the right of the cast, a little back and low, looking up
+      // at the tip at rest, so the rod is side-on against the sky and a dip of the tip shows.
+      const t = fishingConfig.bottom.tipInset;
+      const tip = this.rig.tipAtRest;
+      const fwdX = Math.sin(player.facing);
+      const fwdZ = Math.cos(player.facing);
+      this.zoomCamera.position.set(tip.x + fwdZ * t.sideM - fwdX * t.backM, player.position.y + t.heightM, tip.z - fwdX * t.sideM - fwdZ * t.backM);
+      this.anchor.set(tip.x, tip.y - t.lookBelowM, tip.z);
+      this.fitInset(t.widthM);
+      this.zoomCamera.setTarget(this.anchor);
+    } else if (wantZoom) {
       const zoom = fishingConfig.zoom;
       const sightX = frame.floatX - player.position.x;
       const sightZ = frame.floatZ - player.position.z;
@@ -138,13 +170,18 @@ export class FishingScene {
       );
       // Aimed at where the float rests, not at the float: drifting sideways must show.
       this.anchor.set(frame.floatX, waterLevel + 0.1, frame.floatZ);
-      const distance = Vector3.Distance(this.zoomCamera.position, this.anchor);
-      const engine = this.scene.getEngine();
-      const rect = this.zoomRect;
-      const aspect = (rect.w * engine.getRenderWidth()) / Math.max(1, rect.h * engine.getRenderHeight());
-      this.zoomCamera.fov = 2 * Math.atan(this.insetWidthM / aspect / 2 / Math.max(1, distance));
+      this.fitInset(this.insetWidthM);
       this.zoomCamera.setTarget(this.anchor);
     }
+  }
+
+  /** Field of view that fits `widthM` across the inset at the anchor. */
+  private fitInset(widthM: number): void {
+    const distance = Vector3.Distance(this.zoomCamera.position, this.anchor);
+    const engine = this.scene.getEngine();
+    const rect = this.zoomRect;
+    const aspect = (rect.w * engine.getRenderWidth()) / Math.max(1, rect.h * engine.getRenderHeight());
+    this.zoomCamera.fov = 2 * Math.atan(widthM / aspect / 2 / Math.max(1, distance));
   }
 
   /** Back to "not fishing" at once: the game stopped or the connection is gone. */

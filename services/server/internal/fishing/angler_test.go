@@ -155,7 +155,7 @@ func mustCast(t testing.TB, a *Angler, power float64) {
 	for a.CastCooldown() > 0 {
 		tk(a)
 	}
-	if r := a.Cast(bankX, bankZ, 0, power); r != CastAccepted {
+	if r := a.Cast(bankX, bankZ, 0, power, gamedata.MethodFloat); r != CastAccepted {
 		t.Fatalf("cast rejected: %v", r)
 	}
 }
@@ -255,7 +255,7 @@ func TestCast(t *testing.T) {
 			{0, 7, span[1]}, {0, -3, span[0]}, {0, 1e300, span[1]}, {0, -1e300, span[0]},
 		} {
 			a := NewAngler(cfg, NewRNG(1))
-			if r := a.Cast(bankX, bankZ, c.yaw, c.power); r != CastAccepted {
+			if r := a.Cast(bankX, bankZ, c.yaw, c.power, gamedata.MethodFloat); r != CastAccepted {
 				t.Fatalf("yaw %v power %v: %v", c.yaw, c.power, r)
 			}
 			v := a.View()
@@ -293,7 +293,7 @@ func TestCast(t *testing.T) {
 			{"infinite power", bankX, bankZ, 0, inf, CastInvalidInput},
 		} {
 			a := NewAngler(cfg, NewRNG(1))
-			if got := a.Cast(c.x, c.z, c.yaw, c.power); got != c.want {
+			if got := a.Cast(c.x, c.z, c.yaw, c.power, gamedata.MethodFloat); got != c.want {
 				t.Errorf("%s: %v, want %v", c.name, got, c.want)
 			}
 			if v := a.View(); v.Phase != PhaseIdle || v.FloatX != 0 || v.FloatZ != 0 {
@@ -308,7 +308,7 @@ func TestCast(t *testing.T) {
 	t.Run("a huge finite yaw never produces NaN", func(t *testing.T) {
 		for _, yaw := range []float64{1e308, -1e308, 1e17, 12345.678} {
 			a := NewAngler(cfg, NewRNG(1))
-			r := a.Cast(bankX, bankZ, yaw, 1)
+			r := a.Cast(bankX, bankZ, yaw, 1, gamedata.MethodFloat)
 			v := a.View()
 			if !finite(v.FloatX) || !finite(v.FloatZ) {
 				t.Errorf("yaw %v: float (%v, %v)", yaw, v.FloatX, v.FloatZ)
@@ -323,11 +323,11 @@ func TestCast(t *testing.T) {
 		a := NewAngler(cfg, NewRNG(1))
 		mustCast(t, a, 0.5)
 		before := a.View()
-		if got := a.Cast(bankX, bankZ, 0.3, 1); got != CastAlreadyFishing {
+		if got := a.Cast(bankX, bankZ, 0.3, 1, gamedata.MethodFloat); got != CastAlreadyFishing {
 			t.Errorf("second cast: %v", got)
 		}
 		// Even bad input reports the state first: the angler is busy.
-		if got := a.Cast(nan, nan, nan, nan); got != CastAlreadyFishing {
+		if got := a.Cast(nan, nan, nan, nan, gamedata.MethodFloat); got != CastAlreadyFishing {
 			t.Errorf("bad second cast: %v", got)
 		}
 		if a.View() != before {
@@ -408,7 +408,7 @@ func TestEndingsWithoutAFish(t *testing.T) {
 				t.Fatalf("the command changed the phase before the tick")
 			}
 			ev := tk(a)
-			want := Event{Kind: EventResult, Result: Result{Outcome: OutcomeRetrieved}}
+			want := Event{Kind: EventResult, Result: Result{Outcome: OutcomeRetrieved, Method: gamedata.MethodFloat}}
 			if !reflect.DeepEqual(ev, want) {
 				t.Fatalf("event %+v, want a bare RETRIEVED", ev)
 			}
@@ -539,7 +539,7 @@ func TestStrikeTiming(t *testing.T) {
 				}
 				continue
 			}
-			want := Event{Kind: EventResult, Result: Result{Outcome: c.want}}
+			want := Event{Kind: EventResult, Result: Result{Outcome: c.want, Method: gamedata.MethodFloat}}
 			if !reflect.DeepEqual(ev, want) || a.phase != PhaseIdle {
 				t.Errorf("%s: strike at %.3f s (window %.3f..%.3f) gave %+v, want a bare %v", where, at, script.WindowStart, script.WindowEnd, ev, c.want)
 			}
@@ -561,7 +561,7 @@ func TestBaitStolen(t *testing.T) {
 			ev = tk(a)
 			ticks++
 		}
-		want := Event{Kind: EventResult, Result: Result{Outcome: OutcomeBaitStolen}}
+		want := Event{Kind: EventResult, Result: Result{Outcome: OutcomeBaitStolen, Method: gamedata.MethodFloat}}
 		if !reflect.DeepEqual(ev, want) {
 			t.Fatalf("seed %d: %+v, want a bare BAIT_STOLEN", seed, ev)
 		}
@@ -731,14 +731,14 @@ func TestViewDuringFight(t *testing.T) {
 	species := map[string]bool{}
 	for seed := uint32(1); seed <= 12; seed++ {
 		a := NewAngler(cfg, NewRNG(seed))
-		if r := a.Cast(bankX, bankZ, yaw, 0.6); r != CastAccepted {
+		if r := a.Cast(bankX, bankZ, yaw, 0.6, gamedata.MethodFloat); r != CastAccepted {
 			t.Fatal(r)
 		}
 		// Outside a fight the fight fields are zero.
 		for a.phase != PhaseBiting {
 			tk(a)
 			fightPart := a.View()
-			fightPart.Phase, fightPart.PhaseTicks, fightPart.FloatX, fightPart.FloatZ, fightPart.DragN, fightPart.Reeling = 0, 0, 0, 0, 0, false
+			fightPart.Phase, fightPart.PhaseTicks, fightPart.FloatX, fightPart.FloatZ, fightPart.DragN, fightPart.Reeling, fightPart.Method = 0, 0, 0, 0, 0, false, ""
 			if fightPart != (View{}) {
 				t.Fatalf("fight fields set in %v: %+v", a.phase, a.View())
 			}
@@ -845,7 +845,7 @@ func playScripted(cfg *Config, seed uint32, inputSeed uint32, ticks int) ([]Even
 	for i := 0; i < ticks; i++ {
 		switch roll := input.Float64(); {
 		case roll < 0.02:
-			a.Cast(bankX, bankZ, input.Float64()-0.5, input.Float64())
+			a.Cast(bankX, bankZ, input.Float64()-0.5, input.Float64(), gamedata.MethodFloat)
 		case roll < 0.021:
 			a.Retrieve()
 		case roll < 0.05:
@@ -910,9 +910,9 @@ func TestAnglerFuzzStaysSane(t *testing.T) {
 		for i := 0; i < 30*240; i++ {
 			switch roll := input.Float64(); {
 			case roll < 0.03:
-				a.Cast(bankX, bankZ, input.Float64()-0.5, input.Float64())
+				a.Cast(bankX, bankZ, input.Float64()-0.5, input.Float64(), gamedata.MethodFloat)
 			case roll < 0.04:
-				a.Cast(pick(), pick(), pick(), pick())
+				a.Cast(pick(), pick(), pick(), pick(), gamedata.MethodFloat)
 			case roll < 0.045:
 				a.Retrieve()
 			case roll < 0.08:
@@ -1177,6 +1177,11 @@ func TestViewShowsOnlyTheCurrentPose(t *testing.T) {
 	for i := 0; i < view.NumField(); i++ {
 		switch view.Field(i).Type.Kind() {
 		case reflect.Float64, reflect.Bool, reflect.Uint32, reflect.Uint8:
+		case reflect.String:
+			// The method of the cast, chosen by the player; nothing else.
+			if view.Field(i).Name != "Method" {
+				t.Errorf("View.%s is a string; only the method may be", view.Field(i).Name)
+			}
 		default:
 			t.Errorf("View.%s is a %v; a view may hold plain scalars only", view.Field(i).Name, view.Field(i).Type)
 		}
@@ -1370,7 +1375,7 @@ func TestAnglerOnSecureStream(t *testing.T) {
 		for i := 0; i < ticks; i++ {
 			switch int(input.Float64() * 40) {
 			case 0:
-				a.Cast(0, 6, 0, input.Float64())
+				a.Cast(0, 6, 0, input.Float64(), gamedata.MethodFloat)
 			case 1:
 				a.Strike()
 			case 2:
@@ -1691,7 +1696,7 @@ func TestCastCooldown(t *testing.T) {
 	if want := uint32(math.Ceil(cfg.fishing.CastCooldownS * testTickRate)); n != want || n < 2 {
 		t.Fatalf("CooldownTicks = %d, want %d (and at least 2 for this test)", n, want)
 	}
-	tryCast := func(a *Angler) CastResult { return a.Cast(bankX, bankZ, 0, 0.5) }
+	tryCast := func(a *Angler) CastResult { return a.Cast(bankX, bankZ, 0, 0.5, gamedata.MethodFloat) }
 
 	// The first cast of an angler is not delayed.
 	a := NewAngler(cfg, NewRNG(1))
@@ -1725,10 +1730,10 @@ func TestCastCooldown(t *testing.T) {
 	// A refused cast changes nothing and other problems do not hide it.
 	a.Retrieve()
 	tk(a)
-	if got := a.Cast(bankX, bankZ, math.NaN(), 0.5); got != CastTooSoon {
+	if got := a.Cast(bankX, bankZ, math.NaN(), 0.5, gamedata.MethodFloat); got != CastTooSoon {
 		t.Fatalf("too soon and invalid: %v, want CastTooSoon first", got)
 	}
-	if got := a.Cast(bankX, bankZ, math.Pi, 0.5); got != CastTooSoon {
+	if got := a.Cast(bankX, bankZ, math.Pi, 0.5, gamedata.MethodFloat); got != CastTooSoon {
 		t.Fatalf("too soon and aimed at land: %v, want CastTooSoon first", got)
 	}
 	if a.phase != PhaseIdle || a.View() != (View{DragN: a.dragN}) {
@@ -1808,19 +1813,19 @@ func TestCastCooldown(t *testing.T) {
 			t.Errorf("cooldownS %v: %d ticks, want %d", seconds, c.CooldownTicks(), want)
 		}
 		b := NewAngler(c, NewRNG(1))
-		if got := b.Cast(bankX, bankZ, 0, 0.5); got != CastAccepted {
+		if got := b.Cast(bankX, bankZ, 0, 0.5, gamedata.MethodFloat); got != CastAccepted {
 			t.Fatalf("cooldownS %v: first cast %v", seconds, got)
 		}
 		for round := 0; round < 3; round++ {
 			b.Retrieve()
 			tk(b) // tick R
 			for k := uint32(1); k < want; k++ {
-				if got := b.Cast(bankX, bankZ, 0, 0.5); got != CastTooSoon {
+				if got := b.Cast(bankX, bankZ, 0, 0.5, gamedata.MethodFloat); got != CastTooSoon {
 					t.Fatalf("cooldownS %v: cast in tick R+%d: %v, want CastTooSoon", seconds, k, got)
 				}
 				tk(b)
 			}
-			if got := b.Cast(bankX, bankZ, 0, 0.5); got != CastAccepted {
+			if got := b.Cast(bankX, bankZ, 0, 0.5, gamedata.MethodFloat); got != CastAccepted {
 				t.Fatalf("cooldownS %v: cast in tick R+%d: %v, want accepted", seconds, max(want, 1), got)
 			}
 		}
@@ -1835,7 +1840,7 @@ func TestCastSpamIsBounded(t *testing.T) {
 	const seconds = 20
 	results, refused := 0, 0
 	for tick := 0; tick < seconds*testTickRate; tick++ {
-		switch a.Cast(bankX, bankZ, 0, 0.5) {
+		switch a.Cast(bankX, bankZ, 0, 0.5, gamedata.MethodFloat) {
 		case CastTooSoon:
 			refused++
 		case CastAccepted:

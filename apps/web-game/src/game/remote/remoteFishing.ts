@@ -1,7 +1,8 @@
 import { FishingPhase, type FishingState } from '@ufj/game-protocol';
 import { fishingConfig } from '../fishing/fishingConfig';
-import { crossedBelow, interpolateFloatPose, restFloatPose, type FloatPose } from '../fishing/floatPose';
+import { crossedBelow, interpolateFloatPose, interpolateTipDy, restFloatPose, type FloatPose } from '../fishing/floatPose';
 import { isOnWater, type FrameCue } from '../fishing/frame';
+import { methodFromWire, type MethodId } from '../fishing/method';
 import type { FishingStatus } from '../fishing/viewState';
 
 /**
@@ -19,6 +20,10 @@ export interface RigFrame {
   floatX: number;
   floatZ: number;
   floatPose: FloatPose;
+  /** What hangs on the line and how the rod is held (the server's FishingState.method; float while idle). */
+  method: MethodId;
+  /** Rod tip deflection, metres, negative down (tip_dy interpolated); 0 unless bottom fishing and BITING. */
+  tipDy: number;
   fishX: number;
   fishZ: number;
   tensionN: number;
@@ -47,6 +52,8 @@ export function createRigFrame(): RigFrame {
     floatX: 0,
     floatZ: 0,
     floatPose: restFloatPose(),
+    method: 'float',
+    tipDy: 0,
     fishX: 0,
     fishZ: 0,
     tensionN: 0,
@@ -128,6 +135,8 @@ export class RemoteFishingTrack {
       out.phase = FishingPhase.UNSPECIFIED;
       out.castProgress = out.fishX = out.fishZ = out.tensionN = out.slipSpeedMs = out.reelSpeedMs = 0;
       out.floatPose.dy = out.floatPose.dx = out.floatPose.tilt = 0;
+      out.method = 'float';
+      out.tipDy = 0;
       this.lastDrawnPhase = FishingPhase.UNSPECIFIED;
       this.lastDrawnThrashing = false;
       this.lastDy = 0;
@@ -140,6 +149,7 @@ export class RemoteFishingTrack {
     const to = samePhase && next ? next : current;
     out.status = 'fishing';
     out.phase = current.phase;
+    out.method = methodFromWire(current.method);
     out.floatX = current.floatX;
     out.floatZ = current.floatZ;
     const fighting = current.phase === FishingPhase.FIGHTING;
@@ -152,10 +162,13 @@ export class RemoteFishingTrack {
       current.phase === FishingPhase.CASTING && flightTicks > 0 ? Math.min(1, Math.max(0, (current.phaseTicks + (tick - at.tick)) / flightTicks)) : 0;
     if (isOnWater(current.phase)) {
       interpolateFloatPose(current, next && isOnWater(next.phase) ? next : current, next && isOnWater(next.phase) ? u : 0, out.floatPose);
+      // Their rod tip moves as the server says; their bell stays silent (fishingConfig.bottom.otherBellsEnabled).
+      out.tipDy = interpolateTipDy(current, next && isOnWater(next.phase) ? next : current, next && isOnWater(next.phase) ? u : 0);
       if (crossedBelow(this.lastDy, out.floatPose.dy, fishingConfig.float.plipDepthM)) out.cues.push('plip');
       this.lastDy = out.floatPose.dy;
     } else {
       out.floatPose.dy = out.floatPose.dx = out.floatPose.tilt = 0;
+      out.tipDy = 0;
       this.lastDy = 0;
     }
     const from = this.lastDrawnPhase;
@@ -164,7 +177,7 @@ export class RemoteFishingTrack {
     if (quiet) out.cues.length = 0;
     else if (current.phase !== from) {
       if (current.phase === FishingPhase.CASTING) out.cues.push('cast-swing');
-      else if (from === FishingPhase.CASTING && isOnWater(current.phase)) out.cues.push('landing');
+      else if (from === FishingPhase.CASTING && isOnWater(current.phase)) out.cues.push(out.method === 'bottom' ? 'sinker-landing' : 'landing');
       else if (fighting) out.cues.push('hook-set');
     }
     if (!quiet && fighting && current.thrashing && !this.lastDrawnThrashing) out.cues.push('thrash');

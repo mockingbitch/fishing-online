@@ -4,7 +4,7 @@ import { groundHeight, WATER_LEVEL } from '../world/terrain';
 import { loadZone, MVP_ZONE_ID } from '../world/zone';
 import { fishingConfig } from './fishingConfig';
 import { loadDefaultGear } from './gear';
-import { fillRodPath, rodBend } from './rodShape';
+import { fillRodPath, rodBend, tipFlexWeight } from './rodShape';
 import { fightSlack, RopeSolver, tautness, type Point3 } from './rope';
 
 const zone = loadZone(MVP_ZONE_ID);
@@ -375,6 +375,71 @@ describe('rod shape', () => {
       // Towards the line's far end: closer to it than the straight tip was.
       expect(Math.hypot(end.x - tip.x, end.y - tip.y, end.z - tip.z)).toBeLessThan(Math.hypot(end.x - straight.x, end.y - straight.y, end.z - straight.z));
     }
+  });
+
+  it('bends only the tip section with the bottom tip deflection: the blank and the handle stay still', () => {
+    const end: Point3 = { x: 0, y: 0, z: 8 };
+    const still = path();
+    const stillTip: Point3 = { x: 0, y: 0, z: 0 };
+    fillRodPath(still, stillTip, hand, 0.3, 0.6, 0, end, rod);
+    for (const drop of [-0.22, -0.05, 0.05]) {
+      const out = path();
+      const tip: Point3 = { x: 0, y: 0, z: 0 };
+      fillRodPath(out, tip, hand, 0.3, 0.6, 0, end, rod, drop);
+      // The tip moves by exactly the deflection, straight up or down.
+      expect(tip.y - stillTip.y).toBeCloseTo(drop, 9);
+      expect([tip.x, tip.z]).toEqual([stillTip.x, stillTip.z]);
+      const curve = rod.points - 1;
+      let previous = 0;
+      let previousStep = 0;
+      for (let i = 0; i < rod.points; i++) {
+        // x and z never move; y moves only in the flexing tip section.
+        expect(out[i * 3]).toBe(still[i * 3]);
+        expect(out[i * 3 + 2]).toBe(still[i * 3 + 2]);
+        const moved = (out[i * 3 + 1]! - still[i * 3 + 1]!) / drop;
+        if (i === 0) {
+          expect(Math.abs(moved)).toBe(0); // the butt
+          continue;
+        }
+        const u = (i - 1) / (curve - 1);
+        if (u <= 1 - rod.tipFlexFraction) expect(Math.abs(moved)).toBe(0);
+        // Growing towards the tip, and growing faster (no kink where the still part ends).
+        expect(moved).toBeGreaterThanOrEqual(previous - 1e-6);
+        expect(moved - previous).toBeGreaterThanOrEqual(previousStep - 1e-6);
+        previousStep = moved - previous;
+        previous = moved;
+      }
+      expect(previous).toBeCloseTo(1, 4); // Float32 path
+      // More than half of the drop happens in the last tenth of the curve: the painted tip dips,
+      // the blank behind it does not.
+      const second = (out[(rod.points - 2) * 3 + 1]! - still[(rod.points - 2) * 3 + 1]!) / drop;
+      expect(second).toBeLessThan(0.6);
+    }
+  });
+
+  it('tipFlexWeight: 0 before the flexing section, 1 at the tip, finite for odd inputs', () => {
+    expect(tipFlexWeight(0, 0.35)).toBe(0);
+    expect(tipFlexWeight(0.65, 0.35)).toBe(0);
+    expect(tipFlexWeight(1, 0.35)).toBe(1);
+    expect(tipFlexWeight(0.825, 0.35)).toBeCloseTo(0.25, 12);
+    expect(tipFlexWeight(1, 0)).toBe(1);
+    expect(tipFlexWeight(0.9, 0)).toBe(0);
+    expect(tipFlexWeight(0.5, Number.NaN)).toBe(0);
+    expect(tipFlexWeight(0.5, 2)).toBeCloseTo(0.25, 12);
+  });
+
+  it('the tip deflection does not change the fight bend', () => {
+    const end: Point3 = { x: 8, y: 0, z: 25 };
+    const a = path();
+    const b = path();
+    const ta: Point3 = { x: 0, y: 0, z: 0 };
+    const tb: Point3 = { x: 0, y: 0, z: 0 };
+    fillRodPath(a, ta, hand, 0, 0.95, 0.7, end, rod);
+    fillRodPath(b, tb, hand, 0, 0.95, 0.7, end, rod, 0);
+    expect(b).toEqual(a);
+    expect(tb).toEqual(ta);
+    fillRodPath(b, tb, hand, 0, 0.95, 0.7, end, rod, Number.NaN);
+    expect(b).toEqual(a);
   });
 
   it('keeps the handle where the hand is, and stays finite when the line end is the tip itself', () => {

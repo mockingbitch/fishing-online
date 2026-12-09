@@ -158,3 +158,91 @@ func (s *BiteScript) StrikeAt(t float64) StrikeResult {
 	}
 	return StrikeHooked
 }
+
+// MakeBottomBiteScript builds the rod tip signal of one bite of the given
+// species when bottom fishing (docs/design/phase-6-bottom-fishing.md section
+// 4, docs/content/techniques/bottom-fishing.md section 3.2). Only Dy moves: the
+// tip deflection in metres, negative is down. leadInS is the quiet time
+// before anything moves and settleS the time the tip takes to come to rest at
+// the end; every shape number comes from sp.BottomBite, which the caller has
+// checked is set.
+//
+//	tap      - small taps, then a take held still; the tip springs up when the bait is gone
+//	pull     - a knock or two, a slow pull, a hold, then a hard run
+//	dropback - a twitch, a pause, the tip springs up (slack line), then is pulled down
+//
+// The strike window is as long as the float window of the same species
+// (validated), so bottom fishing is neither easier nor harder. Unlike
+// MakeBiteScript it draws no side: there is no sideways axis.
+func MakeBottomBiteScript(sp *gamedata.Species, leadInS, settleS float64, rng Rand) BiteScript {
+	keys := []Keyframe{{}}
+	b := sp.BottomBite
+	var windowStart, windowEnd float64
+	t := leadInS
+
+	switch b.Kind {
+	case gamedata.BottomTap:
+		n := randInt(rng, b.Taps)
+		for i := 0; i < n; i++ {
+			d := randRange(rng, b.TapDepthM)
+			keys = append(keys, Keyframe{T: t}, Keyframe{T: t + b.TapDownS, Dy: -d}, Keyframe{T: t + b.TapDownS + b.TapUpS})
+			t += b.TapDownS + b.TapUpS + randRange(rng, b.GapS)
+		}
+		windowStart = t
+		windowEnd = t + b.TakeRampS + b.TakeHoldS
+		keys = append(keys,
+			Keyframe{T: t},
+			Keyframe{T: t + b.TakeRampS, Dy: -b.TakeDepthM},
+			Keyframe{T: windowEnd, Dy: -b.TakeDepthM},
+			// The bait is gone: the tip springs up past rest.
+			Keyframe{T: windowEnd + b.ReleaseS, Dy: b.ReleaseKickM},
+			Keyframe{T: windowEnd + b.ReleaseS + settleS},
+		)
+	case gamedata.BottomPull:
+		n := randInt(rng, b.Knocks)
+		for i := 0; i < n; i++ {
+			keys = append(keys, Keyframe{T: t}, Keyframe{T: t + b.KnockS/2, Dy: -b.KnockDepthM}, Keyframe{T: t + b.KnockS})
+			t += b.KnockS + randRange(rng, b.KnockGapS)
+		}
+		pullEnd := t + b.PullS
+		holdEnd := pullEnd + b.HoldS
+		runEnd := holdEnd + b.RunS
+		// The window opens when the bell turns heavy (validate.mjs checks
+		// where the pull crosses the heavy threshold).
+		windowStart = t + b.WindowDelayS
+		windowEnd = runEnd
+		keys = append(keys,
+			Keyframe{T: t},
+			Keyframe{T: pullEnd, Dy: -b.PullDepthM},
+			Keyframe{T: holdEnd, Dy: -b.PullDepthM},
+			Keyframe{T: runEnd, Dy: -b.RunDepthM},
+			Keyframe{T: runEnd + b.ReleaseS},
+			Keyframe{T: runEnd + b.ReleaseS + settleS},
+		)
+	default: // gamedata.BottomDropback; the loader admits no other kind
+		keys = append(keys, Keyframe{T: t}, Keyframe{T: t + b.TwitchS/2, Dy: -b.TwitchM}, Keyframe{T: t + b.TwitchS})
+		t += b.TwitchS + randRange(rng, b.PauseS)
+		slackEnd := t + b.RiseS + b.SlackS
+		pullEnd := slackEnd + b.PullS
+		// The window opens when the bell starts again after the silence.
+		windowStart = slackEnd
+		windowEnd = pullEnd + b.HoldS
+		keys = append(keys,
+			Keyframe{T: t},
+			Keyframe{T: t + b.RiseS, Dy: b.RiseM},
+			Keyframe{T: slackEnd, Dy: b.RiseM},
+			Keyframe{T: pullEnd, Dy: -b.PullDepthM},
+			Keyframe{T: windowEnd, Dy: -b.PullDepthM},
+			Keyframe{T: windowEnd + b.ReleaseS},
+			Keyframe{T: windowEnd + b.ReleaseS + settleS},
+		)
+	}
+
+	sort.SliceStable(keys, func(i, j int) bool { return keys[i].T < keys[j].T })
+	return BiteScript{
+		Keys:        keys,
+		WindowStart: windowStart,
+		WindowEnd:   windowEnd,
+		Duration:    keys[len(keys)-1].T,
+	}
+}

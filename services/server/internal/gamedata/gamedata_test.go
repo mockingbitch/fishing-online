@@ -30,8 +30,8 @@ func TestLoadRealGameData(t *testing.T) {
 			t.Errorf("spawn point %d (%v, %v) is not walkable", i, p.X, p.Z)
 		}
 	}
-	if len(zone.Methods) != 1 || zone.Methods[0] != "float" {
-		t.Errorf("methods = %v, want [float]", zone.Methods)
+	if len(zone.Methods) != 2 || zone.Methods[0] != MethodFloat || zone.Methods[1] != MethodBottom {
+		t.Errorf("methods = %v, want [float bottom]", zone.Methods)
 	}
 	if data.Gear.HookID != "basic_hook" {
 		t.Errorf("gear hook id = %q, want basic_hook", data.Gear.HookID)
@@ -100,9 +100,13 @@ func TestParseZonesRejectsInvalid(t *testing.T) {
 		{"not json", validZones, `{"zones":`, "decode"},
 		{"trailing data", validZones, validZones + `{}`, "trailing"},
 		{"number overflow", `"radiusX":10`, `"radiusX":1e999`, "decode"},
-		{"no method", `"maxPlayers":2,`, `"maxPlayers":2,"methods":[],`, "methods: must list exactly one method, has 0"},
-		{"two methods", `"maxPlayers":2,`, `"maxPlayers":2,"methods":["float","float"],`, "exactly one method, has 2"},
+		{"no method", `"maxPlayers":2,`, `"maxPlayers":2,"methods":[],`, "methods: must be a non-empty list"},
+		{"method listed twice", `"maxPlayers":2,`, `"maxPlayers":2,"methods":["float","float"],`, `"float" is listed twice`},
+		{"bottom listed twice", `"maxPlayers":2,`, `"maxPlayers":2,"methods":["float","bottom","bottom"],`, `"bottom" is listed twice`},
 		{"method of a later phase", `"maxPlayers":2,`, `"maxPlayers":2,"methods":["spinning"],`, `"spinning" is not supported`},
+		{"first method is not float", `"maxPlayers":2,`, `"maxPlayers":2,"methods":["bottom","float"],`, `the first method must be "float"`},
+		{"bottom without float", `"maxPlayers":2,`, `"maxPlayers":2,"methods":["bottom"],`, `the first method must be "float"`},
+		{"empty method name", `"maxPlayers":2,`, `"maxPlayers":2,"methods":["float",""],`, `"" is not supported`},
 		{"methods not a list", `"maxPlayers":2,`, `"maxPlayers":2,"methods":"float",`, "decode"},
 	}
 	for _, c := range cases {

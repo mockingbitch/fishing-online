@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/ufj/server/internal/fishing"
+	"github.com/ufj/server/internal/gamedata"
 	"github.com/ufj/server/internal/progress"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
 	"github.com/ufj/server/internal/uuid"
@@ -76,7 +77,7 @@ func (g *journalRig) joinAs(req JoinRequest) *seat {
 func (g *journalRig) land(s *seat, species string, weightG uint32) uint64 {
 	g.t.Helper()
 	g.clock = g.clock.Add(time.Second)
-	s.stub.event = fishing.Event{Kind: fishing.EventResult, Result: fishing.Result{Outcome: fishing.OutcomeLanded, SpeciesID: species, WeightG: weightG, FightTicks: 10}}
+	s.stub.event = fishing.Event{Kind: fishing.EventResult, Result: fishing.Result{Outcome: fishing.OutcomeLanded, SpeciesID: species, WeightG: weightG, FightTicks: 10, Method: gamedata.MethodFloat}}
 	g.r.step()
 	return g.r.tick
 }
@@ -121,7 +122,7 @@ func TestWeightClassOnTheResult(t *testing.T) {
 		}
 	}
 	// Any other outcome carries no class.
-	a.stub.event = fishing.Event{Kind: fishing.EventResult, Result: fishing.Result{Outcome: fishing.OutcomeLineBreak, SpeciesID: "tilapia"}}
+	a.stub.event = fishing.Event{Kind: fishing.EventResult, Result: fishing.Result{Outcome: fishing.OutcomeLineBreak, SpeciesID: "tilapia", Method: gamedata.MethodFloat}}
 	g.r.step()
 	for _, m := range drain(t, a.peer) {
 		if r := m.GetFishingResult(); r != nil && r.GetWeightClass() != "" {

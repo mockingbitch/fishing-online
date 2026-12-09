@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+
+	"github.com/ufj/server/internal/gamedata"
 )
 
 // anglerSnap is everything an angler is: its own fields plus the position of
@@ -274,7 +276,7 @@ func TestAbandon(t *testing.T) {
 		}
 	})
 
-	bare := Event{Kind: EventResult, Result: Result{Outcome: OutcomeRetrieved}}
+	bare := Event{Kind: EventResult, Result: Result{Outcome: OutcomeRetrieved, Method: gamedata.MethodFloat}}
 	afterResult := func(t *testing.T, a *Angler, rngBefore RNG) {
 		t.Helper()
 		if a.phase != PhaseIdle || a.species != nil || a.reeling {
@@ -338,7 +340,7 @@ func TestAbandon(t *testing.T) {
 			a.SetFrozen(frozen)
 			sp, ticks, kg := a.species, a.phaseTicks, a.weightKg
 			r := *a.rng.(*RNG)
-			want := Event{Kind: EventResult, Result: Result{Outcome: OutcomeAbandoned, SpeciesID: sp.ID, FightTicks: ticks}}
+			want := Event{Kind: EventResult, Result: Result{Outcome: OutcomeAbandoned, SpeciesID: sp.ID, FightTicks: ticks, Method: gamedata.MethodFloat}}
 			ev := a.Abandon()
 			if !reflect.DeepEqual(ev, want) {
 				t.Fatalf("%+v, want %+v", ev, want)

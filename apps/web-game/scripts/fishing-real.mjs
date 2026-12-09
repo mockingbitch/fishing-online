@@ -1,7 +1,10 @@
 // Development tool: plays full fishing cycles in a real browser against the REAL game
 // server, through the real input path (pointer, wheel and key events), and records
 // what went over the wire. Usage (dev server and Go server running):
-//   node scripts/fishing-real.mjs <output-dir> [--plan=land,photo,early,idle,maxdrag,walkcast,...] [--url=http://localhost:5173/] [--account=real01]
+//   node scripts/fishing-real.mjs <output-dir> [--plan=land,photo,early,idle,maxdrag,walkcast,bottom,...] [--url=http://localhost:5173/] [--account=real01]
+// Plan step "bottom" (Phase 6): presses B to choose bottom fishing, casts, photographs the rod
+// tip inset with the "waiting on the bottom" framing and in first person, strikes when the drawn
+// rod tip is pulled down (what a player watching the tip sees), then fights as "land" does.
 // Phase 4: logs in first (scripts/lib/account.mjs; the account is created on first use).
 //
 // The player it simulates only reacts to what a player can see: the float pose the
@@ -16,6 +19,7 @@ import fs from 'node:fs';
 import fishingData from '@ufj/game-data/fishing' with { type: 'json' };
 import zones from '@ufj/game-data/zones' with { type: 'json' };
 import puppeteer from 'puppeteer-core';
+import { findChrome } from './lib/chrome.mjs';
 import { ensureLoggedIn } from './lib/account.mjs';
 import { installWireTap } from './lib/wire-tap.mjs';
 
@@ -40,7 +44,7 @@ const castYaw = Number(option('yaw', '0'));
 const holdMs = option('hold', null) === null ? null : Number(option('hold', null));
 // The account to play as; two runs at the same time need two accounts (one seat per account).
 const account = option('account', 'real01');
-const chromePath = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const chromePath = findChrome();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 fs.mkdirSync(outDir, { recursive: true });
 const startedAt = Date.now();
@@ -50,7 +54,7 @@ const SIGN = ['UNSPECIFIED', 'DIMPLES', 'BUBBLES', 'SWIRL'];
 const PHASE = ['idle', 'CASTING', 'WAITING', 'BITING', 'FIGHTING'];
 const OUTCOME = ['UNSPECIFIED', 'LANDED', 'LINE_BREAK', 'HOOK_LOST', 'MISS_EARLY', 'MISS_LATE', 'BAIT_STOLEN', 'RETRIEVED', 'ABANDONED'];
 const CAUSE = ['-', 'OVERLOAD', 'WORN', 'SPOOL'];
-const REJECT = ['UNSPECIFIED', 'ALREADY_FISHING', 'MOVING', 'TARGET_NOT_WATER', 'INVALID_INPUT'];
+const REJECT = ['UNSPECIFIED', 'ALREADY_FISHING', 'MOVING', 'TARGET_NOT_WATER', 'INVALID_INPUT', 'TOO_SOON', 'METHOD_NOT_ALLOWED'];
 
 const browser = await puppeteer.launch({
   executablePath: chromePath,
@@ -103,6 +107,8 @@ try {
         result: f.result,
         noticeKind: f.noticeKind,
         drawn: f.drawn,
+        bottom: f.bottom,
+        methodButton: text('fishing-method'),
         player: f.player,
         clientTick: f.serverTick,
         hud: { result: text('fishing-result'), notice: text('fishing-notice'), hint: text('fishing-hint'), prompt: text('fishing-prompt'), drag: text('drag-text'), line: text('line-text') },
@@ -246,6 +252,21 @@ try {
       await sleep(300);
     }
 
+    // ---- method: B before a bottom cast, and back to float before any other.
+    {
+      const want = policy === 'bottom' ? 'bottom' : 'float';
+      // One press at a time, then wait for the readout to change: at a few FPS it lags, and a second
+      // press before it shows the first would toggle back.
+      for (let i = 0; i < 3 && (await look()).bottom.selected !== want; i++) {
+        await page.keyboard.press('KeyB');
+        await page.waitForFunction((w) => window.__ufjDebug.game().fishing.bottom.selected === w, { timeout: 4000, polling: 100 }, want).catch(() => {});
+      }
+      const chosen = await look();
+      cast.method = chosen.bottom.selected;
+      if (chosen.bottom.selected !== want) cast.notes.push(`could not select ${want} with B (still ${chosen.bottom.selected})`);
+      log(`method selected: ${chosen.bottom.selected}; HUD button "${chosen.methodButton}"`);
+    }
+
     // ---- cast
     if (policy === 'walkcast' || policy === 'walktap') {
       // Walk away from the water, let go and press cast in the same breath.
@@ -296,6 +317,26 @@ try {
     cast.onWaterAtMs = Date.now();
     log(`float on the water at (${waiting.float.x.toFixed(2)}, ${waiting.float.z.toFixed(2)}), ${Math.hypot(waiting.float.x - waiting.player.x, waiting.float.z - waiting.player.z).toFixed(1)} m out, ${cast.inLandingBay === null ? 'no habitat data' : cast.inLandingBay ? 'in the landing bay' : 'OUTSIDE the landing bay'}; drag ${cast.dragAtStart} N, reeling ${cast.reelingAtStart}; inset ${waiting.drawn.zoomActive ? 'on' : 'OFF'}`);
     if (castIndex <= 2) await shot(`cast${castIndex}-waiting`);
+    if (policy === 'bottom') {
+      const b = waiting.bottom;
+      cast.bottom = { drawnMethod: b.method, resting: waiting.drawn.bottom.resting, insetKind: waiting.drawn.insetKind, sinkerVisible: waiting.drawn.bottom.sinkerVisible };
+      log(`bottom: drawn method ${b.method}, rod resting ${waiting.drawn.bottom.resting}, inset ${waiting.drawn.insetKind}, prompt "${waiting.hud.prompt}"`);
+      if (!cast.bottomShots) {
+        cast.bottomShots = true;
+        // The "waiting on the bottom" framing eases in over a second or two.
+        await sleep(2500);
+        const framed = await look();
+        log(`waiting framing: ${JSON.stringify(framed.bottom.waitView)}; inset ${framed.drawn.zoomActive ? framed.drawn.insetKind : 'off'} at ${JSON.stringify(framed.drawn.inset)}`);
+        if (framed.phase === 2) await shot(`cast${castIndex}-bottom-third-person`);
+        await page.keyboard.press('KeyV');
+        await sleep(2000);
+        const first = await look();
+        if (first.phase === 2) await shot(`cast${castIndex}-bottom-first-person`);
+        log(`first person while the rod rests: phase ${PHASE[first.phase]}`);
+        await page.keyboard.press('KeyV');
+        await sleep(400);
+      }
+    }
     if (policy === 'walktap') {
       // This cast was only about being accepted: reel in with R and go on.
       await sleep(500);
@@ -312,7 +353,8 @@ try {
     }
 
     // Leaning on a movement key while fishing must not move the player.
-    if (castIndex === 1 || policy === 'walkcast') {
+    // (Not on a bottom cast: there the bot must be watching the tip when the bite comes.)
+    if ((castIndex === 1 && policy !== 'bottom') || policy === 'walkcast') {
       const from = waiting.wire.self;
       await page.keyboard.down('KeyW');
       await sleep(1200);
@@ -324,6 +366,27 @@ try {
 
     // ---- wait for the bite and strike
     let struckAt = 0;
+    // Bottom casts after the tip-bite photo: the drawn tip is watched inside the page every frame and
+    // Space is dispatched there (a synthetic key event), because a round trip through puppeteer at a few
+    // FPS is slower than a tilapia's half-second take. What it reacts to is still the drawn tip only.
+    const pageStrike = policy === 'bottom' && summary.tipBiteShot;
+    if (pageStrike) {
+      await page.evaluate(() => {
+        window.__bfStrike = null;
+        const watch = () => {
+          const f = window.__ufjDebug.game().fishing;
+          if (f.status !== 'fishing') return;
+          if (f.phase === 3 && f.bottom.tipDy < -0.035) {
+            window.__bfStrike = { tipDy: f.bottom.tipDy, bell: f.bottom.bellRung, at: performance.now() };
+            window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ' }));
+            setTimeout(() => window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ' })), 60);
+            return;
+          }
+          requestAnimationFrame(watch);
+        };
+        requestAnimationFrame(watch);
+      });
+    }
     const signsAtCast = waiting.wire.signs;
     let trigger = null;
     let previousDy = 0;
@@ -336,7 +399,7 @@ try {
         break;
       }
       // A sign close to the float: the picture a player would have of a fish coming.
-      if (!cast.signShot && s.wire.lastSign && s.wire.signs > signsAtCast && s.wire.lastSign.toFloatM !== null && s.wire.lastSign.toFloatM < 6 && s.signsDrawn.active > 0) {
+      if (!cast.signShot && policy !== 'bottom' && s.wire.lastSign && s.wire.signs > signsAtCast && s.wire.lastSign.toFloatM !== null && s.wire.lastSign.toFloatM < 6 && s.signsDrawn.active > 0) {
         // Only while something is still on screen: a dimple lives about a second, and a late picture proves nothing.
         cast.signShot = true;
         await shot(`cast${castIndex}-sign-near-float`);
@@ -352,7 +415,16 @@ try {
         hooked = await until('idle', (x) => x.status === 'idle', 10000);
         break;
       }
-      if (!struckAt) {
+      if (!struckAt && pageStrike) {
+        const hit = await page.evaluate(() => window.__bfStrike);
+        if (hit) {
+          struckAt = Date.now();
+          trigger = { why: `rod tip down ${(-hit.tipDy * 100).toFixed(1)} cm (in-page watcher; bell ${JSON.stringify(hit.bell)})`, wireTick: s.wire.tick };
+          cast.trigger = trigger;
+          log(`strike (in page): ${trigger.why}`);
+        }
+      }
+      if (!struckAt && !pageStrike) {
         const { dy, dx, tilt } = s.float;
         let why = null;
         if (policy === 'drift' && !cast.driftPhoto && Math.abs(dx) > 0.25) {
@@ -361,7 +433,11 @@ try {
           await shot(`cast${castIndex}-drift`);
           log(`drift photo: drawn pose dx ${dx.toFixed(3)} m (wire ${s.wire.fishing?.dx?.toFixed(3)}); positive means to the angler's right`);
         }
-        if (policy === 'early') {
+        if (policy === 'bottom') {
+          // A player watching the rod tip: strike once it is pulled well down (the bell turns heavy at 3 cm).
+          const tip = s.bottom.tipDy;
+          if (tip < -0.035) why = `rod tip down ${(-tip * 100).toFixed(1)} cm (bell: ${JSON.stringify(s.bottom.bellRung)})`;
+        } else if (policy === 'early') {
           if (s.phase === 3) why = 'phase is BITING (deliberately early)';
         } else if (dy < -0.07) why = `under by ${(-dy * 100).toFixed(1)} cm`;
         else if (tilt > 0.85) why = `lying flat (tilt ${tilt.toFixed(2)})`;
@@ -370,6 +446,10 @@ try {
         if (why) {
           trigger = { why, dy, dx, tilt, wireTick: s.wire.tick, wire: s.wire.fishing ? [s.wire.fishing.dy, s.wire.fishing.dx, s.wire.fishing.tilt] : null, drawnFloat: s.drawn.float };
           if (policy === 'photo') cast.photoMs = await shot(`cast${castIndex}-bite`);
+          else if (policy === 'bottom' && !summary.tipBiteShot) {
+            summary.tipBiteShot = true;
+            cast.photoMs = await shot(`cast${castIndex}-bottom-tipbite`);
+          }
           else await sleep(policy === 'early' ? 0 : 180);
           // Strike: Space on even casts, a mouse click on odd ones.
           if (castIndex % 2 === 0 || policy === 'early') {

@@ -4,6 +4,9 @@ import type { Scene } from '@babylonjs/core/scene';
 import { cameraConfig } from './cameraConfig';
 import { fishingConfig } from '../fishing/fishingConfig';
 import { angleDelta } from '../player/walkCycle';
+import { DEFAULT_CAMERA_LAYERS, OWN_BODY_LAYER } from '../layers';
+import { applyLookDrag, bearingTo, createFirstPerson, easeYaw, firstPersonEye, lookTarget, toggleView, wheelStep, type ViewMode } from './firstPerson';
+import { bottomWaitFraming, type BottomWaitFraming } from './bottomWait';
 import { applyDrag, applyZoom, boomPosition, clearBoomDistance, createOrbit, fightFraming, type FightFraming, type OrbitState } from './orbit';
 
 /** The part of the canvas the camera listens to. */
@@ -15,6 +18,10 @@ export interface PointerSurface {
 }
 
 /**
+ * The main camera. Third person by default; first person is a mode of the same camera
+ * (V, or the wheel past the closest zoom), so everything that looks the camera up by
+ * object or by its name 'thirdPerson' keeps working in both views.
+ *
  * Third-person camera: follows the character, orbits with a mouse drag, zooms with
  * the wheel. No pointer lock. The boom is shortened when ground would be in the way,
  * and the camera never goes below the terrain or the water surface.
@@ -27,6 +34,13 @@ export interface PointerSurface {
  * in frame, pulls back with the fish's distance, and shakes as the line nears its
  * breaking point. The left button reels then, so only other buttons orbit, and the
  * wheel belongs to the drag knob.
+ *
+ * First person: the eye at the character's head, looking along the orbit's yaw (so
+ * movement and the cast follow the view as in third person) with its own pitch. The
+ * main camera leaves out the own body and head by layer (they still cast shadows);
+ * the rod and the hand holding it stay drawn. In a fight the view turns towards the
+ * fish at the fight camera's rate, plus the player's drag offset, without pulling back,
+ * and trembles near the breaking point.
  */
 export class ThirdPersonCamera {
   readonly camera: TargetCamera;
@@ -58,6 +72,15 @@ export class ThirdPersonCamera {
   /** What the player added to the fight camera's direction by dragging. */
   private fightYawOffset = 0;
   private readonly framing: FightFraming = { yaw: 0, shiftX: 0, shiftZ: 0, distance: 0 };
+  private readonly view = createFirstPerson();
+  /** "Waiting on the bottom" (bottom fishing, rod on its rests): requested this frame, handed back to the player, blend 0..1. */
+  private waitActive = false;
+  private waitTaken = false;
+  private waitBlend = 0;
+  private readonly wait: BottomWaitFraming = { yaw: Number.NaN, targetX: 0, targetZ: 0 };
+  /** Cast direction of the last bottom framing, turned back to once the rod no longer rests (NaN: nothing to undo). */
+  private waitCastYaw = Number.NaN;
+  private returnYaw = Number.NaN;
 
   /**
    * @param surfaceAt height the camera must stay above: the higher of ground and water
@@ -71,6 +94,7 @@ export class ThirdPersonCamera {
     this.camera.fov = cameraConfig.fovRadians;
     this.camera.minZ = cameraConfig.nearM;
     this.camera.maxZ = cameraConfig.farM;
+    this.applyMode();
     scene.activeCamera = this.camera;
 
     surface.addEventListener('pointerdown', this.onPointerDown);
@@ -85,6 +109,25 @@ export class ThirdPersonCamera {
   snapBehind(yaw: number): void {
     Object.assign(this.orbit, createOrbit(yaw));
     this.boom = this.zoom = this.orbit.distance;
+    // The view the player chose is kept; first person looks ahead again.
+    if (this.view.mode === 'first') this.view.pitch = cameraConfig.firstPerson.initialPitch;
+  }
+
+  /** Which view the camera shows. */
+  get mode(): ViewMode {
+    return this.view.mode;
+  }
+
+  /** First-person look pitch, radians, positive looks down. For diagnostics. */
+  get firstPersonPitch(): number {
+    return this.view.pitch;
+  }
+
+  /** V: switches between third and first person. */
+  toggleView(): ViewMode {
+    toggleView(this.view);
+    this.applyMode();
+    return this.view.mode;
   }
 
   /**
@@ -99,6 +142,39 @@ export class ThirdPersonCamera {
     this.strain = Number.isFinite(strain) ? strain : 0;
   }
 
+  /**
+   * Frames the resting rod of a bottom cast (WAITING, BITING): call every frame while it rests, with the
+   * cast direction, the rear rest and the tip. The camera eases to the side of the rod, closer and
+   * level (fishingConfig.bottom.waitView); in first person the look eases up a little. Any drag or
+   * zoom hands the camera back to the player until the rod rests again after another cast.
+   */
+  setBottomWait(castYaw: number, restX: number, restZ: number, tipX: number, tipZ: number): void {
+    if (![castYaw, restX, restZ, tipX, tipZ].every(Number.isFinite)) return;
+    if (!this.waitActive) {
+      this.waitActive = true;
+      this.waitTaken = false;
+    }
+    this.returnYaw = Number.NaN;
+    this.waitCastYaw = castYaw;
+    bottomWaitFraming(this.wait, castYaw, restX, restZ, tipX, tipZ, fishingConfig.bottom.waitView);
+  }
+
+  /**
+   * The rod no longer rests: the framing eases away and, unless the player took the camera, the orbit
+   * turns back to the cast direction (the next cast is aimed where the camera looks; left turned to the
+   * side, it would land on the bank).
+   */
+  clearBottomWait(): void {
+    if (this.waitActive && !this.waitTaken && Number.isFinite(this.waitCastYaw)) this.returnYaw = this.waitCastYaw;
+    this.waitActive = false;
+    this.waitTaken = false;
+  }
+
+  /** How far the "waiting on the bottom" framing is applied, 0..1, and whether the player took the camera. For diagnostics. */
+  get bottomWait(): { active: boolean; taken: boolean; blend: number; returning: boolean } {
+    return { active: this.waitActive, taken: this.waitTaken, blend: this.waitBlend, returning: Number.isFinite(this.returnYaw) };
+  }
+
   /** Back to the normal follow camera. The view stays where the fight left it. */
   clearFight(): void {
     this.fightActive = false;
@@ -106,17 +182,52 @@ export class ThirdPersonCamera {
     this.strain = 0;
   }
 
-  /** Call once per frame with the character's feet position. */
-  update(frameSeconds: number, x: number, y: number, z: number): void {
+  /**
+   * Call once per frame with the character's feet position and the way it is drawn
+   * facing (first person puts the eye in front of the face).
+   */
+  update(frameSeconds: number, x: number, y: number, z: number, facing: number = this.orbit.yaw): void {
     const { orbit, target, position } = this;
     const fight = fishingConfig.fightCamera;
     const blendTo = this.fightActive ? 1 : 0;
     this.fightBlend = blendTo + (this.fightBlend - blendTo) * Math.exp(-fight.blendRate * frameSeconds);
     if (Math.abs(this.fightBlend - blendTo) < 1e-3) this.fightBlend = blendTo;
+    const waitCfg = fishingConfig.bottom.waitView;
+    const steering = this.waitActive && !this.waitTaken && !this.fightActive;
+    const waitTo = steering ? 1 : 0;
+    this.waitBlend = waitTo + (this.waitBlend - waitTo) * Math.exp(-waitCfg.blendRate * frameSeconds);
+    if (Math.abs(this.waitBlend - waitTo) < 1e-3) this.waitBlend = waitTo;
+    // Third person: to the side of the rod. First person: along the cast (the rod lies ahead and a little
+    // to the right; looking 70 degrees to the side would leave it out of view).
+    const steerYaw = this.view.mode === 'first' ? this.waitCastYaw : this.wait.yaw;
+    const yawGoal = steering ? steerYaw : !this.waitActive && !this.fightActive ? this.returnYaw : Number.NaN;
+    if (Number.isFinite(yawGoal)) {
+      const delta = angleDelta(orbit.yaw, yawGoal);
+      orbit.yaw += delta * (1 - Math.exp(-waitCfg.turnRate * frameSeconds));
+      if (orbit.yaw > Math.PI) orbit.yaw -= Math.PI * 2;
+      else if (orbit.yaw < -Math.PI) orbit.yaw += Math.PI * 2;
+      if (!steering && Math.abs(delta) < waitCfg.returnDoneRad) this.returnYaw = Number.NaN;
+    }
+    if (steering && this.view.mode === 'first') {
+      const pitchTo = fishingConfig.bottom.firstPersonWaitPitch;
+      this.view.pitch += (pitchTo - this.view.pitch) * (1 - Math.exp(-fishingConfig.bottom.firstPersonPitchRate * frameSeconds));
+    }
+    if (this.view.mode === 'first') {
+      this.updateFirstPerson(frameSeconds, x, y, z, facing);
+      return;
+    }
     const blend = this.fightBlend;
     let wanted = orbit.distance;
     let pitch = orbit.pitch;
     target.set(x, y + cameraConfig.targetHeightM, z);
+    const wb = this.waitBlend;
+    if (wb > 0) {
+      target.x += (this.wait.targetX - x) * wb;
+      target.y += (waitCfg.targetHeightM - cameraConfig.targetHeightM) * wb;
+      target.z += (this.wait.targetZ - z) * wb;
+      wanted += (waitCfg.distanceM - wanted) * wb;
+      pitch += (waitCfg.pitch - pitch) * wb;
+    }
     if (blend > 0) {
       const framing = fightFraming(this.framing, x, z, this.fishX, this.fishZ, fight);
       if (this.fightActive && Number.isFinite(framing.yaw)) {
@@ -146,6 +257,37 @@ export class ThirdPersonCamera {
     position.y = Math.max(position.y, this.surfaceAt(position.x, position.z) + cameraConfig.clearanceM);
     this.camera.position.copyFrom(position);
     this.camera.setTarget(target);
+  }
+
+  private updateFirstPerson(frameSeconds: number, x: number, y: number, z: number, facing: number): void {
+    const { orbit, target, position, view } = this;
+    const fight = fishingConfig.fightCamera;
+    if (this.fightActive) {
+      // Straight at the fish (no side offset: no own body to keep clear of), plus the player's drag.
+      const bearing = bearingTo(x, z, this.fishX, this.fishZ);
+      if (Number.isFinite(bearing)) orbit.yaw = easeYaw(orbit.yaw, bearing + this.fightYawOffset, fight.turnRate, frameSeconds);
+    }
+    firstPersonEye(position, x, y, z, Number.isFinite(facing) ? facing : orbit.yaw, this.surfaceAt);
+    let yaw = orbit.yaw;
+    let pitch = view.pitch;
+    // The line is about to break: the view trembles, more the closer it gets.
+    const shake = this.fightActive ? Math.min(1, Math.max(0, this.strain - fight.shakeFromStrain)) * cameraConfig.firstPerson.shakeRad : 0;
+    if (shake > 0) {
+      yaw += (Math.random() - 0.5) * shake;
+      pitch += (Math.random() - 0.5) * shake;
+    }
+    lookTarget(target, position, yaw, pitch);
+    this.camera.position.copyFrom(position);
+    this.camera.setTarget(target);
+  }
+
+  /** Near plane and what the camera draws for the current view. */
+  private applyMode(): void {
+    const first = this.view.mode === 'first';
+    this.camera.minZ = first ? cameraConfig.firstPerson.nearM : cameraConfig.nearM;
+    this.camera.layerMask = first ? DEFAULT_CAMERA_LAYERS & ~OWN_BODY_LAYER : DEFAULT_CAMERA_LAYERS;
+    // Back in third person the boom starts from the zoom asked for, not from where it was before.
+    if (!first) this.boom = this.zoom = this.orbit.distance;
   }
 
   /**
@@ -200,14 +342,21 @@ export class ThirdPersonCamera {
       this.lastX = event.clientX;
       this.lastY = event.clientY;
       this.hasLooked = true;
+      // The player turns the camera: the bottom framing lets go.
+      if (this.waitActive) this.waitTaken = true;
+      this.returnYaw = Number.NaN;
       return;
     }
     const dx = event.clientX - this.lastX;
     const dy = event.clientY - this.lastY;
+    const first = this.view.mode === 'first';
     if (this.fightActive) {
       // The fight camera steers the yaw; a drag moves the player's offset from it.
       this.fightYawOffset = Math.min(1.4, Math.max(-1.4, this.fightYawOffset + dx * cameraConfig.dragSensitivity));
-      applyDrag(this.orbit, 0, dy);
+      if (first) applyLookDrag(this.view, this.orbit, 0, dy);
+      else applyDrag(this.orbit, 0, dy);
+    } else if (first) {
+      applyLookDrag(this.view, this.orbit, dx, dy);
     } else {
       applyDrag(this.orbit, dx, dy);
     }
@@ -230,7 +379,14 @@ export class ThirdPersonCamera {
   private readonly onWheel = (event: Event): void => {
     event.preventDefault();
     if (!this.wheelZooms) return;
-    applyZoom(this.orbit, (event as WheelEvent).deltaY);
+    const wheel = event as WheelEvent;
+    const deltaY = wheel.deltaY;
+    // Lines (Firefox) count as pixels for the first-person threshold, as for the drag knob.
+    const outcome = wheelStep(this.view, this.orbit, wheel.deltaMode === 1 ? deltaY * fishingConfig.input.wheelPixelsPerLine : deltaY);
+    if (this.waitActive && outcome !== 'none') this.waitTaken = true;
+    if (outcome !== 'none') this.returnYaw = Number.NaN;
+    if (outcome === 'zoom') applyZoom(this.orbit, deltaY);
+    else if (outcome !== 'none') this.applyMode();
     this.hasLooked = true;
   };
 

@@ -75,7 +75,8 @@ export const skyConfig = {
     color: [0.62, 0.7, 0.95] as RGB,
     /**
      * Key light at full night, moon well up. With the hemispheric floor (fillIntensity below −8°) it keeps the
-     * night lake and bank at mean linear Y >= 0.016 (spec section 7 night floor); `assumed`, measured 2026-12-03.
+     * night lake and bank at mean linear Y >= 0.016 (spec section 7 night floor); `assumed`, measured 2026-12-03
+     * under a clear sky; the floor under cloud is the fill's (see fillIntensity).
      */
     intensity: 0.56,
   },
@@ -146,10 +147,18 @@ export const skyConfig = {
     { elevationDeg: 20, value: [1, 0.9, 0.8] },
     { elevationDeg: 40, value: [1, 0.96, 0.9] },
   ] as ElevationKey<RGB>[],
-  /** Hemispheric fill: at night the moon-coloured floor that keeps the lake from going black. */
+  /**
+   * Hemispheric fill: at night the moon-coloured floor that keeps the lake from going black.
+   * The two night keys (−20°, −8°) are what the spec's night floor rests on (section 7: mean linear Y
+   * >= 0.016 of the lake and bank view in every night weather). Raised 2026-12-08 from 0.44 / 0.40,
+   * one factor (×1.32) for every hour: since the light under cloud keeps to the weather's transmission
+   * (2026-12-04) overcast and rain nights fell to 0.0150 / 0.0148. Measured after (?fake, High,
+   * SwiftShader): rain, the darkest, 0.0164-0.0192 over the whole night (lowest at 0.99 of the day);
+   * clear 0.0208 at 0.85. `assumed`.
+   */
   fillIntensity: [
-    { elevationDeg: -20, value: 0.44 },
-    { elevationDeg: -8, value: 0.40 },
+    { elevationDeg: -20, value: 0.58 },
+    { elevationDeg: -8, value: 0.53 },
     { elevationDeg: -2, value: 0.3 },
     { elevationDeg: 2, value: 0.3 },
     { elevationDeg: 8, value: 0.24 },

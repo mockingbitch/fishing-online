@@ -1,6 +1,7 @@
 package gamedata
 
 import (
+	"errors"
 	"fmt"
 	"math"
 )
@@ -37,6 +38,32 @@ const (
 	BiteDrift  BiteKind = "drift"
 )
 
+// Method is a fishing method a zone may offer (zones.json methods,
+// fishing.json methods).
+type Method string
+
+const (
+	MethodFloat  Method = "float"
+	MethodBottom Method = "bottom"
+)
+
+// MethodInfo is what fishing.json says about one method. The bell of bottom
+// fishing is presentation only and is not read by the server.
+type MethodInfo struct {
+	NameVi string
+	// MaxTipDeflectM bounds |Dy| of every rod tip signal (bottom only).
+	MaxTipDeflectM float64
+}
+
+// BottomKind selects the rod tip signal of a species when bottom fishing.
+type BottomKind string
+
+const (
+	BottomTap      BottomKind = "tap"
+	BottomPull     BottomKind = "pull"
+	BottomDropback BottomKind = "dropback"
+)
+
 // Species is the profile of one fish species.
 type Species struct {
 	ID              string
@@ -50,8 +77,144 @@ type Species struct {
 	DocileBehaviors []Behavior
 	Behaviors       []Behavior
 	Bite            Bite
+	// BottomBite is the rod tip signal when bottom fishing; nil when the
+	// species has none (it then cannot live in a zone that offers bottom).
+	BottomBite *BottomBite
 	// AI is how the species finds and approaches a bait before it bites.
 	AI AI
+}
+
+// BottomBite holds the rod tip signal parameters of bottom fishing
+// (docs/design/phase-6-bottom-fishing.md section 3). Only the fields of Kind
+// are set. Only the tip deflection Dy moves, metres, negative is down. It is
+// comparable, so two species with the same signal are caught.
+type BottomBite struct {
+	Kind BottomKind
+
+	// tap: taps, then a take held still, then the tip springs up.
+	Taps         [2]float64
+	TapDownS     float64
+	TapUpS       float64
+	TapDepthM    [2]float64
+	GapS         [2]float64
+	TakeRampS    float64
+	TakeDepthM   float64
+	TakeHoldS    float64
+	ReleaseKickM float64
+
+	// pull: knocks, then a slow pull, a hold and a hard run.
+	Knocks      [2]float64
+	KnockS      float64
+	KnockDepthM float64
+	KnockGapS   [2]float64
+	RunS        float64
+	RunDepthM   float64
+
+	// dropback: a twitch, a pause, the tip springs up (slack line) and
+	// then is pulled down.
+	TwitchS float64
+	TwitchM float64
+	PauseS  [2]float64
+	RiseS   float64
+	RiseM   float64
+	SlackS  float64
+
+	// pull and dropback
+	PullS      float64
+	PullDepthM float64
+	HoldS      float64
+	// pull only: the window opens WindowDelayS into the pull.
+	WindowDelayS float64
+
+	// every kind
+	ReleaseS float64
+}
+
+// BottomMinSegmentTicks is the shortest a segment of a rod tip signal may
+// last, in server ticks (rule 4): shorter ones could fall between two
+// samples.
+const BottomMinSegmentTicks = 3
+
+// bottomWindowToleranceS is how far the bottom strike window may differ
+// from the float window of the same species (rule 6).
+const bottomWindowToleranceS = 0.05
+
+// Segments returns the durations rule 4 bounds, by name.
+func (b *BottomBite) Segments() []NamedValue {
+	switch b.Kind {
+	case BottomTap:
+		return []NamedValue{{"tapDownS", b.TapDownS}, {"tapUpS", b.TapUpS}, {"gapS[0]", b.GapS[0]}, {"takeRampS", b.TakeRampS}, {"takeHoldS", b.TakeHoldS}, {"releaseS", b.ReleaseS}}
+	case BottomPull:
+		return []NamedValue{{"knockS/2", b.KnockS / 2}, {"knockGapS[0]", b.KnockGapS[0]}, {"pullS", b.PullS}, {"holdS", b.HoldS}, {"runS", b.RunS}, {"releaseS", b.ReleaseS}}
+	case BottomDropback:
+		return []NamedValue{{"twitchS/2", b.TwitchS / 2}, {"pauseS[0]", b.PauseS[0]}, {"riseS", b.RiseS}, {"slackS", b.SlackS}, {"pullS", b.PullS}, {"holdS", b.HoldS}, {"releaseS", b.ReleaseS}}
+	}
+	return nil
+}
+
+// Amplitudes returns the largest |Dy| of each part of the signal (rule 5).
+func (b *BottomBite) Amplitudes() []NamedValue {
+	switch b.Kind {
+	case BottomTap:
+		return []NamedValue{{"tapDepthM[1]", b.TapDepthM[1]}, {"takeDepthM", b.TakeDepthM}, {"releaseKickM", b.ReleaseKickM}}
+	case BottomPull:
+		return []NamedValue{{"knockDepthM", b.KnockDepthM}, {"pullDepthM", b.PullDepthM}, {"runDepthM", b.RunDepthM}}
+	case BottomDropback:
+		return []NamedValue{{"twitchM", b.TwitchM}, {"riseM", b.RiseM}, {"pullDepthM", b.PullDepthM}}
+	}
+	return nil
+}
+
+// WindowS is the length of the strike window before the grace (rule 6).
+func (b *BottomBite) WindowS() float64 {
+	switch b.Kind {
+	case BottomTap:
+		return b.TakeRampS + b.TakeHoldS
+	case BottomPull:
+		return b.PullS + b.HoldS + b.RunS - b.WindowDelayS
+	case BottomDropback:
+		return b.PullS + b.HoldS
+	}
+	return math.NaN()
+}
+
+// WindowS is the length of the float strike window before the grace.
+func (b *Bite) WindowS() float64 {
+	switch b.Kind {
+	case BiteNibble:
+		return b.TakeRampS + b.TakeHoldS
+	case BiteLift:
+		return b.LiftS + b.HoldS + b.RunS - b.WindowDelayS
+	case BiteDrift:
+		return b.DriftS - b.WindowDelayS
+	}
+	return math.NaN()
+}
+
+// NamedValue is a number with the data key it came from, for messages.
+type NamedValue struct {
+	Name  string
+	Value float64
+}
+
+// CheckBottomTicks verifies rule 4 at the real tick rate: every segment of
+// the rod tip signal, and the settle time, lasts at least
+// BottomMinSegmentTicks ticks.
+func (b *BottomBite) CheckBottomTicks(tickRateHz int, settleS float64) error {
+	if tickRateHz < 1 {
+		return fmt.Errorf("bottomBite: tick rate %d must be >= 1", tickRateHz)
+	}
+	var errs []error
+	check := func(name string, seconds float64) {
+		if !(seconds*float64(tickRateHz) >= BottomMinSegmentTicks-1e-9) {
+			errs = append(errs, fmt.Errorf("%s: %g s is shorter than %d ticks at %d Hz", name, seconds, BottomMinSegmentTicks, tickRateHz))
+		}
+	}
+	for _, seg := range b.Segments() {
+		check("bottomBite."+seg.Name, seg.Value)
+	}
+	check("fishing.bite.settleS", settleS)
+	return errors.Join(errs...)
 }
 
 // Bolt is the run a fish makes when it gets close to the bank.
@@ -209,6 +372,9 @@ type Fishing struct {
 	Session Session
 	// SettleS is how long the float takes to come to rest after a take.
 	SettleS float64
+	// Methods describes every fishing method a zone may offer; float is
+	// always there.
+	Methods map[Method]MethodInfo
 	Fight   FightTuning
 	// MaxDragStepsPerMessage bounds how far one message can turn the drag
 	// knob, in clicks.
@@ -247,6 +413,7 @@ func ParseSpecies(raw []byte) ([]*Species, error) {
 	var out []*Species
 	ids := map[string]bool{}
 	signatures := map[Bite]string{}
+	bottomSignatures := map[BottomBite]string{}
 	for _, o := range file.list("species", "id", 1) {
 		sp := readSpecies(o)
 		if !o.ok {
@@ -262,6 +429,12 @@ func ParseSpecies(raw []byte) ([]*Species, error) {
 				p.add("%s.bite: identical to %s; each species needs its own float signal", o.where, other)
 			}
 			signatures[sp.Bite] = o.where
+		}
+		if sp.BottomBite != nil && sp.BottomBite.Kind != "" {
+			if other, dup := bottomSignatures[*sp.BottomBite]; dup {
+				p.add("%s.bottomBite: identical to %s; each species needs its own rod tip signal", o.where, other)
+			}
+			bottomSignatures[*sp.BottomBite] = o.where
 		}
 		out = append(out, sp)
 	}
@@ -300,8 +473,74 @@ func readSpecies(o *object) *Species {
 	bite := o.child("bite")
 	sp.Bite = readBite(bite)
 	bite.done()
+	if o.ok && o.has("bottomBite") {
+		bottom := o.child("bottomBite")
+		bb := readBottomBite(bottom)
+		bottom.done()
+		if bottom.ok {
+			sp.BottomBite = &bb
+			// Rule 6: bottom fishing is neither easier nor harder than the
+			// float for the same species.
+			if bb.Kind != "" && sp.Bite.Kind != "" {
+				if bw, fw := bb.WindowS(), sp.Bite.WindowS(); !(math.Abs(bw-fw) <= bottomWindowToleranceS+1e-9) {
+					bottom.p.add("%s: the strike window lasts %g s, the float window %g s; they must match within %g s", bottom.where, bw, fw, bottomWindowToleranceS)
+				}
+			}
+		}
+	}
 	o.done()
 	return sp
+}
+
+func readBottomBite(o *object) BottomBite {
+	kind := BottomKind(o.oneOf("kind", string(BottomTap), string(BottomPull), string(BottomDropback)))
+	b := BottomBite{Kind: kind}
+	switch kind {
+	case BottomTap:
+		b.Taps = o.span("taps", 1, false, true, math.Inf(1))
+		b.TapDownS = o.num("tapDownS", positive)
+		b.TapUpS = o.num("tapUpS", positive)
+		b.TapDepthM = o.positiveSpan("tapDepthM")
+		b.GapS = o.positiveSpan("gapS")
+		b.TakeRampS = o.num("takeRampS", positive)
+		b.TakeDepthM = o.num("takeDepthM", positive)
+		b.TakeHoldS = o.num("takeHoldS", positive)
+		b.ReleaseS = o.num("releaseS", positive)
+		b.ReleaseKickM = o.num("releaseKickM", nonNegative)
+	case BottomPull:
+		b.Knocks = o.span("knocks", 0, false, true, math.Inf(1))
+		b.KnockS = o.num("knockS", positive)
+		b.KnockDepthM = o.num("knockDepthM", positive)
+		b.KnockGapS = o.positiveSpan("knockGapS")
+		b.PullS = o.num("pullS", positive)
+		b.PullDepthM = o.num("pullDepthM", positive)
+		b.HoldS = o.num("holdS", positive)
+		b.RunS = o.num("runS", positive)
+		b.RunDepthM = o.num("runDepthM", positive)
+		b.WindowDelayS = o.num("windowDelayS", positive)
+		b.ReleaseS = o.num("releaseS", positive)
+		// Rule 7: the window must open before the take ends.
+		if b.WindowDelayS > 0 && b.PullS > 0 && b.HoldS > 0 && b.RunS > 0 &&
+			b.WindowDelayS >= b.PullS+b.HoldS+b.RunS {
+			o.fail("windowDelayS", "the strike window would open after the take has ended")
+		}
+	case BottomDropback:
+		b.TwitchS = o.num("twitchS", positive)
+		b.TwitchM = o.num("twitchM", positive)
+		b.PauseS = o.positiveSpan("pauseS")
+		b.RiseS = o.num("riseS", positive)
+		b.RiseM = o.num("riseM", positive)
+		b.SlackS = o.num("slackS", positive)
+		b.PullS = o.num("pullS", positive)
+		b.PullDepthM = o.num("pullDepthM", positive)
+		b.HoldS = o.num("holdS", positive)
+		b.ReleaseS = o.num("releaseS", positive)
+	default:
+		for key := range o.m {
+			o.ignore(key)
+		}
+	}
+	return b
 }
 
 func readBehaviors(o *object, key string, min int) []Behavior {
@@ -528,6 +767,32 @@ func ParseGear(raw []byte, speciesIDs map[string]bool) (*Gear, error) {
 	return gear, nil
 }
 
+// readMethods reads fishing.json methods: float is required, bottom may come
+// on top of it. The bell of bottom fishing drives the client's bell only.
+func readMethods(o *object) map[Method]MethodInfo {
+	out := map[Method]MethodInfo{}
+	if !o.ok {
+		return out
+	}
+	if !o.has(string(MethodFloat)) {
+		o.fail(string(MethodFloat), "is required; every other method comes on top of it")
+	} else {
+		f := o.child(string(MethodFloat))
+		info := MethodInfo{NameVi: f.str("nameVi")}
+		f.done()
+		out[MethodFloat] = info
+	}
+	if o.has(string(MethodBottom)) {
+		b := o.child(string(MethodBottom))
+		info := MethodInfo{NameVi: b.str("nameVi"), MaxTipDeflectM: b.num("maxTipDeflectM", positive)}
+		b.ignore("bell")
+		b.done()
+		out[MethodBottom] = info
+	}
+	o.done()
+	return out
+}
+
 // ParseFishing decodes fishing.json.
 func ParseFishing(raw []byte) (*Fishing, error) {
 	doc, err := decodeDocument(raw, "fishing")
@@ -563,6 +828,8 @@ func ParseFishing(raw []byte) (*Fishing, error) {
 		bite.fail("strikeGraceS", "must not exceed settleS")
 	}
 	bite.done()
+
+	out.Methods = readMethods(file.child("methods"))
 
 	input := file.child("input")
 	out.MaxDragStepsPerMessage = input.integer("maxDragStepsPerMessage", 1, 50)

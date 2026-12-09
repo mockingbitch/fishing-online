@@ -1,5 +1,5 @@
 import { fromBinary } from '@bufbuild/protobuf';
-import { CastRejected_Reason, ClientMessageSchema, FishingPhase, FishingResult_Outcome, JoinRejected_Reason, ProtocolVersion, WeatherKind } from '@ufj/game-protocol';
+import { CastRejected_Reason, ClientMessageSchema, FishingMethod, FishingPhase, FishingResult_Outcome, JoinRejected_Reason, ProtocolVersion, WeatherKind } from '@ufj/game-protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { loadZone, MVP_ZONE_ID } from '../game/world/zone';
 import { connectionText } from '../ui/connectionText';
@@ -661,14 +661,19 @@ describe('GameClient fishing messages', () => {
   it('sends the four requests with intent only, and none of them unless joined', () => {
     const { client, sent } = joined();
     const before = sent().length;
+    client.sendCast(0.5, 0.75, FishingMethod.BOTTOM);
     client.sendCast(0.5, 0.75);
     client.sendStrike();
     client.sendReel(true, -2);
     client.sendRetrieve();
     const fishing = sent().slice(before);
-    expect(fishing.map((payload) => payload.case)).toEqual(['castRequest', 'strikeRequest', 'reelInput', 'retrieveRequest']);
-    expect(fishing[0]?.value).toMatchObject({ yaw: 0.5, power: 0.75 });
-    expect(Object.keys(fishing[0]!.value!).filter((key) => !key.startsWith('$')).sort()).toEqual(['power', 'yaw']);
+    expect(fishing.map((payload) => payload.case)).toEqual(['castRequest', 'castRequest', 'strikeRequest', 'reelInput', 'retrieveRequest']);
+    // `method` (Phase 6) is intent too, like the yaw: the chosen one goes with the cast.
+    expect(fishing[0]?.value).toMatchObject({ yaw: 0.5, power: 0.75, method: FishingMethod.BOTTOM });
+    expect(Object.keys(fishing[0]!.value!).filter((key) => !key.startsWith('$')).sort()).toEqual(['method', 'power', 'yaw']);
+    // Without one it stays UNSPECIFIED, which the server reads as float.
+    expect(fishing[1]?.value).toMatchObject({ method: 0 });
+    fishing.splice(1, 1);
     expect(fishing[2]?.value).toMatchObject({ reeling: true, dragSteps: -2 });
     expect(Object.keys(fishing[2]!.value!).filter((key) => !key.startsWith('$')).sort()).toEqual(['dragSteps', 'reeling']);
 

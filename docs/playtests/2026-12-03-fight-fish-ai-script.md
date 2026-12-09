@@ -15,6 +15,10 @@ Buổi thử này là điều kiện của cổng Phase 2 và Phase 3 (playtest 
    - Họ có nhận ra mỗi chỗ có loài cá khác nhau không? Theo dữ liệu, trắm cỏ ở trước bãi sậy, chép ở thềm dốc, rô phi ở bến và mép nông.
    - Người đang câu nhận khoảng 7–13 dấu hiệu mỗi phút. Mức đó có rối mắt hay quá dày không?
 
+4. **Phase 6 (thêm 2026-12-09):**
+   - **Câu đáy:** có đoán đúng loài chỉ bằng tiếng chuông, khi tắt inset, không? Đây là P1 ở `docs/content/techniques/bottom-fishing.md` mục 8; dùng fixture cân bằng loài, ≥ 9 cú cắn mỗi người. Có dùng cả hai kỹ thuật không, và vì sao (P2)?
+   - **Bóng cá lúc kéo, ban ngày âm u và mưa, nhất là buổi sáng:** có thấy lưng cá tối dưới nước không? Lượt đo tương phản 2026-12-09 còn một dòng sát sàn (18 px). Người dùng chấp nhận và để buổi này quyết có cần bóng đậm hơn không.
+
 Ba tiêu chí ở PLAN.md mục 3.3, ghi lại nếu có dữ liệu:
 
 1. Phân biệt được ba loài qua tín hiệu phao và cảm giác kéo.

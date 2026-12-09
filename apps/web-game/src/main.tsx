@@ -2,8 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App, REMOUNT_EVENT } from './app/App';
 import './app/app.css';
-import { liveEngineCount, liveEngineList } from './game/engine/GameEngine';
-import { liveGameList } from './game/startGame';
+import { installPreloadRecovery } from './app/preloadRecovery';
 import type { TransportFactory } from './net/transport';
 import type { JournalSource } from './ui/JournalPanel';
 
@@ -43,7 +42,10 @@ if (import.meta.env.DEV) {
 }
 
 if (import.meta.env.DEV) {
-  // Diagnostics for the smoke check (scripts/smoke.mjs). Not present in production builds.
+  // Diagnostics for the smoke check (scripts/smoke.mjs). Not present in production builds. Imported
+  // here, not at the top, so that the production entry chunk does not pull the game (and Babylon)
+  // in: App loads the game canvas lazily.
+  const [{ liveEngineCount, liveEngineList }, { liveGameList }] = await Promise.all([import('./game/engine/GameEngine'), import('./game/startGame')]);
   Object.defineProperty(window, '__ufjDebug', {
     value: {
       liveEngineCount,
@@ -68,6 +70,7 @@ if (import.meta.env.DEV) {
           fishing: game.debug.fishing(),
           signs: game.debug.signs(),
           cameraYaw: game.debug.cameraYaw(),
+          camera: game.debug.cameraView(),
           frames: game.debug.frames(),
         };
       },
@@ -116,6 +119,20 @@ if (import.meta.env.DEV) {
     },
   });
 }
+
+// A chunk of the game that cannot be fetched (usually a new deploy removed the old files): reload
+// once; a second failure is shown by GameLoadBoundary.
+installPreloadRecovery(
+  window,
+  (() => {
+    try {
+      return window.sessionStorage;
+    } catch {
+      return null;
+    }
+  })(),
+  () => window.location.reload(),
+);
 
 const root = document.getElementById('root');
 if (!root) throw new Error('#root element is missing from index.html');

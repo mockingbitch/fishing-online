@@ -451,6 +451,32 @@ body {
   background: #2f6f86;
 }
 
+.fishing-method {
+  pointer-events: auto;
+  margin-left: 8px;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: #6b5a2a;
+}
+
+.fishing-method[data-method='bottom'] {
+  background: #8a4a1c;
+}
+
+.fishing-method[data-enabled='false'] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.fishing-method[hidden] {
+  display: none;
+}
+
+.fishing-method:focus-visible,
 .fishing-retrieve:focus-visible,
 .icon-toggle:focus-visible {
   outline: 2px solid #9fd3e6;

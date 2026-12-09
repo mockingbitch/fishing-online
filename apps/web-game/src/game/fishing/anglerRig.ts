@@ -27,6 +27,7 @@ import { fishingConfig } from './fishingConfig';
 import { isOnWater } from './frame';
 import { fillRodPath, rodBend } from './rodShape';
 import { RopeSolver, tautness, type Point3 } from './rope';
+import { BottomTackle } from './bottomTackle';
 
 export interface AnglerRigOptions {
   scene: Scene;
@@ -43,9 +44,13 @@ export interface AnglerRigOptions {
   lineSegments: number;
   /** Ripple rings this rig can show at once. */
   ripples: number;
-  /** Layer of the rod (the float inset of the local player leaves its own rod out). */
+  /**
+   * Layer of the rod, its reel handle, rests, painted tip and bell (the float inset of the local
+   * player leaves its own rod out; the rod tip inset draws it).
+   */
   rodLayerMask?: number;
 }
+
 
 /** The light of this frame that the rig is drawn with (SkyLook from SkyLighting). */
 export interface RigLight {
@@ -59,6 +64,8 @@ export interface RigLight {
   readonly keyLight: readonly [number, number, number];
   /** Luminance of the sky the calm water mirrors. */
   readonly skyRadiance: number;
+  /** Cloud cover, 0 clear to 1 overcast: a deck scatters the direct beam, so broken water under it does not glint. */
+  readonly weather: { readonly cover: number };
 }
 
 interface Ripple {
@@ -104,6 +111,17 @@ export class AnglerRig {
   private readonly hand: Point3 = { x: 0, y: 0, z: 0 };
   readonly tip: Point3 = { x: 0, y: 0, z: 0 };
   readonly lineEnd: Point3 = { x: 0, y: 0, z: 0 };
+  /** Bottom fishing, rod on its rests: the rear rest's fork (where the rod lies) and the tip without its deflection. */
+  readonly restHand: Point3 = { x: 0, y: 0, z: 0 };
+  readonly tipAtRest: Point3 = { x: 0, y: 0, z: 0 };
+  /** True while the rod lies on its rests (bottom fishing, WAITING or BITING). */
+  resting = false;
+
+  /** Painted tip, sinker, rests, bell, tip glow, splash; null once disposed. */
+  private tackle: BottomTackle | null;
+  private nightGlowing = false;
+  private armResting = false;
+  private lastTipDy = 0;
 
   private rodYawOffset = 0;
   rodElevation: number = fishingConfig.rod.carryElevation;
@@ -251,6 +269,10 @@ export class AnglerRig {
     this.heldFish.material = this.material('held-fish', new Color3(0.55, 0.47, 0.25), 0.4, new Color3(0.08, 0.07, 0.03));
     this.heldFish.isPickable = false;
     this.heldFish.setEnabled(false);
+
+    // Bottom fishing (Phase 6): the sinker, the painted tip, the bell and the splash. Built with the
+    // rig (same chunk as the game), so there is no load that could fail or arrive late.
+    this.tackle = new BottomTackle({ scene, name, rodLayerMask: options.rodLayerMask, groundHeight: options.groundHeight, waterLevel: options.waterLevel });
   }
 
   /** Numbers of what is drawn, for the smoke check. Allocates. */
@@ -286,6 +308,14 @@ export class AnglerRig {
       crankTurning: this.crankTurning,
       fishHeld: this.heldFish.isEnabled(),
       ropeResets: this.rope.resets,
+      bottom: {
+        resting: this.resting,
+        tipDy: this.lastTipDy,
+        tipAtRest: { ...this.tipAtRest },
+        restHand: { ...this.restHand },
+        loaded: this.tackle !== null,
+        ...(this.tackle?.debug() ?? { sinkerVisible: false, paintedTipVisible: false, bellVisible: false, bellAngle: 0, tipGlowOn: false, splashVisible: false }),
+      },
     };
   }
 
@@ -320,6 +350,11 @@ export class AnglerRig {
         case 'landing':
           this.spawnRipple(frame.floatX, frame.floatZ, 1.6, 1.1);
           break;
+        case 'sinker-landing':
+          this.spawnRipple(frame.floatX, frame.floatZ, 2, 1.2);
+          this.spawnRipple(frame.floatX, frame.floatZ, 1.1, 0.8);
+          this.tackle?.splashAt(frame.floatX, frame.floatZ);
+          break;
         case 'hook-set':
           this.spawnRipple(frame.floatX, frame.floatZ, 2.4, 1.1);
           break;
@@ -340,9 +375,30 @@ export class AnglerRig {
     if (fishing || frame.charging) this.hideLineSeconds = 0;
     this.hideLineSeconds = Math.max(0, this.hideLineSeconds - frameSeconds);
 
+    const bottomCfg = fishingConfig.bottom;
+    const bottom = frame.method === 'bottom';
+    // Bottom fishing: on WAITING and BITING the rod lies on two rests, its tip bent by tip_dy.
+    const resting = onWater && bottom;
+    this.resting = resting;
+    if (resting !== this.armResting) {
+      this.armResting = resting;
+      if (resting) this.options.mannequin.setRodArm(bottomCfg.restArmShoulder, bottomCfg.restArmElbow);
+      else this.options.mannequin.setRodArm(rodCfg.armShoulder, rodCfg.armElbow);
+    }
+
     // Rod direction: the character's facing, turned towards the fish in a fight.
     this.options.mannequin.gripPosition(this.hand);
-    const hand = this.hand;
+    let hand = this.hand;
+    const fwdX = Math.sin(player.facing);
+    const fwdZ = Math.cos(player.facing);
+    if (resting) {
+      // The rear rest's fork, to the right of the cast line; the rod lies from there over the front rest.
+      const r = this.restHand;
+      r.x = player.position.x + fwdX * bottomCfg.rearRestM + fwdZ * bottomCfg.restSideM;
+      r.z = player.position.z + fwdZ * bottomCfg.rearRestM - fwdX * bottomCfg.restSideM;
+      r.y = Math.max(this.options.groundHeight(r.x, r.z), waterLevel) + bottomCfg.rearRestHeightM;
+      hand = r;
+    }
     this.bend = fighting ? rodBend(frame.tensionN, gear.rodPowerN) : 0;
     let yawTarget = 0;
     let elevationTarget: number = rodCfg.carryElevation;
@@ -363,6 +419,11 @@ export class AnglerRig {
     const ease = 1 - Math.exp(-(swinging ? rodCfg.easeRate * 3 : rodCfg.easeRate) * frameSeconds);
     this.rodYawOffset += (yawTarget - this.rodYawOffset) * ease;
     this.rodElevation += (elevationTarget - this.rodElevation) * ease;
+    if (resting) {
+      // Laid on the rests: no easing, the rod lies where they hold it.
+      this.rodYawOffset = 0;
+      this.rodElevation = bottomCfg.restElevationRad;
+    }
     const yaw = player.facing + this.rodYawOffset;
     const elevation = this.rodElevation + rodCfg.strikeFlick * (this.strikeTimer / rodCfg.strikeSeconds);
 
@@ -381,6 +442,13 @@ export class AnglerRig {
       // One way only: the tension the server reported decides how the line is drawn.
       taut = tautness(frame.tensionN, gear.slackTensionN, lineCfg.tautTensionN);
       slack = lineCfg.slackFightLoose + (lineCfg.slackFightTaut - lineCfg.slackFightLoose) * taut;
+      floatVisible = false;
+    } else if (resting) {
+      // The line runs from the tip into the water where the sinker went down, tightened to the bell.
+      end.x = frame.floatX;
+      end.y = waterLevel;
+      end.z = frame.floatZ;
+      slack = bottomCfg.lineSlack;
       floatVisible = false;
     } else if (onWater) {
       // dx is across the line of sight from the angler to the float; positive is to the angler's right.
@@ -414,8 +482,14 @@ export class AnglerRig {
     const floor = this.rope.floorAt(end.x, end.z);
     if (!onWater && !fighting && end.y < floor + 0.05) end.y = floor + 0.05;
 
-    // Rod: bent towards the line by tension over rod power.
-    fillRodPath(this.rodPath, this.tip, hand, yaw, elevation, this.bend, end, rodCfg);
+    // Rod: bent towards the line by tension over rod power; on the rests, its tip moved by tip_dy.
+    const tipDy = resting && Number.isFinite(frame.tipDy) ? frame.tipDy : 0;
+    if (resting) {
+      this.tipAtRest.x = this.tip.x;
+      this.tipAtRest.y = this.tip.y;
+      this.tipAtRest.z = this.tip.z;
+    }
+    fillRodPath(this.rodPath, this.tip, hand, yaw, elevation, this.bend, end, rodCfg, tipDy);
     this.rod.update(this.rodPath, Math.cos(yaw), -Math.sin(yaw));
     this.rod.mesh.setEnabled(true);
     this.crank.setEnabled(true);
@@ -432,9 +506,23 @@ export class AnglerRig {
     this.rope.update(frameSeconds, this.tip, end, slack, taut);
     if (lineShown) this.line.updateVerticesData(VertexBuffer.PositionKind, this.rope.positions, false, false);
 
-    // Float.
+    // Float, or the sinker in its place while it hangs from the rod or flies (under water once it lands).
+    if (bottom) floatVisible = false;
     this.floatRoot.setEnabled(floatVisible && lineShown);
     this.floatRoot.position.set(end.x, end.y, end.z);
+    const sinkerShown = bottom && lineShown && !fighting && !resting;
+    this.lastTipDy = tipDy;
+    this.tackle?.update({
+      resting,
+      painted: bottom && this.rod.mesh.isEnabled(),
+      sinkerAt: sinkerShown ? end : null,
+      tipDy,
+      yaw,
+      rodPath: this.rodPath,
+      restHand: this.restHand,
+      night: this.nightGlowing,
+      frameSeconds,
+    });
 
     // A landed fish in the hand, hanging nose up beside the rod.
     this.holdFishSeconds = Math.max(0, this.holdFishSeconds - frameSeconds);
@@ -498,6 +586,7 @@ export class AnglerRig {
     const cfg = fishingConfig.night;
     const look = fishingConfig.look;
     const glowing = w > cfg.glowFrom;
+    this.nightGlowing = glowing;
     if (this.glowStick.isEnabled() !== glowing) {
       this.glowStick.setEnabled(glowing);
       this.glowHalo.setEnabled(glowing);
@@ -506,6 +595,7 @@ export class AnglerRig {
     // Fluorescence needs daylight (its ultraviolet): in proportion to it, none under the moon.
     const glow = (1 - w) * Math.min(1, Math.max(0, light.illuminance / look.fluorescenceFullAt));
     for (const { material, base } of this.emissives) material.emissiveColor.set(base.r * glow, base.g * glow, base.b * glow);
+    this.tackle?.setGlow(glow);
     const sky = light.skyLight;
     const k = look.lineReflectance;
     this.lineMaterial.emissiveColor.set(look.lineTint[0] * k * sky[0], look.lineTint[1] * k * sky[1], look.lineTint[2] * k * sky[2]);
@@ -513,8 +603,14 @@ export class AnglerRig {
     // moon), while the calm water around mirrors the sky. Whichever is brighter decides the layer:
     // glints brighter than the mirrored sky show as a light patch (additive, in proportion to the
     // direct light), otherwise the broken mirror shows as a dark patch (fixed opacity).
+    // Glints are mirror images of the sun or moon disc, so only the share of the direct light that comes
+    // through the deck as a beam can make them. The key light under cloud stands for the light the deck
+    // lets through, not a beam (overcast noon keeps about 0.2 of the clear key: without this the glints
+    // won under every cloudy and rainy day, a +5 sRGB code patch that High's lighter rainy water hid,
+    // contrast run 2026-12-08). `assumed`: the beam falls linearly with cover.
     const key = light.keyLight;
-    const glint = cfg.glintShare * (0.2126 * key[0] + 0.7152 * key[1] + 0.0722 * key[2]);
+    const beam = 1 - Math.min(1, Math.max(0, light.weather.cover));
+    const glint = beam * cfg.glintShare * (0.2126 * key[0] + 0.7152 * key[1] + 0.0722 * key[2]);
     this.streakLit = fishLayerIsBright(glint, cfg.waterReflectance * light.skyRadiance);
     this.streakMaterial.albedoColor.set(cfg.glintShare * key[0], cfg.glintShare * key[1], cfg.glintShare * key[2]);
   }
@@ -542,6 +638,7 @@ export class AnglerRig {
     this.crank.setEnabled(false);
     this.line.setEnabled(false);
     this.floatRoot.setEnabled(false);
+    this.tackle?.hide();
   }
 
   /** Back to "not fishing" at once: the game stopped or the connection is gone. */
@@ -553,6 +650,7 @@ export class AnglerRig {
     this.strikeTimer = this.swingTimer = 0;
     this.holdFishSeconds = 0;
     this.heldFish.setEnabled(false);
+    this.tackle?.reset();
   }
 
   dispose(): void {
@@ -565,6 +663,8 @@ export class AnglerRig {
     this.ripples.length = 0;
     this.fishShadow.dispose();
     this.fishStreak.dispose();
+    this.tackle?.dispose();
+    this.tackle = null;
     this.lineMaterial.dispose();
     this.haloTexture.dispose();
     for (const material of this.materials) material.dispose();
@@ -641,3 +741,4 @@ function haloTexture(scene: Scene): RawTexture {
   texture.hasAlpha = true;
   return texture;
 }
+

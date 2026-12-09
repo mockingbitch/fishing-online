@@ -18,6 +18,8 @@ export interface FishingHudRefs {
   result: RefObject<HTMLDivElement | null>;
   retrieve: RefObject<HTMLButtonElement | null>;
   zoomFrame: RefObject<HTMLDivElement | null>;
+  zoomLabel: RefObject<HTMLSpanElement | null>;
+  method: RefObject<HTMLButtonElement | null>;
 }
 
 interface FishingHudProps {
@@ -25,6 +27,8 @@ interface FishingHudProps {
   nodes: FishingHudRefs;
   /** The reel-in button. */
   onRetrieve: () => void;
+  /** The fishing method button (same as B). */
+  onToggleMethod: () => void;
 }
 
 /**
@@ -32,12 +36,12 @@ interface FishingHudProps {
  * frame: prompt, hints, gauge, power bar and result are filled through the refs by
  * game/fishing/fishingHud.ts. Everything starts hidden; the game shows what applies.
  */
-export function FishingHud({ nodes, onRetrieve }: FishingHudProps) {
-  const { root, prompt, hint, notice, gauge, fill, slack, dragMarker, breakZone, dragText, lineText, power, powerFill, result, retrieve, zoomFrame } = nodes;
+export function FishingHud({ nodes, onRetrieve, onToggleMethod }: FishingHudProps) {
+  const { root, prompt, hint, notice, gauge, fill, slack, dragMarker, breakZone, dragText, lineText, power, powerFill, result, retrieve, zoomFrame, zoomLabel, method } = nodes;
   return (
     <>
       <div ref={zoomFrame} className="zoom-frame" data-testid="zoom-frame" hidden aria-hidden="true">
-        <span>Float</span>
+        <span ref={zoomLabel}>Float</span>
       </div>
       <div ref={result} className="fishing-result" data-testid="fishing-result" role="status" hidden />
       <div ref={root} className="fishing-hud" data-testid="fishing-hud" hidden>
@@ -71,6 +75,19 @@ export function FishingHud({ nodes, onRetrieve }: FishingHudProps) {
         >
           Reel in (R)
         </button>
+        <button
+          ref={method}
+          type="button"
+          className="fishing-method"
+          data-testid="fishing-method"
+          data-enabled="false"
+          hidden
+          title="Float or bottom fishing for the next cast. Only while the line is in."
+          onClick={(event) => {
+            onToggleMethod();
+            if (event.detail > 0) event.currentTarget.blur();
+          }}
+        />
       </div>
     </>
   );

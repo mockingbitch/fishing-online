@@ -300,11 +300,34 @@ export class SkyLighting {
     const sinKey = Math.max(0, Math.sin((lights.keyElevationDeg * Math.PI) / 180));
     const illuminanceClear = keyClear * keyLum * sinKey + fillClear * fillSkyLum;
     const direct = this.key.intensity * keyLum * sinKey;
-    const fillPart = this.fill.intensity * fillSkyLum;
     const budget = wl.transmission * illuminanceClear;
-    const cloudRadiance = cover > 0 ? Math.max(0, budget - direct - fillPart) : 0;
+    // Twilight floor: the scene never gets darker than the night of the same weather. The game's night is
+    // lit far above the real moon for readability (spec section 7), while the sun's and the sky's light
+    // fade out below the horizon and the moon's comes in only as the sun sinks, so around sunrise and
+    // sunset the scene fell below the night next to it: under cloud to nothing at all (seed-4 held-out set,
+    // 2026-12-08: horizontal illuminance 0.000 at −0.4° under overcast), under a clear sky to about half
+    // the night. A real twilight is always brighter than moonlight, so what is missing is made up: under
+    // cloud by the cloud deck (the deck's radiance keeps matching the diffuse light, spec section 7), under
+    // a clear sky by the fill (the sky's diffuse light), split by cover in between. The night's light is
+    // taken as the full night begins (sun at nightFullDeg, the moon opposite it, liftDeg higher) with this
+    // weather's key scale; a cloudy night is never brighter than a clear one, so the scene is still never
+    // brighter under cloud than under a clear sky. By day the light is far above it and nothing changes.
+    sampleColor(skyConfig.fillSky, skyConfig.nightFullDeg, color);
+    const nightFill = sampleNumber(skyConfig.fillIntensity, skyConfig.nightFullDeg) * fillBoost * luminance(color[0], color[1], color[2]);
+    const moonAtNight = skyConfig.moon.intensity * luminance(...skyConfig.moon.color) * Math.sin(((skyConfig.moon.liftDeg - skyConfig.nightFullDeg) * Math.PI) / 180);
+    const floorWeather = nightFill + moonAtNight * wl.keyLightScale;
+    const floorClear = nightFill + moonAtNight;
+    let fillPart = this.fill.intensity * fillSkyLum;
+    let cloudRadiance = cover > 0 ? Math.max(0, budget - direct - fillPart) : 0;
+    const missing = floorWeather - (direct + fillPart + cloudRadiance * cover);
+    if (missing > 0) {
+      cloudRadiance += cover > 0 ? missing : 0;
+      fillPart += missing * (1 - cover);
+      this.fill.intensity = fillPart / Math.max(fillSkyLum, 1e-6);
+    }
     look.cloudRadiance = cloudRadiance;
-    look.illuminanceClear = illuminanceClear;
+    // The clear-sky reference of the adaptation has the same floor, so a twilight is not read as bad weather.
+    look.illuminanceClear = Math.max(illuminanceClear, floorClear);
     look.illuminanceWeather = direct + fillPart + cloudRadiance * cover;
     // The deck in the probe: its colour curve (also what the display sky shows) scaled to that radiance.
     const deckLum = luminance(cloud[0], cloud[1], cloud[2]) * 0.94 * Math.max(cover, 0.05) * skyConfig.probeOverlayScale * skyConfig.environmentIntensity;
@@ -330,7 +353,7 @@ export class SkyLighting {
     // budget above, so the same number the lights follow), never below 1: bad weather never
     // darkens the picture. A jump of the drawn time or weather (the probe's thresholds) settles at
     // once, as a cut would, until a new environment (probe or fallback) is in; otherwise it eases.
-    const target = Math.max(1, adaptationTarget(look.illuminanceWeather, illuminanceClear, skyConfig.adaptation.share));
+    const target = Math.max(1, adaptationTarget(look.illuminanceWeather, look.illuminanceClear, skyConfig.adaptation.share));
     const dayJump = Math.abs(this.dayFrac - this.lastAdaptFrac);
     const jumped = Number.isNaN(this.lastAdaptFrac) || Math.min(dayJump, 1 - dayJump) > skyConfig.probe.jumpDayFrac || Math.abs(cover - this.lastAdaptCover) > skyConfig.probe.jumpCover;
     if (jumped) this.adaptSnapUntilProbes = this.environmentsMade + 1;

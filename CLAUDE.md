@@ -101,7 +101,7 @@ npm run test -w @ufj/web-game
 npm test -w @ufj/game-data
 npm run smoke -w @ufj/web-game     # mở client trên Chrome headless (cần `make web`; có `make server` thì kiểm cả vào phòng và đi bộ)
 node tools/assets/cli.mjs publish --to apps/web-game/public/assets --include-checked   # sinh đồ vật 3D cho client
-cd services/server && go run ./cmd/wsprobe -scenario fish   # lái server thật qua WebSocket (demo, burst, fish, fishburst, castspam...)
+cd services/server && go run ./cmd/wsprobe -scenario fish   # lái server thật qua WebSocket (demo, burst, fish, fishburst, castspam, bottom...; -method=float|bottom)
 cd services/server && go test -count=1 ./internal/session -run TestJourneyMeasure -v   # Phase 5: thời gian tới con Cúp đầu tiên, tỉ lệ hạng trên cá lên bờ (bot giật hoàn hảo, là cận dưới)
 cd services/server && go test -count=1 ./internal/fish -run 'TestPeriodTrack|TestRecastAroundPeriodChange' -v   # Phase 6: D4/D5 chuyển buổi (không nằm trong make test, ~3 phút)
 cd services/server && go test -count=1 -timeout 30m -run TestJourneyD3 ./internal/session -v -journey.d3seeds=100   # Phase 6 D3: buổi câu 60 phút ở mọi giờ chênh ≤ 10 % (cần ≥ 80 lượt, ~5 phút)
@@ -109,7 +109,7 @@ SERVER_ADDR=127.0.0.1:18089 make server-short-day   # server với ngày 2 phút
 WS_ALLOWED_ORIGINS=http://localhost:5199,http://127.0.0.1:5199 SERVER_ADDR=127.0.0.1:18089 make server-short-day   # như trên, cho client tạm ở :5199 (thiếu biến này thì đăng nhập bị 403 origin_not_allowed)
 cd apps/web-game && UFJ_SERVER=http://127.0.0.1:18089 UFJ_PORT=5199 npx vite --config scripts/vite-alt.config.mjs   # Vite thứ hai trỏ vào server ngày ngắn, cache riêng
 cd apps/web-game && node scripts/smoke.mjs http://localhost:5199/ --day-cycle   # smoke chu kỳ ngày với server ngày ngắn
-cd apps/web-game && node scripts/contrast-shots.mjs <thư mục> [--quality=low,high] [--objects=float,bite,dimples,bubbles,swirl,shadow] [--conditions=night/clear,...] [--seed=N | --dayfracs=0.2,0.5 --weathers=clear,rain:0.4]   # Phase 6: đo độ đọc được các buổi × thời tiết; cổng là phân vị 95 |ΔL*| trong ROI ≥ 3 (bóng cá đêm không gate), tỉ số so với ngày/quang chỉ báo cáo; --seed sinh tập giữ lại (cần make web; 24 điều kiện mất 25–35 phút khi máy tải nặng)
+cd apps/web-game && node scripts/contrast-shots.mjs <thư mục> [--quality=low,high] [--objects=float,bite,dimples,bubbles,swirl,shadow] [--conditions=night/clear,...] [--seed=N | --dayfracs=0.2,0.5 --weathers=clear,rain:0.4]   # Phase 6: đo độ đọc được các buổi × thời tiết; cổng là ≥ 20 pixel trong ROI có |ΔL*| ≥ 3 sau khi trừ nhiễu (phao ở cảnh chính chỉ báo cáo, bóng cá không gate khi tối: đêm hẳn hoặc nền dưới 0,016), p95 và tỉ số so với ngày/quang chỉ báo cáo; --seed sinh tập giữ lại (cần make web; Low + High 24 điều kiện mất khoảng 1,5 giờ trên SwiftShader)
 DATABASE_OPTIONAL=1 make server                         # chỉ để kiểm server khởi động khi database không trả lời; từ Phase 4 không đăng nhập hay vào phòng được (auth và /ws trả 503)
 cd apps/web-game && node scripts/fishing-real.mjs <thư mục ảnh> --plan=land,early [--account=real01]   # câu trọn vòng trên Chrome headless với server thật
 cd apps/web-game && node scripts/two-players.mjs <thư mục ảnh> [--offline-s=8] [--hidden-s=30] [--skip=offline,hidden] [--fps-min=N]   # hai người chơi cùng hồ (cần db-up, server Phase 4, web); exit 1 = có KHÔNG ĐẠT, 2 = còn CHƯA KIỂM CHỨNG
@@ -124,6 +124,14 @@ Vector kiểm thử dùng chung (sinh lại khi đổi luật hoặc dữ liệu
 ```bash
 node packages/game-data/make-movement-vectors.mjs                                   # luật di chuyển
 cd prototypes/feel && GEN_VECTORS=1 npx vitest run scripts/make-fight-vectors.test.ts   # mô hình fight và tín hiệu cắn
+cd services/server && GEN_BOTTOM_VECTORS=1 go test -count=1 ./internal/fishing -run TestBottomTipVectors   # tín hiệu đầu cần câu đáy (Go sinh, bell.test.mjs đọc)
+```
+
+Golden trace câu phao (bằng chứng câu phao không đổi khi sửa code; chỉ sinh lại khi cố ý đổi cân bằng hoặc dữ liệu, và nói rõ trong thay đổi):
+
+```bash
+cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/fishing -run TestFloatGolden
+cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/session -run TestFloatGoldenRoom
 ```
 
 Prototype Phase −1, chạy trong `prototypes/feel/` (không thuộc workspaces):

@@ -105,6 +105,60 @@ func (ProtocolVersion) EnumDescriptor() ([]byte, []int) {
 	return file_ufj_v1_game_proto_rawDescGZIP(), []int{0}
 }
 
+// Fishing method chosen by the player for a cast. Intent, like the yaw.
+type FishingMethod int32
+
+const (
+	// Read as FLOAT (clients before Phase 6); the server never sends it.
+	FishingMethod_FISHING_METHOD_UNSPECIFIED FishingMethod = 0
+	// Float fishing: the bite shows on the float (float_dy, float_dx, float_tilt).
+	FishingMethod_FISHING_METHOD_FLOAT FishingMethod = 1
+	// Bottom fishing: the rod rests on its stands and the bite shows on the rod
+	// tip (tip_dy); the client derives the bell from it.
+	FishingMethod_FISHING_METHOD_BOTTOM FishingMethod = 2
+)
+
+// Enum value maps for FishingMethod.
+var (
+	FishingMethod_name = map[int32]string{
+		0: "FISHING_METHOD_UNSPECIFIED",
+		1: "FISHING_METHOD_FLOAT",
+		2: "FISHING_METHOD_BOTTOM",
+	}
+	FishingMethod_value = map[string]int32{
+		"FISHING_METHOD_UNSPECIFIED": 0,
+		"FISHING_METHOD_FLOAT":       1,
+		"FISHING_METHOD_BOTTOM":      2,
+	}
+)
+
+func (x FishingMethod) Enum() *FishingMethod {
+	p := new(FishingMethod)
+	*p = x
+	return p
+}
+
+func (x FishingMethod) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (FishingMethod) Descriptor() protoreflect.EnumDescriptor {
+	return file_ufj_v1_game_proto_enumTypes[1].Descriptor()
+}
+
+func (FishingMethod) Type() protoreflect.EnumType {
+	return &file_ufj_v1_game_proto_enumTypes[1]
+}
+
+func (x FishingMethod) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use FishingMethod.Descriptor instead.
+func (FishingMethod) EnumDescriptor() ([]byte, []int) {
+	return file_ufj_v1_game_proto_rawDescGZIP(), []int{1}
+}
+
 type FishingPhase int32
 
 const (
@@ -148,11 +202,11 @@ func (x FishingPhase) String() string {
 }
 
 func (FishingPhase) Descriptor() protoreflect.EnumDescriptor {
-	return file_ufj_v1_game_proto_enumTypes[1].Descriptor()
+	return file_ufj_v1_game_proto_enumTypes[2].Descriptor()
 }
 
 func (FishingPhase) Type() protoreflect.EnumType {
-	return &file_ufj_v1_game_proto_enumTypes[1]
+	return &file_ufj_v1_game_proto_enumTypes[2]
 }
 
 func (x FishingPhase) Number() protoreflect.EnumNumber {
@@ -161,7 +215,7 @@ func (x FishingPhase) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use FishingPhase.Descriptor instead.
 func (FishingPhase) EnumDescriptor() ([]byte, []int) {
-	return file_ufj_v1_game_proto_rawDescGZIP(), []int{1}
+	return file_ufj_v1_game_proto_rawDescGZIP(), []int{2}
 }
 
 // Weather of a zone. The ids match the weather states of packages/game-data
@@ -202,11 +256,11 @@ func (x WeatherKind) String() string {
 }
 
 func (WeatherKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_ufj_v1_game_proto_enumTypes[2].Descriptor()
+	return file_ufj_v1_game_proto_enumTypes[3].Descriptor()
 }
 
 func (WeatherKind) Type() protoreflect.EnumType {
-	return &file_ufj_v1_game_proto_enumTypes[2]
+	return &file_ufj_v1_game_proto_enumTypes[3]
 }
 
 func (x WeatherKind) Number() protoreflect.EnumNumber {
@@ -215,7 +269,7 @@ func (x WeatherKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use WeatherKind.Descriptor instead.
 func (WeatherKind) EnumDescriptor() ([]byte, []int) {
-	return file_ufj_v1_game_proto_rawDescGZIP(), []int{2}
+	return file_ufj_v1_game_proto_rawDescGZIP(), []int{3}
 }
 
 type JoinRejected_Reason int32
@@ -263,11 +317,11 @@ func (x JoinRejected_Reason) String() string {
 }
 
 func (JoinRejected_Reason) Descriptor() protoreflect.EnumDescriptor {
-	return file_ufj_v1_game_proto_enumTypes[3].Descriptor()
+	return file_ufj_v1_game_proto_enumTypes[4].Descriptor()
 }
 
 func (JoinRejected_Reason) Type() protoreflect.EnumType {
-	return &file_ufj_v1_game_proto_enumTypes[3]
+	return &file_ufj_v1_game_proto_enumTypes[4]
 }
 
 func (x JoinRejected_Reason) Number() protoreflect.EnumNumber {
@@ -290,6 +344,8 @@ const (
 	CastRejected_REASON_INVALID_INPUT CastRejected_Reason = 4
 	// The previous cast ended a moment ago; casts have a short minimum spacing.
 	CastRejected_REASON_TOO_SOON CastRejected_Reason = 5
+	// The zone does not offer the requested fishing method.
+	CastRejected_REASON_METHOD_NOT_ALLOWED CastRejected_Reason = 6
 )
 
 // Enum value maps for CastRejected_Reason.
@@ -301,14 +357,16 @@ var (
 		3: "REASON_TARGET_NOT_WATER",
 		4: "REASON_INVALID_INPUT",
 		5: "REASON_TOO_SOON",
+		6: "REASON_METHOD_NOT_ALLOWED",
 	}
 	CastRejected_Reason_value = map[string]int32{
-		"REASON_UNSPECIFIED":      0,
-		"REASON_ALREADY_FISHING":  1,
-		"REASON_MOVING":           2,
-		"REASON_TARGET_NOT_WATER": 3,
-		"REASON_INVALID_INPUT":    4,
-		"REASON_TOO_SOON":         5,
+		"REASON_UNSPECIFIED":        0,
+		"REASON_ALREADY_FISHING":    1,
+		"REASON_MOVING":             2,
+		"REASON_TARGET_NOT_WATER":   3,
+		"REASON_INVALID_INPUT":      4,
+		"REASON_TOO_SOON":           5,
+		"REASON_METHOD_NOT_ALLOWED": 6,
 	}
 )
 
@@ -323,11 +381,11 @@ func (x CastRejected_Reason) String() string {
 }
 
 func (CastRejected_Reason) Descriptor() protoreflect.EnumDescriptor {
-	return file_ufj_v1_game_proto_enumTypes[4].Descriptor()
+	return file_ufj_v1_game_proto_enumTypes[5].Descriptor()
 }
 
 func (CastRejected_Reason) Type() protoreflect.EnumType {
-	return &file_ufj_v1_game_proto_enumTypes[4]
+	return &file_ufj_v1_game_proto_enumTypes[5]
 }
 
 func (x CastRejected_Reason) Number() protoreflect.EnumNumber {
@@ -378,11 +436,11 @@ func (x SurfaceSign_Kind) String() string {
 }
 
 func (SurfaceSign_Kind) Descriptor() protoreflect.EnumDescriptor {
-	return file_ufj_v1_game_proto_enumTypes[5].Descriptor()
+	return file_ufj_v1_game_proto_enumTypes[6].Descriptor()
 }
 
 func (SurfaceSign_Kind) Type() protoreflect.EnumType {
-	return &file_ufj_v1_game_proto_enumTypes[5]
+	return &file_ufj_v1_game_proto_enumTypes[6]
 }
 
 func (x SurfaceSign_Kind) Number() protoreflect.EnumNumber {
@@ -448,11 +506,11 @@ func (x FishingResult_Outcome) String() string {
 }
 
 func (FishingResult_Outcome) Descriptor() protoreflect.EnumDescriptor {
-	return file_ufj_v1_game_proto_enumTypes[6].Descriptor()
+	return file_ufj_v1_game_proto_enumTypes[7].Descriptor()
 }
 
 func (FishingResult_Outcome) Type() protoreflect.EnumType {
-	return &file_ufj_v1_game_proto_enumTypes[6]
+	return &file_ufj_v1_game_proto_enumTypes[7]
 }
 
 func (x FishingResult_Outcome) Number() protoreflect.EnumNumber {
@@ -503,11 +561,11 @@ func (x FishingResult_BreakCause) String() string {
 }
 
 func (FishingResult_BreakCause) Descriptor() protoreflect.EnumDescriptor {
-	return file_ufj_v1_game_proto_enumTypes[7].Descriptor()
+	return file_ufj_v1_game_proto_enumTypes[8].Descriptor()
 }
 
 func (FishingResult_BreakCause) Type() protoreflect.EnumType {
-	return &file_ufj_v1_game_proto_enumTypes[7]
+	return &file_ufj_v1_game_proto_enumTypes[8]
 }
 
 func (x FishingResult_BreakCause) Number() protoreflect.EnumNumber {
@@ -913,7 +971,11 @@ type CastRequest struct {
 	// Direction of the cast, same convention as PlayerMove.yaw.
 	Yaw float32 `protobuf:"fixed32,1,opt,name=yaw,proto3" json:"yaw,omitempty"`
 	// 0..1, clamped by the server. Maps onto the zone's cast distance range.
-	Power         float32 `protobuf:"fixed32,2,opt,name=power,proto3" json:"power,omitempty"`
+	Power float32 `protobuf:"fixed32,2,opt,name=power,proto3" json:"power,omitempty"`
+	// Fishing method chosen by the player. Intent, like the yaw: the server
+	// rejects a method the zone does not offer (REASON_METHOD_NOT_ALLOWED) and a
+	// value it does not know (REASON_INVALID_INPUT). UNSPECIFIED is read as FLOAT.
+	Method        FishingMethod `protobuf:"varint,3,opt,name=method,proto3,enum=ufj.v1.FishingMethod" json:"method,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -960,6 +1022,13 @@ func (x *CastRequest) GetPower() float32 {
 		return x.Power
 	}
 	return 0
+}
+
+func (x *CastRequest) GetMethod() FishingMethod {
+	if x != nil {
+		return x.Method
+	}
+	return FishingMethod_FISHING_METHOD_UNSPECIFIED
 }
 
 // Strike now. Judged against the server's own clock when it arrives: before
@@ -1850,7 +1919,8 @@ type FishingState struct {
 	Exhausted bool `protobuf:"varint,17,opt,name=exhausted,proto3" json:"exhausted,omitempty"`
 	// The fish is thrashing on the surface just before a run.
 	Thrashing bool `protobuf:"varint,18,opt,name=thrashing,proto3" json:"thrashing,omitempty"`
-	// Float pose right now, meaningful in FISHING_PHASE_BITING (zero otherwise).
+	// Float pose right now, meaningful in FISHING_PHASE_BITING with method
+	// FISHING_METHOD_FLOAT only (zero otherwise, and always zero when bottom fishing).
 	// The client interpolates between ticks; it is never told future values.
 	// Vertical offset in metres, negative is down.
 	FloatDy float32 `protobuf:"fixed32,19,opt,name=float_dy,json=floatDy,proto3" json:"float_dy,omitempty"`
@@ -1859,7 +1929,13 @@ type FishingState struct {
 	// along (cos yaw, -sin yaw) for the cast direction (sin yaw, cos yaw).
 	FloatDx float32 `protobuf:"fixed32,20,opt,name=float_dx,json=floatDx,proto3" json:"float_dx,omitempty"`
 	// 0 upright .. 1 lying flat.
-	FloatTilt     float32 `protobuf:"fixed32,21,opt,name=float_tilt,json=floatTilt,proto3" json:"float_tilt,omitempty"`
+	FloatTilt float32 `protobuf:"fixed32,21,opt,name=float_tilt,json=floatTilt,proto3" json:"float_tilt,omitempty"`
+	// Method of this cast, in every phase CASTING..FIGHTING; never UNSPECIFIED.
+	Method FishingMethod `protobuf:"varint,22,opt,name=method,proto3,enum=ufj.v1.FishingMethod" json:"method,omitempty"`
+	// Rod tip deflection right now, metres, negative is down. Meaningful in
+	// FISHING_PHASE_BITING with method FISHING_METHOD_BOTTOM only (zero
+	// otherwise). Pose of this tick, never a later one.
+	TipDy         float32 `protobuf:"fixed32,23,opt,name=tip_dy,json=tipDy,proto3" json:"tip_dy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2037,6 +2113,20 @@ func (x *FishingState) GetFloatDx() float32 {
 func (x *FishingState) GetFloatTilt() float32 {
 	if x != nil {
 		return x.FloatTilt
+	}
+	return 0
+}
+
+func (x *FishingState) GetMethod() FishingMethod {
+	if x != nil {
+		return x.Method
+	}
+	return FishingMethod_FISHING_METHOD_UNSPECIFIED
+}
+
+func (x *FishingState) GetTipDy() float32 {
+	if x != nil {
+		return x.TipDy
 	}
 	return 0
 }
@@ -2808,10 +2898,11 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\x05dir_z\x18\x03 \x01(\x02R\x04dirZ\x12\x10\n" +
 	"\x03run\x18\x04 \x01(\bR\x03run\x12\x10\n" +
 	"\x03yaw\x18\x05 \x01(\x02R\x03yaw\"\x0e\n" +
-	"\fLeaveSession\"5\n" +
+	"\fLeaveSession\"d\n" +
 	"\vCastRequest\x12\x10\n" +
 	"\x03yaw\x18\x01 \x01(\x02R\x03yaw\x12\x14\n" +
-	"\x05power\x18\x02 \x01(\x02R\x05power\"\x0f\n" +
+	"\x05power\x18\x02 \x01(\x02R\x05power\x12-\n" +
+	"\x06method\x18\x03 \x01(\x0e2\x15.ufj.v1.FishingMethodR\x06method\"\x0f\n" +
 	"\rStrikeRequest\"D\n" +
 	"\tReelInput\x12\x18\n" +
 	"\areeling\x18\x01 \x01(\bR\areeling\x12\x1d\n" +
@@ -2882,7 +2973,7 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\vserver_tick\x18\x01 \x01(\x04R\n" +
 	"serverTick\x12-\n" +
 	"\aplayers\x18\x02 \x03(\v2\x13.ufj.v1.PlayerStateR\aplayers\x12.\n" +
-	"\afishing\x18\x03 \x03(\v2\x14.ufj.v1.FishingStateR\afishing\"\xfa\x04\n" +
+	"\afishing\x18\x03 \x03(\v2\x14.ufj.v1.FishingStateR\afishing\"\xc0\x05\n" +
 	"\fFishingState\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\rR\bplayerId\x12*\n" +
 	"\x05phase\x18\x02 \x01(\x0e2\x14.ufj.v1.FishingPhaseR\x05phase\x12\x1f\n" +
@@ -2908,16 +2999,19 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\bfloat_dy\x18\x13 \x01(\x02R\afloatDy\x12\x19\n" +
 	"\bfloat_dx\x18\x14 \x01(\x02R\afloatDx\x12\x1d\n" +
 	"\n" +
-	"float_tilt\x18\x15 \x01(\x02R\tfloatTilt\"\xe1\x01\n" +
+	"float_tilt\x18\x15 \x01(\x02R\tfloatTilt\x12-\n" +
+	"\x06method\x18\x16 \x01(\x0e2\x15.ufj.v1.FishingMethodR\x06method\x12\x15\n" +
+	"\x06tip_dy\x18\x17 \x01(\x02R\x05tipDy\"\x80\x02\n" +
 	"\fCastRejected\x123\n" +
-	"\x06reason\x18\x01 \x01(\x0e2\x1b.ufj.v1.CastRejected.ReasonR\x06reason\"\x9b\x01\n" +
+	"\x06reason\x18\x01 \x01(\x0e2\x1b.ufj.v1.CastRejected.ReasonR\x06reason\"\xba\x01\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16REASON_ALREADY_FISHING\x10\x01\x12\x11\n" +
 	"\rREASON_MOVING\x10\x02\x12\x1b\n" +
 	"\x17REASON_TARGET_NOT_WATER\x10\x03\x12\x18\n" +
 	"\x14REASON_INVALID_INPUT\x10\x04\x12\x13\n" +
-	"\x0fREASON_TOO_SOON\x10\x05\"N\n" +
+	"\x0fREASON_TOO_SOON\x10\x05\x12\x1d\n" +
+	"\x19REASON_METHOD_NOT_ALLOWED\x10\x06\"N\n" +
 	"\n" +
 	"BiteSignal\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\rR\bplayerId\x12\x1d\n" +
@@ -3001,7 +3095,11 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\x0fProtocolVersion\x12 \n" +
 	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13PROTOCOL_VERSION_V1\x10\x01\x12\x17\n" +
-	"\x13PROTOCOL_VERSION_V2\x10\x02*\x99\x01\n" +
+	"\x13PROTOCOL_VERSION_V2\x10\x02*d\n" +
+	"\rFishingMethod\x12\x1e\n" +
+	"\x1aFISHING_METHOD_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14FISHING_METHOD_FLOAT\x10\x01\x12\x19\n" +
+	"\x15FISHING_METHOD_BOTTOM\x10\x02*\x99\x01\n" +
 	"\fFishingPhase\x12\x1d\n" +
 	"\x19FISHING_PHASE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15FISHING_PHASE_CASTING\x10\x01\x12\x19\n" +
@@ -3026,89 +3124,92 @@ func file_ufj_v1_game_proto_rawDescGZIP() []byte {
 	return file_ufj_v1_game_proto_rawDescData
 }
 
-var file_ufj_v1_game_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
+var file_ufj_v1_game_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
 var file_ufj_v1_game_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_ufj_v1_game_proto_goTypes = []any{
 	(ProtocolVersion)(0),          // 0: ufj.v1.ProtocolVersion
-	(FishingPhase)(0),             // 1: ufj.v1.FishingPhase
-	(WeatherKind)(0),              // 2: ufj.v1.WeatherKind
-	(JoinRejected_Reason)(0),      // 3: ufj.v1.JoinRejected.Reason
-	(CastRejected_Reason)(0),      // 4: ufj.v1.CastRejected.Reason
-	(SurfaceSign_Kind)(0),         // 5: ufj.v1.SurfaceSign.Kind
-	(FishingResult_Outcome)(0),    // 6: ufj.v1.FishingResult.Outcome
-	(FishingResult_BreakCause)(0), // 7: ufj.v1.FishingResult.BreakCause
-	(*ClientMessage)(nil),         // 8: ufj.v1.ClientMessage
-	(*JoinSession)(nil),           // 9: ufj.v1.JoinSession
-	(*PlayerMove)(nil),            // 10: ufj.v1.PlayerMove
-	(*LeaveSession)(nil),          // 11: ufj.v1.LeaveSession
-	(*CastRequest)(nil),           // 12: ufj.v1.CastRequest
-	(*StrikeRequest)(nil),         // 13: ufj.v1.StrikeRequest
-	(*ReelInput)(nil),             // 14: ufj.v1.ReelInput
-	(*RetrieveRequest)(nil),       // 15: ufj.v1.RetrieveRequest
-	(*Ping)(nil),                  // 16: ufj.v1.Ping
-	(*ServerMessage)(nil),         // 17: ufj.v1.ServerMessage
-	(*Welcome)(nil),               // 18: ufj.v1.Welcome
-	(*JoinRejected)(nil),          // 19: ufj.v1.JoinRejected
-	(*PlayerInfo)(nil),            // 20: ufj.v1.PlayerInfo
-	(*PlayerState)(nil),           // 21: ufj.v1.PlayerState
-	(*WorldSnapshot)(nil),         // 22: ufj.v1.WorldSnapshot
-	(*FishingState)(nil),          // 23: ufj.v1.FishingState
-	(*CastRejected)(nil),          // 24: ufj.v1.CastRejected
-	(*BiteSignal)(nil),            // 25: ufj.v1.BiteSignal
-	(*SurfaceSign)(nil),           // 26: ufj.v1.SurfaceSign
-	(*FishingResult)(nil),         // 27: ufj.v1.FishingResult
-	(*CatchNews)(nil),             // 28: ufj.v1.CatchNews
-	(*WorldClock)(nil),            // 29: ufj.v1.WorldClock
-	(*WeatherState)(nil),          // 30: ufj.v1.WeatherState
-	(*WeatherChanged)(nil),        // 31: ufj.v1.WeatherChanged
-	(*PlayerJoined)(nil),          // 32: ufj.v1.PlayerJoined
-	(*PlayerLeft)(nil),            // 33: ufj.v1.PlayerLeft
-	(*Pong)(nil),                  // 34: ufj.v1.Pong
+	(FishingMethod)(0),            // 1: ufj.v1.FishingMethod
+	(FishingPhase)(0),             // 2: ufj.v1.FishingPhase
+	(WeatherKind)(0),              // 3: ufj.v1.WeatherKind
+	(JoinRejected_Reason)(0),      // 4: ufj.v1.JoinRejected.Reason
+	(CastRejected_Reason)(0),      // 5: ufj.v1.CastRejected.Reason
+	(SurfaceSign_Kind)(0),         // 6: ufj.v1.SurfaceSign.Kind
+	(FishingResult_Outcome)(0),    // 7: ufj.v1.FishingResult.Outcome
+	(FishingResult_BreakCause)(0), // 8: ufj.v1.FishingResult.BreakCause
+	(*ClientMessage)(nil),         // 9: ufj.v1.ClientMessage
+	(*JoinSession)(nil),           // 10: ufj.v1.JoinSession
+	(*PlayerMove)(nil),            // 11: ufj.v1.PlayerMove
+	(*LeaveSession)(nil),          // 12: ufj.v1.LeaveSession
+	(*CastRequest)(nil),           // 13: ufj.v1.CastRequest
+	(*StrikeRequest)(nil),         // 14: ufj.v1.StrikeRequest
+	(*ReelInput)(nil),             // 15: ufj.v1.ReelInput
+	(*RetrieveRequest)(nil),       // 16: ufj.v1.RetrieveRequest
+	(*Ping)(nil),                  // 17: ufj.v1.Ping
+	(*ServerMessage)(nil),         // 18: ufj.v1.ServerMessage
+	(*Welcome)(nil),               // 19: ufj.v1.Welcome
+	(*JoinRejected)(nil),          // 20: ufj.v1.JoinRejected
+	(*PlayerInfo)(nil),            // 21: ufj.v1.PlayerInfo
+	(*PlayerState)(nil),           // 22: ufj.v1.PlayerState
+	(*WorldSnapshot)(nil),         // 23: ufj.v1.WorldSnapshot
+	(*FishingState)(nil),          // 24: ufj.v1.FishingState
+	(*CastRejected)(nil),          // 25: ufj.v1.CastRejected
+	(*BiteSignal)(nil),            // 26: ufj.v1.BiteSignal
+	(*SurfaceSign)(nil),           // 27: ufj.v1.SurfaceSign
+	(*FishingResult)(nil),         // 28: ufj.v1.FishingResult
+	(*CatchNews)(nil),             // 29: ufj.v1.CatchNews
+	(*WorldClock)(nil),            // 30: ufj.v1.WorldClock
+	(*WeatherState)(nil),          // 31: ufj.v1.WeatherState
+	(*WeatherChanged)(nil),        // 32: ufj.v1.WeatherChanged
+	(*PlayerJoined)(nil),          // 33: ufj.v1.PlayerJoined
+	(*PlayerLeft)(nil),            // 34: ufj.v1.PlayerLeft
+	(*Pong)(nil),                  // 35: ufj.v1.Pong
 }
 var file_ufj_v1_game_proto_depIdxs = []int32{
-	9,  // 0: ufj.v1.ClientMessage.join_session:type_name -> ufj.v1.JoinSession
-	10, // 1: ufj.v1.ClientMessage.player_move:type_name -> ufj.v1.PlayerMove
-	11, // 2: ufj.v1.ClientMessage.leave_session:type_name -> ufj.v1.LeaveSession
-	16, // 3: ufj.v1.ClientMessage.ping:type_name -> ufj.v1.Ping
-	12, // 4: ufj.v1.ClientMessage.cast_request:type_name -> ufj.v1.CastRequest
-	13, // 5: ufj.v1.ClientMessage.strike_request:type_name -> ufj.v1.StrikeRequest
-	14, // 6: ufj.v1.ClientMessage.reel_input:type_name -> ufj.v1.ReelInput
-	15, // 7: ufj.v1.ClientMessage.retrieve_request:type_name -> ufj.v1.RetrieveRequest
-	18, // 8: ufj.v1.ServerMessage.welcome:type_name -> ufj.v1.Welcome
-	19, // 9: ufj.v1.ServerMessage.join_rejected:type_name -> ufj.v1.JoinRejected
-	22, // 10: ufj.v1.ServerMessage.snapshot:type_name -> ufj.v1.WorldSnapshot
-	32, // 11: ufj.v1.ServerMessage.player_joined:type_name -> ufj.v1.PlayerJoined
-	33, // 12: ufj.v1.ServerMessage.player_left:type_name -> ufj.v1.PlayerLeft
-	34, // 13: ufj.v1.ServerMessage.pong:type_name -> ufj.v1.Pong
-	24, // 14: ufj.v1.ServerMessage.cast_rejected:type_name -> ufj.v1.CastRejected
-	25, // 15: ufj.v1.ServerMessage.bite_signal:type_name -> ufj.v1.BiteSignal
-	27, // 16: ufj.v1.ServerMessage.fishing_result:type_name -> ufj.v1.FishingResult
-	26, // 17: ufj.v1.ServerMessage.surface_sign:type_name -> ufj.v1.SurfaceSign
-	28, // 18: ufj.v1.ServerMessage.catch_news:type_name -> ufj.v1.CatchNews
-	29, // 19: ufj.v1.ServerMessage.world_clock:type_name -> ufj.v1.WorldClock
-	31, // 20: ufj.v1.ServerMessage.weather_changed:type_name -> ufj.v1.WeatherChanged
-	21, // 21: ufj.v1.Welcome.self:type_name -> ufj.v1.PlayerState
-	20, // 22: ufj.v1.Welcome.players:type_name -> ufj.v1.PlayerInfo
-	29, // 23: ufj.v1.Welcome.world_clock:type_name -> ufj.v1.WorldClock
-	30, // 24: ufj.v1.Welcome.weather:type_name -> ufj.v1.WeatherState
-	3,  // 25: ufj.v1.JoinRejected.reason:type_name -> ufj.v1.JoinRejected.Reason
-	21, // 26: ufj.v1.WorldSnapshot.players:type_name -> ufj.v1.PlayerState
-	23, // 27: ufj.v1.WorldSnapshot.fishing:type_name -> ufj.v1.FishingState
-	1,  // 28: ufj.v1.FishingState.phase:type_name -> ufj.v1.FishingPhase
-	4,  // 29: ufj.v1.CastRejected.reason:type_name -> ufj.v1.CastRejected.Reason
-	5,  // 30: ufj.v1.SurfaceSign.kind:type_name -> ufj.v1.SurfaceSign.Kind
-	6,  // 31: ufj.v1.FishingResult.outcome:type_name -> ufj.v1.FishingResult.Outcome
-	7,  // 32: ufj.v1.FishingResult.break_cause:type_name -> ufj.v1.FishingResult.BreakCause
-	2,  // 33: ufj.v1.WeatherState.kind:type_name -> ufj.v1.WeatherKind
-	2,  // 34: ufj.v1.WeatherState.from_kind:type_name -> ufj.v1.WeatherKind
-	30, // 35: ufj.v1.WeatherChanged.state:type_name -> ufj.v1.WeatherState
-	20, // 36: ufj.v1.PlayerJoined.player:type_name -> ufj.v1.PlayerInfo
-	21, // 37: ufj.v1.PlayerJoined.state:type_name -> ufj.v1.PlayerState
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	10, // 0: ufj.v1.ClientMessage.join_session:type_name -> ufj.v1.JoinSession
+	11, // 1: ufj.v1.ClientMessage.player_move:type_name -> ufj.v1.PlayerMove
+	12, // 2: ufj.v1.ClientMessage.leave_session:type_name -> ufj.v1.LeaveSession
+	17, // 3: ufj.v1.ClientMessage.ping:type_name -> ufj.v1.Ping
+	13, // 4: ufj.v1.ClientMessage.cast_request:type_name -> ufj.v1.CastRequest
+	14, // 5: ufj.v1.ClientMessage.strike_request:type_name -> ufj.v1.StrikeRequest
+	15, // 6: ufj.v1.ClientMessage.reel_input:type_name -> ufj.v1.ReelInput
+	16, // 7: ufj.v1.ClientMessage.retrieve_request:type_name -> ufj.v1.RetrieveRequest
+	1,  // 8: ufj.v1.CastRequest.method:type_name -> ufj.v1.FishingMethod
+	19, // 9: ufj.v1.ServerMessage.welcome:type_name -> ufj.v1.Welcome
+	20, // 10: ufj.v1.ServerMessage.join_rejected:type_name -> ufj.v1.JoinRejected
+	23, // 11: ufj.v1.ServerMessage.snapshot:type_name -> ufj.v1.WorldSnapshot
+	33, // 12: ufj.v1.ServerMessage.player_joined:type_name -> ufj.v1.PlayerJoined
+	34, // 13: ufj.v1.ServerMessage.player_left:type_name -> ufj.v1.PlayerLeft
+	35, // 14: ufj.v1.ServerMessage.pong:type_name -> ufj.v1.Pong
+	25, // 15: ufj.v1.ServerMessage.cast_rejected:type_name -> ufj.v1.CastRejected
+	26, // 16: ufj.v1.ServerMessage.bite_signal:type_name -> ufj.v1.BiteSignal
+	28, // 17: ufj.v1.ServerMessage.fishing_result:type_name -> ufj.v1.FishingResult
+	27, // 18: ufj.v1.ServerMessage.surface_sign:type_name -> ufj.v1.SurfaceSign
+	29, // 19: ufj.v1.ServerMessage.catch_news:type_name -> ufj.v1.CatchNews
+	30, // 20: ufj.v1.ServerMessage.world_clock:type_name -> ufj.v1.WorldClock
+	32, // 21: ufj.v1.ServerMessage.weather_changed:type_name -> ufj.v1.WeatherChanged
+	22, // 22: ufj.v1.Welcome.self:type_name -> ufj.v1.PlayerState
+	21, // 23: ufj.v1.Welcome.players:type_name -> ufj.v1.PlayerInfo
+	30, // 24: ufj.v1.Welcome.world_clock:type_name -> ufj.v1.WorldClock
+	31, // 25: ufj.v1.Welcome.weather:type_name -> ufj.v1.WeatherState
+	4,  // 26: ufj.v1.JoinRejected.reason:type_name -> ufj.v1.JoinRejected.Reason
+	22, // 27: ufj.v1.WorldSnapshot.players:type_name -> ufj.v1.PlayerState
+	24, // 28: ufj.v1.WorldSnapshot.fishing:type_name -> ufj.v1.FishingState
+	2,  // 29: ufj.v1.FishingState.phase:type_name -> ufj.v1.FishingPhase
+	1,  // 30: ufj.v1.FishingState.method:type_name -> ufj.v1.FishingMethod
+	5,  // 31: ufj.v1.CastRejected.reason:type_name -> ufj.v1.CastRejected.Reason
+	6,  // 32: ufj.v1.SurfaceSign.kind:type_name -> ufj.v1.SurfaceSign.Kind
+	7,  // 33: ufj.v1.FishingResult.outcome:type_name -> ufj.v1.FishingResult.Outcome
+	8,  // 34: ufj.v1.FishingResult.break_cause:type_name -> ufj.v1.FishingResult.BreakCause
+	3,  // 35: ufj.v1.WeatherState.kind:type_name -> ufj.v1.WeatherKind
+	3,  // 36: ufj.v1.WeatherState.from_kind:type_name -> ufj.v1.WeatherKind
+	31, // 37: ufj.v1.WeatherChanged.state:type_name -> ufj.v1.WeatherState
+	21, // 38: ufj.v1.PlayerJoined.player:type_name -> ufj.v1.PlayerInfo
+	22, // 39: ufj.v1.PlayerJoined.state:type_name -> ufj.v1.PlayerState
+	40, // [40:40] is the sub-list for method output_type
+	40, // [40:40] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_ufj_v1_game_proto_init() }
@@ -3146,7 +3247,7 @@ func file_ufj_v1_game_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_ufj_v1_game_proto_rawDesc), len(file_ufj_v1_game_proto_rawDesc)),
-			NumEnums:      8,
+			NumEnums:      9,
 			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   0,

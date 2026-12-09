@@ -19,7 +19,12 @@
     },
     "./movement-vectors": "./testdata/movement-vectors.json",
     "./fishing": "./data/fishing.json",
-    "./fight-vectors": "./testdata/fight-vectors.json"
+    "./fight-vectors": "./testdata/fight-vectors.json",
+    "./bell": {
+      "types": "./bell.d.mts",
+      "default": "./bell.mjs"
+    },
+    "./bottom-tip-vectors": "./testdata/bottom-tip-vectors.json"
   },
   "scripts": {
     "validate": "node check.mjs",

@@ -44,6 +44,52 @@ describe('SkyLighting light under cloud (design phase-6-readability 2.3, review)
     }
   });
 
+  it('keeps the twilight at least as light as the night of the same weather, the cloud deck lit, and no jumps (seed-4 held-out set, review)', () => {
+    // As in play: an environment is in, so the fill is not boosted as it is before the first probe.
+    const readyEngine = new NullEngine();
+    const readyScene = new Scene(readyEngine);
+    const readySky = new SkyLighting(readyScene, new DirectionalLight('k', new Vector3(0, -1, 0), readyScene), new HemisphericLight('f', new Vector3(0, 1, 0), readyScene), new SkyDome(readyScene), {
+      probeSize: 16,
+      refreshS: 30,
+      onProblem: () => {},
+    });
+    readyScene.environmentTexture = { sphericalPolynomial: null, dispose: () => {} } as never;
+    expect(readySky.environmentReady).toBe(true);
+    // 'half' is half-way from a clear sky to overcast (cover 0.5), as during a weather change.
+    const at = (f: number, w: WeatherId | 'half') => {
+      const kind = w === 'half' ? 'overcast' : w;
+      const amount = w === 'rain' ? 0.7 : 0;
+      readySky.setTime(f);
+      readySky.setWeather(weatherMix({ kind, intensity: amount, sinceTick: 0, blendTicks: w === 'half' ? 100 : 0, fromKind: w === 'half' ? 'clear' : kind, fromIntensity: amount }, w === 'half' ? 50 : 0));
+      readySky.update(1 / 60);
+      const l = readySky.look;
+      return { weather: l.illuminanceWeather, cloud: l.cloudRadiance, night: l.night, elevation: l.sunElevationDeg };
+    };
+    const fine = Array.from({ length: 4000 }, (_, i) => i / 4000);
+    try {
+      for (const w of ['clear', 'overcast', 'rain', 'half'] as const) {
+        const looks = fine.map((f) => ({ f, ...at(f, w) }));
+        const darkestNight = Math.min(...looks.filter((l) => l.night >= 1).map((l) => l.weather));
+        // Before: under cloud no light at all around sunrise (horizontal illuminance 0.000 at −0.4°),
+        // and a clear twilight about half the moonlit night.
+        for (const l of looks) expect(l.weather, `${w} at ${l.f} (${l.elevation.toFixed(1)}°)`).toBeGreaterThanOrEqual(darkestNight * 0.999);
+        // Under cloud the diffuse light is the deck's, so the deck the water mirrors is lit whenever the
+        // sun is up (review: the first fix put the missing light in the fill and left the deck dark).
+        if (w !== 'clear') for (const l of looks.filter((x) => x.elevation > 0)) expect(l.cloud, `${w} deck at ${l.f}`).toBeGreaterThan(0);
+        // No step: 4000 samples a day are 0.6 s of a 40-minute day apart.
+        for (let i = 1; i < looks.length; i++) {
+          const a = looks[i - 1]!, b = looks[i]!;
+          expect(Math.abs(b.weather - a.weather), `${w} light step at ${b.f}`).toBeLessThan(0.02 * Math.max(a.weather, b.weather) + 1e-3);
+          expect(Math.abs(b.cloud - a.cloud), `${w} deck step at ${b.f}`).toBeLessThan(0.02 * Math.max(a.cloud, b.cloud, a.weather) + 1e-3);
+        }
+      }
+    } finally {
+      readySky.dispose();
+      readyScene.dispose();
+      readyEngine.dispose();
+    }
+  });
+
   it('never lowers the exposure for bad weather: the adaptation is at least 1', () => {
     for (const f of FRACS) for (const w of ['clear', 'overcast', 'rain'] as const) expect(lookAt(f, w).adaptation, `${w} at ${f}`).toBeGreaterThanOrEqual(1);
   });

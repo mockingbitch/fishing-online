@@ -151,6 +151,22 @@ func TestFishingFilesRejectInvalid(t *testing.T) {
 		{"species", "zero drift time", `"driftS": 2.4`, `"driftS": 0`, "bite.driftS"},
 		{"species", "missing window delay", `"runDistM": 0.8,
         "windowDelayS": 0.4`, `"runDistM": 0.8`, "bite.windowDelayS"},
+		{"species", "bad bottom bite kind", `"kind": "tap"`, `"kind": "wobble"`, "bottomBite.kind"},
+		{"species", "bottom key of another kind", `"releaseKickM": 0.01`, `"releaseKickM": 0.01, "knockS": 0.3`, `unknown key "knockS"`},
+		{"species", "missing bottom key", `"runDepthM": 0.22,`, ``, "bottomBite.runDepthM"},
+		{"species", "fractional tap count", `"taps": [
+          3,`, `"taps": [
+          2.5,`, "bottomBite.taps"},
+		{"species", "negative release kick", `"releaseKickM": 0.01`, `"releaseKickM": -0.01`, "bottomBite.releaseKickM"},
+		{"species", "bottom window longer than the float", `"takeHoldS": 0.5,
+        "releaseS"`, `"takeHoldS": 0.6,
+        "releaseS"`, "they must match within 0.05 s"},
+		{"species", "pull window opening after the take", `"windowDelayS": 0.4,
+        "releaseS"`, `"windowDelayS": 2.4,
+        "releaseS"`, "the strike window would open after the take has ended"},
+		{"species", "bottom bite not an object", `"bottomBite": {
+        "kind": "tap"`, `"bottomBite": 1, "x": {
+        "kind": "tap"`, "bottomBite: must be an object"},
 		{"species", "empty list", `"species": [`, `"species": [], "x": [`, "at least 1"},
 		{"species", "not json", species, `{`, "decode"},
 		{"species", "trailing", species, species + `{}`, "trailing"},
@@ -197,6 +213,13 @@ func TestFishingFilesRejectInvalid(t *testing.T) {
     "tellMult": 0.3`, `"slackDecay": 2`, "fight.tellMult"},
 		{"fishing", "unknown fight key", `"slackDecay": 2,`, `"slackDecay": 2, "slackDecai": 2,`, `unknown key "slackDecai"`},
 		{"fishing", "unknown section", `"cast": {`, `"casting": {}, "cast": {`, `unknown key "casting"`},
+		{"fishing", "missing methods", `"methods": {`, `"methodz": {`, "fishing.methods: must be an object"},
+		{"fishing", "methods without float", `"float": {
+      "nameVi": "Câu phao"
+    },`, ``, "methods.float: is required"},
+		{"fishing", "unknown method", `"float": {`, `"spinning": {"nameVi": "x"}, "float": {`, `unknown key "spinning"`},
+		{"fishing", "zero tip deflection", `"maxTipDeflectM": 0.3`, `"maxTipDeflectM": 0`, "methods.bottom.maxTipDeflectM"},
+		{"fishing", "method without a name", `"nameVi": "Câu phao"`, `"nameVi": ""`, "methods.float.nameVi"},
 	}
 	for _, c := range cases {
 		t.Run(c.file+"/"+c.name, func(t *testing.T) {
@@ -375,6 +398,10 @@ func TestSpeciesFileRejectsInvalid(t *testing.T) {
 		b := bite(speciesOf(t, root, "common_carp"))
 		b["windowDelayS"] = b["liftS"].(float64) + b["holdS"].(float64) + b["runS"].(float64) - 0.01
 		b["runTilt"] = 1.0
+		// The float window is now 0.01 s, which the rod tip signal of the
+		// same species would have to match (rule 6); species.json on its own
+		// does not require a bottomBite.
+		delete(speciesOf(t, root, "common_carp"), "bottomBite")
 		d := bite(speciesOf(t, root, "grass_carp"))
 		d["twitchTilt"] = 0.0
 		d["sinkStartDepthM"] = 0.0
@@ -484,5 +511,149 @@ func TestZonesRejectUnknownKeys(t *testing.T) {
 	}
 	if _, err := ParseZones([]byte(edit(t, "zones.json", func(map[string]any) {}))); err != nil {
 		t.Fatalf("the real zones.json, re-encoded, is rejected: %v", err)
+	}
+}
+
+func TestLoadRealBottomData(t *testing.T) {
+	data, err := Load(realDataDir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := data.Fishing.Methods; len(got) != 2 || got[MethodFloat].NameVi == "" || got[MethodBottom].MaxTipDeflectM != 0.3 {
+		t.Errorf("fishing.methods decoded wrong: %+v", got)
+	}
+	want := map[string]BottomKind{"tilapia": BottomTap, "common_carp": BottomPull, "grass_carp": BottomDropback}
+	for id, kind := range want {
+		sp := data.SpeciesByID(id)
+		if sp.BottomBite == nil || sp.BottomBite.Kind != kind {
+			t.Fatalf("%s.bottomBite = %+v, want kind %s", id, sp.BottomBite, kind)
+		}
+		// Rule 6, on the shipped data: the same window as the float.
+		if d := math.Abs(sp.BottomBite.WindowS() - sp.Bite.WindowS()); d > 1e-9 {
+			t.Errorf("%s: bottom window %g, float window %g", id, sp.BottomBite.WindowS(), sp.Bite.WindowS())
+		}
+		if err := sp.BottomBite.CheckBottomTicks(30, data.Fishing.SettleS); err != nil {
+			t.Errorf("%s: %v", id, err)
+		}
+	}
+	carp := data.SpeciesByID("common_carp").BottomBite
+	if carp.Knocks != [2]float64{1, 2} || carp.PullDepthM != 0.12 || carp.RunDepthM != 0.22 || carp.WindowDelayS != 0.4 || carp.ReleaseS != 0.15 {
+		t.Errorf("common_carp bottomBite decoded wrong: %+v", carp)
+	}
+}
+
+func TestCheckBottomTicks(t *testing.T) {
+	tap := BottomBite{Kind: BottomTap, TapDownS: 0.1, TapUpS: 0.1, GapS: [2]float64{0.2, 0.45}, TakeRampS: 0.1, TakeHoldS: 0.5, ReleaseS: 0.1}
+	pull := BottomBite{Kind: BottomPull, KnockS: 0.3, KnockGapS: [2]float64{0.8, 1.5}, PullS: 1.2, HoldS: 0.6, RunS: 0.6, ReleaseS: 0.15}
+	drop := BottomBite{Kind: BottomDropback, TwitchS: 0.3, PauseS: [2]float64{0.6, 1}, RiseS: 0.1, SlackS: 0.5, PullS: 1.2, HoldS: 0.6, ReleaseS: 0.15}
+	cases := []struct {
+		name    string
+		b       BottomBite
+		tickHz  int
+		settleS float64
+		wantErr string
+	}{
+		{"tap at 30 Hz", tap, 30, 0.4, ""},
+		{"pull at 30 Hz", pull, 30, 0.4, ""},
+		{"dropback at 30 Hz", drop, 30, 0.4, ""},
+		{"tap at 20 Hz: 0.1 s is two ticks", tap, 20, 0.4, "tapDownS: 0.1 s is shorter than 3 ticks at 20 Hz"},
+		{"knock half too short", func() BottomBite { b := pull; b.KnockS = 0.18; return b }(), 30, 0.4, "knockS/2"},
+		{"pause too short", func() BottomBite { b := drop; b.PauseS = [2]float64{0.05, 1}; return b }(), 30, 0.4, "pauseS[0]"},
+		{"settle too short", tap, 30, 0.05, "fishing.bite.settleS"},
+		{"no tick rate", tap, 0, 0.4, "tick rate 0"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := c.b.CheckBottomTicks(c.tickHz, c.settleS)
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("err = %v, want it to mention %q", err, c.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadBottomCrossChecks(t *testing.T) {
+	zone := strings.Replace(validZones, `"maxPlayers":2,`, `"maxPlayers":2,`+strings.Replace(zoneFishingFields, `"methods":["float"]`, `"methods":["float","bottom"]`, 1), 1)
+	// edit changes one decoded data file.
+	edit := func(name string, change func(root map[string]any)) func(t *testing.T, dir string) {
+		return func(t *testing.T, dir string) {
+			var root map[string]any
+			if err := json.Unmarshal([]byte(readReal(t, name)), &root); err != nil {
+				t.Fatal(err)
+			}
+			change(root)
+			out, err := json.Marshal(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), out, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	species := func(root map[string]any, id string) map[string]any {
+		for _, s := range root["species"].([]any) {
+			if sp := s.(map[string]any); sp["id"] == id {
+				return sp
+			}
+		}
+		panic(id)
+	}
+	cases := []struct {
+		name    string
+		change  func(t *testing.T, dir string)
+		wantErr string
+	}{
+		{"species of a bottom zone without bottomBite", edit("species.json", func(root map[string]any) {
+			delete(species(root, "tilapia"), "bottomBite")
+		}), "species.tilapia.bottomBite: is required, zone z1 offers bottom fishing"},
+		{"zone method not described", edit("fishing.json", func(root map[string]any) {
+			delete(root["methods"].(map[string]any), "bottom")
+		}), `zones.z1.methods: "bottom" is not described in fishing.methods`},
+		{"tip beyond the bound", edit("species.json", func(root map[string]any) {
+			species(root, "common_carp")["bottomBite"].(map[string]any)["runDepthM"] = 0.35
+		}), "species.common_carp.bottomBite.runDepthM: 0.35 m exceeds fishing.methods.bottom.maxTipDeflectM"},
+		{"two species with the same rod tip signal", edit("species.json", func(root map[string]any) {
+			species(root, "grass_carp")["bottomBite"] = species(root, "common_carp")["bottomBite"]
+		}), "own rod tip signal"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			copyRealFishingFiles(t, dir)
+			if err := os.WriteFile(filepath.Join(dir, "zones.json"), []byte(zone), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(dir); err != nil {
+				t.Fatalf("baseline rejected: %v", err)
+			}
+			c.change(t, dir)
+			_, err := Load(dir)
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("err = %v, want it to mention %q", err, c.wantErr)
+			}
+		})
+	}
+
+	// A species without bottomBite is fine in a float-only zone.
+	dir := t.TempDir()
+	copyRealFishingFiles(t, dir)
+	edit("species.json", func(root map[string]any) { delete(species(root, "tilapia"), "bottomBite") })(t, dir)
+	floatOnly := strings.Replace(validZones, `"maxPlayers":2,`, `"maxPlayers":2,`+zoneFishingFields, 1)
+	if err := os.WriteFile(filepath.Join(dir, "zones.json"), []byte(floatOnly), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := Load(dir)
+	if err != nil {
+		t.Fatalf("float-only zone with a species without bottomBite rejected: %v", err)
+	}
+	if data.SpeciesByID("tilapia").BottomBite != nil {
+		t.Error("tilapia has a bottomBite after it was removed")
 	}
 }

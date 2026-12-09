@@ -22,8 +22,9 @@ export default defineConfig({
     },
   },
   build: {
-    // The start-up chunk (Babylon core with PBR, shadows and post-processing, React, protobuf)
-    // is ~1.9 MB minified (~500 kB gzip). Warn only if it grows past that.
+    // The game chunk (GameCanvas: Babylon core with PBR, shadows and post-processing) is ~1.65 MB
+    // minified (~450 kB gzip); the entry chunk (React, protobuf, login, HUD) ~335 kB. The game chunk
+    // is loaded lazily and prefetched by App. Warn if any chunk grows past 2000 kB.
     chunkSizeWarningLimit: 2000,
   },
   test: {

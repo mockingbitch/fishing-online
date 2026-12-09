@@ -1,7 +1,7 @@
 // Phase 6 contrast measurement (design docs/design/phase-6-readability.md section 3,
 // docs/design/phase-6-day-night-weather.md section 9; spec docs/content/world/day-night-weather.md section 7, v2.2).
 //
-//   node scripts/contrast-shots.mjs <output-dir> [--quality=low,high] [--base=http://localhost:5173/] [--objects=float,bite,dimples,bubbles,swirl,shadow]
+//   node scripts/contrast-shots.mjs <output-dir> [--quality=low,high] [--base=http://localhost:5173/] [--objects=float,bite,dimples,bubbles,swirl,shadow,tip,tipbite]
 //        [--conditions=day/clear,night/rain]   only these calibration conditions (day/clear is always kept)
 //        [--dayfracs=0.05,0.12] [--weathers=clear,overcast,rain:0.4]   these times and weathers instead of the calibration set
 //        [--seed=N]   held-out set drawn from seed N (8 times of day, 2 weathers; see heldOutSet below)
@@ -22,11 +22,20 @@
 //   C      = mean over the ROI of |Y_with - Y_without|  /  max(mean over the ROI of Y_without, BG_FLOOR)
 //            (per-pixel absolute difference, so the light and dark halves of a normal-mapped
 //            ripple do not cancel; Weber-like, against the water behind the object).
-//   GATE (spec v2.3 section 7, user decision 2026-12-04 "realistic, change the measure", `assumed`):
-//            p95 = 95th percentile over the ROI of |L*_with - L*_without| (CIELAB of the displayed sRGB),
-//            PASS when p95 - noiseP95 >= 3, FAIL when p95 + noiseP95 < 3, otherwise UNVERIFIED; noiseP95
-//            is the same percentile between the noise pair. Gated: float, bite, dimples, bubbles, swirl at
-//            every time and weather; the fish's shadow only while sky.night is 0 (reported at night).
+//   GATE (spec v2.4 section 7, user decision 2026-12-08, `assumed`):
+//            n3 = number of ROI pixels with |L*_with - L*_without| >= 3 (CIELAB of the displayed sRGB),
+//            PASS when n3 - noiseN3 >= 20, FAIL when n3 + noiseN3 < 20, otherwise UNVERIFIED; noiseN3 is
+//            the same count between the noise pair. A pixel count does not depend on the ROI's size, so a
+//            ROI sized for the night halo does not dilute a small object (the p95 gate of v2.3 did: the
+//            first full run, 2026-12-08, had inset rows with 149-684 such pixels and p95 = 0).
+//            Gated: float in the inset (the float-zoom camera, PLAN.md 2.3), the bite in the inset and in
+//            the main view (the inset can be turned off), dimples, bubbles, swirl at every time and
+//            weather; the fish's shadow except in the dark: at full night (sky.night >= 1) or on water
+//            darker than BG_FLOOR (user decision 2026-12-09: a fish back cannot show on near-black water,
+//            as at dusk under cloud; daylight rows stay gated). The float at rest in the main view (25 m,
+//            4-24 px at 720p even by day) and the shadow in the dark are reported only. p95 of |dL*| is reported too. A gated row with
+//            20-40 such pixels is flagged "near the floor": two runs of the same code differ by up to
+//            2x there (fish and sign positions are drawn anew), which the noise pair does not see.
 //   ratio  = C(condition) / C(day, clear), same object, same preset, same ROI: reported, NOT gated since v2.3
 //            (it was: one-sided ratio >= 0.8, spec v2.2). Rows above 2 are listed.
 //   noise  = noiseC: C between two frames that should be identical (see report.method.noise). The ratio's
@@ -47,16 +56,23 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
+import { findChrome } from './lib/chrome.mjs';
 import { loginIfAsked } from './lib/account.mjs';
 
 const BG_FLOOR = 0.016;
 const BG_FLOOR_REASON =
   'sRGB code 34/255: one 8-bit step changes Y by 5 % there (dY/Y = 2.4/(255(V+0.055))); below it quantisation dominates the Weber denominator. Fixed before measuring.';
 const PASS_MIN = 0.8;
-/** Gate (spec v2.3 section 7, `assumed`): p95 of |dL*| in the ROI between the pair, at least this. */
-const P95_MIN = 3;
-/** Objects gated at every time and weather; the fish's shadow is gated only while sky.night is 0. */
-const GATED_OBJECTS = new Set(['float', 'bite', 'dimples', 'bubbles', 'swirl']);
+/** Gate (spec v2.4 section 7, `assumed`): a pixel counts as changed when |dL*| between the pair is at least this. */
+const DL_MIN = 3;
+/** Gate (spec v2.4 section 7, `assumed`): at least this many changed pixels in the ROI (720p), minus the noise pair's count. */
+const PIXELS_MIN = 20;
+/** p95 of |dL*| in the ROI: the v2.3 gate, now reported only. */
+const P95_REPORT = 3;
+/** Object/view pairs gated at every time and weather; the fish's shadow is gated except in the dark (shadowExempt). */
+const GATED = new Set(['float/inset', 'bite/inset', 'bite/main', 'dimples/main', 'bubbles/main', 'swirl/main']);
+/** Gated rows with fewer changed pixels than this are flagged near the floor (run-to-run spread, review 2026-12-08). */
+const NEAR_FLOOR = 40;
 /** noiseC above this share of C makes a row UNVERIFIED (design phase-6-readability.md section 2.8). */
 const NOISE_MAX_SHARE = 0.1;
 /** Rows above this ratio are listed (night is allowed to read better than noon; not gated). */
@@ -73,6 +89,12 @@ const SEEN_DIRECT = [
   // held-out seed 1 (looked at 2026-12-04)
   0.1909, 0.2475, 0.2811, 0.4037, 0.4258, 0.4888, 0.5274, 0.9811,
 ];
+/** Held-out seed 4 (looked at 2026-12-08; it found the twilight hole under cloud at 0.0585). Excluded from seed 5 on. */
+const SEEN_SEED4 = [0.0585, 0.184, 0.2443, 0.3905, 0.4434, 0.5013, 0.7295, 0.7747];
+/** Held-out seed 5 (looked at 2026-12-08; it found the shadow failing on rainy days at High). Excluded from seed 6 on. */
+const SEEN_SEED5 = [0.0305, 0.1291, 0.2681, 0.3368, 0.5494, 0.7647, 0.8482, 0.8741];
+/** Held-out seed 6 (looked at 2026-12-09; it found the dark fish back as bright as dull morning water). Excluded from seed 7 on. */
+const SEEN_SEED6 = [0.1041, 0.1484, 0.4712, 0.4844, 0.578, 0.6081, 0.9795, 0.9998];
 /**
  * The sun's path is symmetric about noon (sunrise 0.06, sunset 0.62 of the day, skyConfig.sun), so
  * 0.68 - t (mod 1) has the same sun height as t: those mirror images count as seen too.
@@ -120,14 +142,23 @@ const circular = (a, b) => {
  * Held-out set of a seed: 8 times of day, uniform over the day, each at least HELD_OUT_GAP from every
  * seen time (and its mirror image) and HELD_OUT_SPACING from each other, and 2 of the 3 weathers (rain at an intensity drawn in 0.2-1).
  */
+/** The fish's shadow is not gated in the dark: full night, or the water around it darker than BG_FLOOR (user decision 2026-12-09). */
+function shadowExempt(row) {
+  return row.sky?.night >= 1 || row.bgY < BG_FLOOR;
+}
+
 function heldOutSet(seed) {
   const random = rng(seed);
   // From seed 3 on (attempt 3, 2026-12-04): nothing is tuned per hour any more (the readability curves
   // are gone and the gate is absolute), so only the calibration times and their mirror images are
   // excluded, within 0.01; the weathers are overcast and rain (random intensity), the clear sky being
   // what the calibration covers best. Seeds 1-2 keep the older, stricter rule so they stay reproducible.
+  // From seed 5 on (after the twilight fix, 2026-12-08) the times of seed 4 and their mirrors are excluded too;
+  // from seed 6 on (after the glint-under-cloud fix, 2026-12-09) those of seed 5 as well; from seed 7 on
+  // (after the black fish back, 2026-12-09) those of seed 6.
   const v3 = seed >= 3;
-  const seen = v3 ? CALIB_DAYFRACS.flatMap((t) => [t, (((SUN_MIRROR - t) % 1) + 1) % 1]) : SEEN_DAYFRACS;
+  const looked = seed >= 7 ? [...CALIB_DAYFRACS, ...SEEN_SEED4, ...SEEN_SEED5, ...SEEN_SEED6] : seed >= 6 ? [...CALIB_DAYFRACS, ...SEEN_SEED4, ...SEEN_SEED5] : seed >= 5 ? [...CALIB_DAYFRACS, ...SEEN_SEED4] : CALIB_DAYFRACS;
+  const seen = v3 ? looked.flatMap((t) => [t, (((SUN_MIRROR - t) % 1) + 1) % 1]) : SEEN_DAYFRACS;
   const gap = v3 ? 0.01 : HELD_OUT_GAP;
   const dayFracs = [];
   // Every free time on a 0.0001 grid, in an order fixed by the seed; taken greedily while it keeps the spacing.
@@ -149,7 +180,7 @@ function heldOutSet(seed) {
   if (v3) {
     dayFracs.sort((a, b) => a - b);
     const rainAt3 = Math.round((0.2 + 0.8 * random()) * 20) / 20;
-    return { dayFracs, weathers: ['overcast', `rain:${rainAt3}`], rule: 'v3: calibration times and mirrors excluded within 0.01' };
+    return { dayFracs, weathers: ['overcast', `rain:${rainAt3}`], rule: seed >= 7 ? 'v7: calibration and seed-4 to seed-6 times and mirrors excluded within 0.01' : seed >= 6 ? 'v6: calibration, seed-4 and seed-5 times and mirrors excluded within 0.01' : seed >= 5 ? 'v5: calibration and seed-4 times and mirrors excluded within 0.01' : 'v3: calibration times and mirrors excluded within 0.01' };
   }
   const kinds = ['clear', 'overcast', 'rain'];
   const first = kinds.splice(Math.floor(random() * 3), 1)[0];
@@ -171,7 +202,7 @@ const weathersWanted = (heldOut ? heldOut.weathers : option('weathers', 'clear,o
 const base = option('base', 'http://localhost:5173/');
 const qualities = option('quality', 'low,high').split(',');
 const objectsWanted = new Set(option('objects', 'float,bite,dimples,bubbles,swirl,shadow').split(','));
-const chromePath = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const chromePath = findChrome();
 fs.mkdirSync(path.join(outDir, 'crops'), { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -313,11 +344,11 @@ function installHelper() {
       }
       return { crops, full: wantFull ? this.c2.toDataURL('image/png') : null };
     },
-    compare(keyWith, keyWithout, roiId, floor) {
+    compare(keyWith, keyWithout, roiId, floor, dlMin) {
       const a = this.store[`${keyWith}|${roiId}`];
       const b = this.store[`${keyWithout}|${roiId}`];
       if (!a || !b) return null;
-      let dY = 0, bg = 0, dL = 0, maxDY = 0;
+      let dY = 0, bg = 0, dL = 0, maxDY = 0, n3 = 0;
       const n = a.Y.length;
       const absL = new Float32Array(n);
       for (let i = 0; i < n; i++) {
@@ -327,13 +358,14 @@ function installHelper() {
         bg += b.Y[i];
         absL[i] = Math.abs(a.L[i] - b.L[i]);
         dL += absL[i];
+        if (absL[i] >= dlMin) n3++;
       }
       absL.sort();
       const p95DL = absL[Math.min(n - 1, Math.floor(0.95 * n))];
       dY /= n;
       bg /= n;
       dL /= n;
-      return { pixels: n, meanAbsDY: dY, bgY: bg, C: dY / Math.max(bg, floor), floorUsed: bg < floor, meanAbsDL: dL, p95DL, maxDY };
+      return { pixels: n, meanAbsDY: dY, bgY: bg, C: dY / Math.max(bg, floor), floorUsed: bg < floor, meanAbsDL: dL, p95DL, n3, maxDY };
     },
     /** What the water and the lights are at this moment, for the report (and to catch a frame drawn in a different state). */
     state() {
@@ -376,7 +408,9 @@ const report = {
     luminance: 'sRGB (8-bit canvas read-back, after tone mapping) -> linear (IEC 61966-2-1) -> Y = 0.2126R + 0.7152G + 0.0722B',
     contrast: 'C = mean_ROI |Y_with - Y_without| / max(mean_ROI Y_without, BG_FLOOR)',
     ratio: 'C / C(day middle, clear), same object, preset and ROI',
-    pass: `ratio - uncertainty >= ${PASS_MIN}; fail when ratio + uncertainty < ${PASS_MIN}; otherwise, or when noiseC > ${NOISE_MAX_SHARE} C (row or reference), UNVERIFIED. uncertainty = noiseC/C_ref + ratio * noiseC_ref/C_ref`,
+    gate: `spec v2.5 section 7 (2026-12-09): n3 = ROI pixels with |dL*| >= ${DL_MIN}; PASS when n3 - noiseN3 >= ${PIXELS_MIN}, FAIL when n3 + noiseN3 < ${PIXELS_MIN}, otherwise UNVERIFIED. Gated: ${[...GATED].join(', ')}, shadow/main unless dark (sky.night >= 1 or ROI bgY < BG_FLOOR); rows under ${NEAR_FLOOR} px flagged near the floor`,
+    ratioReported: `not gated since v2.3 (was: ratio - uncertainty >= ${PASS_MIN}); uncertainty = noiseC/C_ref + ratio * noiseC_ref/C_ref`,
+    p95Reported: `p95 of |dL*| in the ROI, the v2.3 gate (>= ${P95_REPORT}), reported only`,
     seed: seedOption || null,
     heldOut,
     informational: 'mean_ROI |L*_with - L*_without| (CIELAB, white Y = 1), ratio against day-clear; not gated',
@@ -492,7 +526,7 @@ try {
     const pause = () => page.evaluate(() => window.__cs.pause());
     const resume = () => page.evaluate(() => window.__cs.resume());
     const grab = (key, rois, crops = true, full = false) => page.evaluate((k, r, c, f) => window.__cs.grab(k, r, c, f), key, rois, crops, full);
-    const compare = (a, b, roi) => page.evaluate((x, y, r, floor) => window.__cs.compare(x, y, r, floor), a, b, roi, BG_FLOOR);
+    const compare = (a, b, roi) => page.evaluate((x, y, r, floor, dlMin) => window.__cs.compare(x, y, r, floor, dlMin), a, b, roi, BG_FLOOR, DL_MIN);
     const saveCrop = (name, crop) => {
       fs.writeFileSync(path.join(outDir, 'crops', `${name}.png`), Buffer.from(crop.png.split(',')[1], 'base64'));
       return { file: `crops/${name}.png`, w: crop.w, h: crop.h, roi: crop.roi };
@@ -501,10 +535,10 @@ try {
     const FULL_AT = new Set(['day/clear', 'night/clear', 'dusk/overcast', 'day/rain', 'night/rain']);
     const results = [];
     const record = (object, view, condition, sky, metric, noise, crops, extra = {}) => {
-      const row = { quality, object, view, condition: condition.id, time: condition.time, timeKind: condition.kind, weather: condition.weather, dayFrac: condition.dayFrac, sky, ...metric, noiseC: noise?.C ?? null, noiseP95DL: noise?.p95DL ?? null, crops, ...extra };
+      const row = { quality, object, view, condition: condition.id, time: condition.time, timeKind: condition.kind, weather: condition.weather, dayFrac: condition.dayFrac, sky, ...metric, noiseC: noise?.C ?? null, noiseP95DL: noise?.p95DL ?? null, noiseN3: noise?.n3 ?? null, crops, ...extra };
       results.push(row);
       rows.push(row);
-      console.log(`  ${quality} ${object}/${view} ${condition.id.padEnd(18)} C=${metric.C.toFixed(4)} bgY=${metric.bgY.toFixed(4)} dL*=${metric.meanAbsDL.toFixed(3)} p95dL*=${metric.p95DL.toFixed(2)} noiseC=${noise ? noise.C.toFixed(4) : '-'} noiseP95=${noise ? noise.p95DL.toFixed(2) : '-'}`);
+      console.log(`  ${quality} ${object}/${view} ${condition.id.padEnd(18)} C=${metric.C.toFixed(4)} bgY=${metric.bgY.toFixed(4)} dL*=${metric.meanAbsDL.toFixed(3)} p95dL*=${metric.p95DL.toFixed(2)} n3=${metric.n3} noiseN3=${noise ? noise.n3 : '-'} noiseC=${noise ? noise.C.toFixed(4) : '-'} noiseP95=${noise ? noise.p95DL.toFixed(2) : '-'}`);
     };
 
     // ---- Signs at 20 m, third-person camera, nothing cast. -------------------------------------
@@ -576,6 +610,133 @@ try {
       }
       await page.evaluate(() => window.__ufjDebug.signClock(false));
       await page.evaluate(() => window.__cs.drop('sign'));
+    }
+
+    // ---- Bottom fishing (Phase 6 C'): the painted rod tip and its bite. ---------------------------
+    // Reported only (not in GATED). tip/inset: the painted tip in the rod-tip inset, same-instant pair
+    // (painted tip and its glow stick hidden). tipbite: the tip as the fake server's scripted dip holds
+    // it vs the tip at rest (earlier pass), in the inset, in the main view with the "waiting on the
+    // bottom" framing, and in first person.
+    if (objectsWanted.has('tip') || objectsWanted.has('tipbite')) {
+      await setSky(conditions.find((c) => c.id === refId));
+      const TIP_MESHES = ['fishing-painted-tip', 'fishing-tip-glow'];
+      const selected = () => page.evaluate(() => window.__ufjDebug.game().fishing.bottom.selected);
+      for (let i = 0; i < 3 && (await selected()) !== 'bottom'; i++) {
+        await page.keyboard.press('KeyB');
+        await page.waitForFunction(() => window.__ufjDebug.game().fishing.bottom.selected === 'bottom', { timeout: 4000, polling: 100 }).catch(() => {});
+      }
+      if ((await selected()) !== 'bottom') throw new Error('bottom: B did not select bottom fishing');
+      await page.evaluate(() => window.__ufjDebug.fake.holdAt('waiting'));
+      await page.mouse.move(640, 300);
+      await page.mouse.down();
+      await page.waitForFunction(() => window.__ufjDebug.game().fishing.castPower > 0.995, { timeout: 30000, polling: 10 });
+      await page.mouse.up();
+      await page.waitForFunction(() => window.__ufjDebug.game().fishing.phase === 2 && window.__ufjDebug.game().fishing.drawn.bottom.resting, { timeout: 30000, polling: 100 });
+      await sleep(3500); // the waiting framing eases in
+      const at = await page.evaluate(() => {
+        const f = window.__ufjDebug.game().fishing;
+        return { tip: f.drawn.bottom.tipAtRest, insetKind: f.drawn.insetKind, waitView: f.bottom.waitView, method: f.bottom.method };
+      });
+      console.log(`[${quality}] bottom: ${JSON.stringify(at)}`);
+      if (at.insetKind !== 'tip' || at.method !== 'bottom') throw new Error(`bottom: not drawn as bottom fishing: ${JSON.stringify(at)}`);
+      const t = at.tip;
+      const maxDip = 0.3;
+      const tipBox = await page.evaluate((p) => window.__cs.box(p.x, p.z, 0.2, p.y - 0.2, p.y + 0.06), t);
+      const biteBox = await page.evaluate((p, d) => window.__cs.box(p.x, p.z, 0.25, p.y - 0.2 - d, p.y + 0.06), t, maxDip);
+      const roisNow = (view) =>
+        page.evaluate(
+          (tb, bb, v) => [
+            ...(v === 'third' ? [{ id: 'tip-inset', ...window.__cs.rect('float-zoom', tb) }, { id: 'tipbite-inset', ...window.__cs.rect('float-zoom', bb) }] : []),
+            { id: `tipbite-${v === 'third' ? 'main' : 'first'}`, ...window.__cs.rect('thirdPerson', bb) },
+          ],
+          tipBox,
+          biteBox,
+          view,
+        );
+      const setView = async (want) => {
+        if ((await page.evaluate(() => window.__ufjDebug.game().camera.mode)) !== want) await page.keyboard.press('KeyV');
+        await sleep(2500);
+        const mode = await page.evaluate(() => window.__ufjDebug.game().camera.mode);
+        if (mode !== want) throw new Error(`bottom: camera is ${mode}, wanted ${want}`);
+      };
+      const views = { third: await roisNow('third') };
+      await setView('first');
+      views.first = await roisNow('first');
+      await setView('third');
+      console.log(`[${quality}] bottom ROIs ${JSON.stringify(Object.values(views).flat().map((r) => [r.id, r.x, r.y, r.w, r.h]))}`);
+      const restNoise = {};
+      const restCrops = {};
+      // Rest passes: third person (inset + main), then first person.
+      for (const view of ['third', 'first']) {
+        if (view === 'first') await setView('first');
+        for (const condition of conditions) {
+          const sky = await setSky(condition);
+          await pause();
+          const rois = views[view];
+          const shot = await grab(`tip1-${view}|${condition.id}`, rois, true, FULL_AT.has(condition.id));
+          restCrops[`${view}|${condition.id}`] = shot.crops;
+          if (view === 'third' && objectsWanted.has('tip')) {
+            await page.evaluate((names) => window.__cs.setVisible(names, false), TIP_MESHES);
+            const without = await grab(`tip0-${view}|${condition.id}`, rois);
+            await grab(`tip0s-${view}|${condition.id}`, rois, false);
+            await page.evaluate((names) => window.__cs.setVisible(names, true), TIP_MESHES);
+            const tag = `${quality}-tip-${condition.id.replace(/[/>]/g, '_')}`;
+            saveFull(`${tag}-full`, shot.full);
+            const metric = await compare(`tip1-${view}|${condition.id}`, `tip0-${view}|${condition.id}`, 'tip-inset');
+            const noise = await compare(`tip0s-${view}|${condition.id}`, `tip0-${view}|${condition.id}`, 'tip-inset');
+            record('tip', 'inset', condition, sky, metric, noise, { with: saveCrop(`${tag}-inset-with`, shot.crops['tip-inset']), without: saveCrop(`${tag}-inset-without`, without.crops['tip-inset']) }, {
+              roi: rois.find((r) => r.id === 'tip-inset'),
+              pairing: 'same instant, painted tip and its glow stick hidden for the second frame',
+            });
+          }
+          // 0.3 s later: what moves on its own between passes (noise of the tipbite pair).
+          await resume();
+          await sleep(300);
+          await pause();
+          await grab(`tip1b-${view}|${condition.id}`, rois, false);
+          await resume();
+          for (const r of rois.filter((x) => x.id.startsWith('tipbite'))) restNoise[`${r.id}|${condition.id}`] = await compare(`tip1b-${view}|${condition.id}`, `tip1-${view}|${condition.id}`, r.id);
+        }
+      }
+      if (objectsWanted.has('tipbite')) {
+        await page.evaluate(() => window.__ufjDebug.fake.holdAt('biting'));
+        await page.waitForFunction(() => window.__ufjDebug.game().fishing.phase === 3, { timeout: 60000, polling: 50 });
+        await page.waitForFunction(() => window.__ufjDebug.game().fishing.bottom.tipDy < -0.035, { timeout: 30000, polling: 20 });
+        await sleep(1500);
+        const held = await page.evaluate(() => window.__ufjDebug.game().fishing.bottom.tipDy);
+        console.log(`[${quality}] tipbite: tip held at ${held.toFixed(3)} m`);
+        // Bite passes: first person first (the camera is there), then third person.
+        for (const view of ['first', 'third']) {
+          if (view === 'third') await setView('third');
+          for (const condition of conditions) {
+            const sky = await setSky(condition);
+            await pause();
+            const rois = views[view].filter((r) => r.id.startsWith('tipbite'));
+            const shot = await grab(`tipb-${view}|${condition.id}`, rois, true, FULL_AT.has(condition.id));
+            await resume();
+            const tag = `${quality}-tipbite-${view}-${condition.id.replace(/[/>]/g, '_')}`;
+            saveFull(`${tag}-full`, shot.full);
+            for (const r of rois) {
+              const metric = await compare(`tipb-${view}|${condition.id}`, `tip1-${view}|${condition.id}`, r.id);
+              const viewName = r.id.slice('tipbite-'.length);
+              record('tipbite', viewName, condition, sky, metric, restNoise[`${r.id}|${condition.id}`], { with: saveCrop(`${tag}-${viewName}-with`, shot.crops[r.id]), without: saveCrop(`${tag}-${viewName}-without`, restCrops[`${view}|${condition.id}`][r.id]) }, {
+                roi: r,
+                tipDy: held,
+                pairing: 'rod tip as the scripted bite holds it vs the tip at rest (earlier pass, same condition, water clocks stopped)',
+              });
+            }
+          }
+        }
+      }
+      await setView('third');
+      await page.keyboard.press('KeyR');
+      await page.waitForFunction(() => window.__ufjDebug.game().fishing.phase === 0, { timeout: 30000, polling: 100 });
+      await sleep(3000);
+      for (let i = 0; i < 3 && (await selected()) !== 'float'; i++) {
+        await page.keyboard.press('KeyB');
+        await page.waitForFunction(() => window.__ufjDebug.game().fishing.bottom.selected === 'float', { timeout: 4000, polling: 100 }).catch(() => {});
+      }
+      await page.evaluate(() => window.__cs.drop('tip'));
     }
 
     // ---- Float at 25 m (and its bite), then the fish's shadow in the fight. ---------------------
@@ -773,21 +934,23 @@ try {
       row.ratio = ref && ref.C > 0 ? row.C / ref.C : null;
       row.ratioL = ref && ref.meanAbsDL > 0 ? row.meanAbsDL / ref.meanAbsDL : null;
       row.flags = [];
-      // Gate (spec day-night-weather.md v2.3 section 7, PLAN.md 16: "realistic, change the measure"): the
-      // 95th percentile of |dL*| in the ROI between the pair, at least P95_MIN. The Weber ratio above is
-      // reported, not gated. The fish's shadow is not gated while it is night (sky.night > 0).
+      // Gate (spec day-night-weather.md v2.4 section 7, PLAN.md 16, 2026-12-08): at least PIXELS_MIN pixels
+      // of the ROI change by DL_MIN or more between the pair, minus the noise pair's count. The Weber ratio
+      // and p95 are reported, not gated. The float at rest in the main view, and the fish's shadow in the
+      // dark (full night, or the ROI's water below BG_FLOOR; user decision 2026-12-09), are not gated.
       row.uncertainty = row.ratio === null || !ref ? null : (row.noiseC ?? 0) / ref.C + row.ratio * ((ref.noiseC ?? 0) / ref.C);
       if ((row.noiseC ?? 0) > NOISE_MAX_SHARE * row.C) row.flags.push(`Weber noise above ${NOISE_MAX_SHARE * 100} % of C`);
-      const noiseL = row.noiseP95DL;
-      row.gated = GATED_OBJECTS.has(row.object) || (row.object === 'shadow' && !(row.sky?.night > 0));
+      const noiseN = row.noiseN3;
+      row.gated = GATED.has(`${row.object}/${row.view}`) || (row.object === 'shadow' && !shadowExempt(row));
       if (!row.gated) row.verdict = 'NOT GATED';
-      else if (noiseL === null) {
+      else if (noiseN === null) {
         row.verdict = 'UNVERIFIED';
         row.flags.push('no noise pair');
-      } else if (row.p95DL - noiseL >= P95_MIN) row.verdict = 'PASS';
-      else if (row.p95DL + noiseL < P95_MIN) row.verdict = 'FAIL';
+      } else if (row.n3 - noiseN >= PIXELS_MIN) row.verdict = 'PASS';
+      else if (row.n3 + noiseN < PIXELS_MIN) row.verdict = 'FAIL';
       else row.verdict = 'UNVERIFIED';
       row.pass = row.verdict === 'PASS';
+      if (row.gated && row.n3 < NEAR_FLOOR && row.verdict !== 'FAIL') row.flags.push(`near the floor: ${row.n3} px < ${NEAR_FLOOR}`);
       if (row.driftPx > 1.5) row.flags.push(`camera moved ${row.driftPx.toFixed(1)} px`);
       if (row.floorUsed) row.flags.push('BG_FLOOR applied');
       if (row.backgroundDriftC != null && row.backgroundDriftC > 0.25 * row.C) row.flags.push(`scene without the float changed between passes: ${row.backgroundDriftC.toFixed(4)} (pair not valid)`);
@@ -808,13 +971,13 @@ try {
       const html = cells
         .map(
           (r) =>
-            `<figure class="${r.verdict === 'PASS' ? 'ok' : r.verdict === 'FAIL' ? 'bad' : r.verdict === 'NOT GATED' ? 'ng' : 'unv'}"><div class="pair">${img(r.crops.with)}${img(r.crops.without)}</div><figcaption><b>${r.condition}</b><br>C ${r.C.toFixed(3)} · p95 |ΔL*| ${r.p95DL.toFixed(2)} ± ${r.noiseP95DL?.toFixed(2) ?? '-'} ${r.verdict}<br>Weber ratio ${r.ratio?.toFixed(2) ?? '-'}<br>bgY ${r.bgY.toFixed(4)} · ΔL* ratio ${r.ratioL?.toFixed(2) ?? '-'}${r.flags.length ? `<br><span class="fl">${r.flags.join('; ')}</span>` : ''}</figcaption></figure>`,
+            `<figure class="${r.verdict === 'PASS' ? 'ok' : r.verdict === 'FAIL' ? 'bad' : r.verdict === 'NOT GATED' ? 'ng' : 'unv'}"><div class="pair">${img(r.crops.with)}${img(r.crops.without)}</div><figcaption><b>${r.condition}</b><br>C ${r.C.toFixed(3)} · px |ΔL*|≥${DL_MIN}: ${r.n3} ± ${r.noiseN3 ?? '-'} ${r.verdict}<br>p95 |ΔL*| ${r.p95DL.toFixed(2)}<br>Weber ratio ${r.ratio?.toFixed(2) ?? '-'}<br>bgY ${r.bgY.toFixed(4)} · ΔL* ratio ${r.ratioL?.toFixed(2) ?? '-'}${r.flags.length ? `<br><span class="fl">${r.flags.join('; ')}</span>` : ''}</figcaption></figure>`,
         )
         .join('');
       const sheet = await browser.newPage();
       await sheet.setViewport({ width: 1600, height: 900 });
       await sheet.setContent(
-        `<style>body{margin:8px;background:#1b1b1b;color:#eee;font:13px system-ui}h1{font-size:16px;margin:4px 0 8px}.g{display:grid;grid-template-columns:repeat(8,auto);gap:6px}figure{margin:0;padding:4px;border:3px solid}figure.ok{border-color:#2e7d32}figure.bad{border-color:#c62828}figure.unv{border-color:#f9a825}figure.ng{border-color:#777}.pair{display:flex;gap:2px}.im{position:relative}.im img{image-rendering:pixelated;display:block}.im i{position:absolute;border:1px dashed #ff0}.fl{color:#ffb74d}</style><h1>${quality} · ${object} (${view}) · left: with, right: without · yellow: ROI · gate p95 |ΔL*| ≥ ${P95_MIN} (minus noise) · green PASS, red FAIL, amber UNVERIFIED, grey not gated · Weber ratio vs day/clear reported · BG_FLOOR ${BG_FLOOR}</h1><div class="g">${html}</div>`,
+        `<style>body{margin:8px;background:#1b1b1b;color:#eee;font:13px system-ui}h1{font-size:16px;margin:4px 0 8px}.g{display:grid;grid-template-columns:repeat(8,auto);gap:6px}figure{margin:0;padding:4px;border:3px solid}figure.ok{border-color:#2e7d32}figure.bad{border-color:#c62828}figure.unv{border-color:#f9a825}figure.ng{border-color:#777}.pair{display:flex;gap:2px}.im{position:relative}.im img{image-rendering:pixelated;display:block}.im i{position:absolute;border:1px dashed #ff0}.fl{color:#ffb74d}</style><h1>${quality} · ${object} (${view}) · left: with, right: without · yellow: ROI · gate ≥ ${PIXELS_MIN} px with |ΔL*| ≥ ${DL_MIN} (minus noise) · green PASS, red FAIL, amber UNVERIFIED, grey not gated · Weber ratio vs day/clear reported · BG_FLOOR ${BG_FLOOR}</h1><div class="g">${html}</div>`,
         { waitUntil: 'load' },
       );
       await sleep(300);
@@ -840,11 +1003,14 @@ for (const quality of qualities) {
     console.log(['condition'.padEnd(22), ...objects.map((o) => o.padEnd(15))].join(''));
     for (const c of conds) console.log([c.padEnd(22), ...objects.map((o) => { const r = mine.find((x) => `${x.object}/${x.view}` === o && x.condition === c); return (r ? cell(r) : '-').padEnd(15); })].join(''));
   };
-  table(`p95 |dL*| (gate >= ${P95_MIN}; '!' FAIL, '?' UNVERIFIED, '~' not gated)`, (r) => `${r.p95DL.toFixed(2)}${mark[r.verdict]}`);
+  table(`pixels with |dL*| >= ${DL_MIN} (gate >= ${PIXELS_MIN}; '!' FAIL, '?' UNVERIFIED, '~' not gated)`, (r) => `${r.n3}${mark[r.verdict]}`);
+  table(`p95 |dL*| (v2.3 gate >= ${P95_REPORT}, reported only)`, (r) => r.p95DL.toFixed(2));
   table('Weber ratio C/C(day/clear), not gated', (r) => (r.ratio === null ? '-' : r.ratio.toFixed(2)));
   const count = (v) => mine.filter((r) => r.verdict === v).length;
   console.log(`${quality}: ${count('PASS')} PASS, ${count('FAIL')} FAIL, ${count('UNVERIFIED')} UNVERIFIED, ${count('NOT GATED')} not gated, of ${mine.length} rows`);
-  for (const r of mine.filter((x) => x.verdict === 'FAIL' || x.verdict === 'UNVERIFIED')) console.log(`  ${r.verdict.padEnd(10)} ${r.object}/${r.view} ${r.condition}: p95 |dL*| ${r.p95DL.toFixed(2)} ± ${r.noiseP95DL?.toFixed(2) ?? '-'} (bgY ${r.bgY.toFixed(4)}) ${r.flags.join('; ')}`);
+  const near = mine.filter((x) => x.flags?.some((f) => f.startsWith('near the floor')));
+  console.log(`${quality}: ${near.length} gated rows near the floor (< ${NEAR_FLOOR} px): ${near.map((x) => `${x.object}/${x.view} ${x.condition} ${x.n3}`).join('; ') || 'none'}`);
+  for (const r of mine.filter((x) => x.verdict === 'FAIL' || x.verdict === 'UNVERIFIED')) console.log(`  ${r.verdict.padEnd(10)} ${r.object}/${r.view} ${r.condition}: ${r.n3} px with |dL*| >= ${DL_MIN} ± ${r.noiseN3 ?? '-'}, p95 |dL*| ${r.p95DL.toFixed(2)} (bgY ${r.bgY.toFixed(4)}) ${r.flags.join('; ')}`);
   const above = mine.filter((x) => x.ratio !== null && x.ratio > REPORT_ABOVE);
   console.log(`${quality}: ${above.length} rows with Weber ratio > ${REPORT_ABOVE} (not gated): ${above.map((x) => `${x.object}/${x.view} ${x.condition} ${x.ratio.toFixed(2)}`).join('; ') || 'none'}`);
   // Absolute floor of the bite at clear midday (design phase-6-readability 2.2): its mean |dL*| is reported here.

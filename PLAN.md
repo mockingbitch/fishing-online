@@ -1,6 +1,6 @@
 # ULTIMATE FISHING JOURNEY
 ## Product Vision, Game Design & Technical Architecture
-**Version:** 1.7  
+**Version:** 1.10  
 **Platform:** Browser-based 3D Game  
 **Status:** Project Blueprint
 
@@ -201,7 +201,7 @@ Chỉ thêm một chỉ số khi nó tạo ra khác biệt người chơi nhận
 
 ## 2.5. Các kỹ thuật câu cá
 
-MVP chỉ triển khai câu phao. Câu đáy bổ sung sau MVP, vì tín hiệu đầu cần khó đọc trên màn hình và cần bộ chỉ báo riêng.
+MVP chỉ triển khai câu phao. Câu đáy bổ sung ở Phase 6 (người dùng duyệt 2026-12-09), vì tín hiệu đầu cần khó đọc trên màn hình và cần bộ chỉ báo riêng: bộ chỉ báo là đầu cần trên cọc gác, chuông ở ngọn và inset đầu cần. Đề xuất đầy đủ: `docs/content/techniques/bottom-fishing.md`.
 
 **Float Fishing – Câu phao (MVP)**
 - Có phao nổi trên mặt nước.
@@ -209,11 +209,11 @@ MVP chỉ triển khai câu phao. Câu đáy bổ sung sau MVP, vì tín hiệu 
 - Phao rung, chìm hoặc di chuyển.
 - Người chơi quan sát và giật cần.
 
-**Bottom Fishing – Câu đáy (sau MVP)**
-- Mồi nằm dưới đáy hồ.
-- Cá tiếp cận và ăn mồi.
-- Tín hiệu được thể hiện qua dây câu và đầu cần.
-- Người chơi cần nhận biết tín hiệu để giật cần.
+**Bottom Fishing – Câu đáy (Phase 6)**
+- Mồi nằm dưới đáy hồ; người chơi gác cần lên cọc.
+- Cá tiếp cận và ăn mồi theo đúng luật Fish AI của câu phao (không có hệ số theo kỹ thuật).
+- Tín hiệu thể hiện qua đầu cần và chuông ở ngọn, không qua dây (dây quá mảnh để đọc và chỉ để vẽ). Mỗi loài một nhịp chuông; cửa sổ giật bằng câu phao của cùng loài.
+- Người chơi nghe hoặc nhìn tín hiệu để giật cần. Cái giá: không thấy dấu hiệu báo cá đang tới mồi như inset phao.
 
 Các kỹ thuật khác sẽ bổ sung trong những phiên bản sau.
 
@@ -742,7 +742,7 @@ Từ Phase 4, protocol là V2 (chi tiết ở `docs/design/phase-4-multiplayer.m
 - `FishingResult` có thêm `OUTCOME_ABANDONED`, dùng khi người chơi rời hoặc vắng quá thời gian giữ chỗ trong lúc cá đang mắc câu.
 - `JoinRejected` có thêm `REASON_ALREADY_PLAYING`.
 - Mã đóng kết nối mới: 4004 (bị thay bởi kết nối khác của cùng tài khoản), 4005 (đã đăng xuất), 4006 (hết thời gian giữ chỗ).
-- Phase 6 (chỉ thêm field, vẫn V2): `Welcome` mang `WorldClock` (pha ngày tính bằng tick, không có số âm) và `WeatherState`; message `WorldClock` khi server hiệu chỉnh đồng hồ và `WeatherChanged` khi thời tiết đổi. Không gửi tên buổi hay dự báo.
+- Phase 6 (chỉ thêm field, vẫn V2): `Welcome` mang `WorldClock` (pha ngày tính bằng tick, không có số âm) và `WeatherState`; message `WorldClock` khi server hiệu chỉnh đồng hồ và `WeatherChanged` khi thời tiết đổi. Không gửi tên buổi hay dự báo. Câu đáy: enum `FishingMethod`, `CastRequest.method` (ý định; UNSPECIFIED đọc là phao), `FishingState.method` và `FishingState.tip_dy` (tư thế ngọn cần của tick hiện tại, chỉ khi BITING và câu đáy), lý do từ chối `REASON_METHOD_NOT_ALLOWED`.
 
 ## 7.3. Tick Rate
 
@@ -1570,6 +1570,7 @@ Công việc:
 | World | Hybrid |
 | Camera | MVP: Third-person + zoom phao + fight; First-person sau MVP |
 | MVP Kỹ thuật câu | Chỉ câu phao |
+| Câu đáy (Phase 6) | Bản C′ (người dùng duyệt 2026-12-09): kỹ thuật `bottom`, cần gác trên cọc, đầu cần và chuông; Fish AI không đổi, cửa sổ giật bằng câu phao cùng loài, nên câu phao giữ nguyên từng bit; một khu vực có thể có nhiều kỹ thuật, vào phòng mặc định là phao; client gửi `method` như một ý định trong `CastRequest`; tín hiệu đáy chỉ viết và kiểm bằng Go (không có vector dùng chung với prototype); hạ âm nền 4 dB khi chuông kêu (trợ giúp trộn âm phi vật lý, như nhau ngày và đêm). Server không gửi dấu hiệu mặt nước qua nhánh "quanh phao của mình" (luật G1) cho lượt câu đáy, vì người câu đáy không có inset nhìn nước; họ vẫn nhận theo tầm nhìn 20 m như mọi người. Đây là cái giá về cảm nhận, không phải biện pháp chống gian lận: ném gần thì client sửa đổi vẫn lấy lại được báo trước, và không chặn được thông đồng (review đối kháng 2026-12-09); ngọn cần đi trong `FishingState.tip_dy` (trường riêng), kỹ thuật trong `FishingState.method`; luật chuông kiểm bằng `bell.mjs` trên vector do Go sinh (thiết kế `docs/design/phase-6-bottom-fishing.md`). Làm song song với playtest ba loài còn nợ; bài thử đoán loài bằng chuông gộp vào buổi playtest 2026-12-03. Bản có hệ số mồi đáy ở B4 bị bác sau review đối kháng: cá chê rồi thử lại nên hệ số bị pha loãng (đo: bến vẫn 76 % rô phi) |
 | Simulation | Viết một lần bằng Go trên server; client chỉ hiển thị |
 | Fish AI | Mật độ theo vùng + cá thể gần mồi |
 | MVP World | Một hồ nước ngọt |
@@ -1582,7 +1583,7 @@ Công việc:
 | Chỗ trong hồ | Mỗi tài khoản một chỗ trong một hồ; kết nối mới của cùng tài khoản tiếp quản chỗ cũ. Mất kết nối: giữ chỗ 20 giây, máy không quay, quá hạn thì bỏ cuộc và không lưu cá, vào lại ở điểm spawn. Tab ẩn mà kết nối còn: giữ chỗ tới 5 phút. Đang kéo cá mà người chơi không điều khiển thì trận kéo cá đóng băng nguyên trạng cho tới khi họ quay lại (người dùng chốt 2026-12-03) |
 | Cá người khác bắt được | Cả hồ thấy loài và cân nặng khi cá lên bờ; đứt dây hay tuột cá không thông báo cho người xem (người dùng chốt 2026-12-03) |
 | Đăng nhập MVP | Tên đăng nhập + mật khẩu do server Go tự quản lý, không dùng dịch vụ ngoài, không thu email. Mật khẩu băm bằng thuật toán chậm có salt (argon2id), giới hạn số lần đăng nhập sai (người dùng chốt 2026-12-03) |
-| Độ đọc được theo buổi và thời tiết | Ánh sáng chân thực (nhất quán năng lượng dưới mây, lấp lánh trăng tỉ lệ cường độ trăng); không chuẩn hóa độ sáng vật theo nền, không thêm trợ giúp phi vật lý. Cổng là **sàn tuyệt đối cảm nhận**: ở mọi buổi × thời tiết, Low và High, phân vị 95 của \|ΔL\*\| trong ROI ≥ 3 (`assumed`) cho phao, cắn câu (cảnh chính và inset) và ba loại dấu hiệu. Bóng cá ban đêm không gate (người chơi dựa vào gợn, dây, âm thanh). Tỉ số so với ngày/quang vẫn đo và báo cáo, không gate. Âm u, mưa và đêm khó đọc hơn là độ khó thật, kiểm bằng playtest. Thay quyết định "một chiều ≥ 0,8 lần ngày/quang" cùng ngày, vì mô phỏng đúng vật lý cho tỉ số âm u/mưa ban ngày chỉ 0,1–0,3 (người dùng chốt 2026-12-04) |
+| Độ đọc được theo buổi và thời tiết | Ánh sáng chân thực (nhất quán năng lượng dưới mây, lấp lánh trăng tỉ lệ cường độ trăng); không chuẩn hóa độ sáng vật theo nền, không thêm trợ giúp phi vật lý. Cổng là **sàn tuyệt đối cảm nhận**: ở mọi buổi × thời tiết, Low và High, ảnh 720p, **ít nhất 20 pixel trong ROI có \|ΔL\*\| ≥ 3** (`assumed`; trừ số pixel đổi giữa cặp ảnh nhiễu) cho phao ở inset (camera zoom phao), cắn câu ở inset và ở cảnh chính (inset tắt được), ba loại dấu hiệu, và bóng cá trừ lúc tối (đêm hẳn, hoặc mặt nước quanh cá tối hơn BG_FLOOR 0,016 Y tuyến tính). Đây là sàn kỹ thuật, chưa hiệu chỉnh bằng người nhìn; dòng dưới 40 px được gắn cờ "sát ngưỡng" và đưa vào playtest. Phao đứng yên ở cảnh chính (25 m) chỉ báo cáo: ở 720p phao chỉ còn 4–24 px kể cả ban ngày; đường đọc phao là inset (mục 2.3). Bóng cá lúc tối không gate (người chơi dựa vào gợn, dây, âm thanh): trên mặt nước gần đen, lưng cá thật cũng không hiện; ban ngày, kể cả âm u và mưa, vẫn gate (người dùng chốt 2026-12-09). Dưới mây không có tia nắng trực tiếp nên nước vỡ quanh cá không lấp lánh: bóng cá là mảng tối. Lúc rạng đông và hoàng hôn, cảnh không tối hơn đêm cùng thời tiết (chạng vạng thật luôn sáng hơn ánh trăng; đêm của game sáng hơn thực tế), phần thiếu bù vào tầng mây khi có mây, vào fill khi trời quang. Tỉ số so với ngày/quang vẫn đo và báo cáo, không gate. Âm u, mưa và đêm khó đọc hơn là độ khó thật, kiểm bằng playtest. Thay quyết định "một chiều ≥ 0,8 lần ngày/quang" cùng ngày, vì mô phỏng đúng vật lý cho tỉ số âm u/mưa ban ngày chỉ 0,1–0,3 (người dùng chốt 2026-12-04). **Ngày 2026-12-08** thay "phân vị 95 của \|ΔL\*\| trong ROI ≥ 3" bằng số pixel: lượt đo đầy đủ đầu tiên cho 51/360 dòng hỏng, trong đó 31 dòng inset có 149–684 px đổi ≥ 3 (nhìn rõ) mà p95 thấp hoặc bằng 0, vì ROI đặt theo cỡ quầng đêm làm pha loãng; phao cảnh chính đạt hay hỏng chỉ do 17 hay 16 px (người dùng chốt 2026-12-08). Cùng ngày, sau review đối kháng: giữ gate cắn câu ở cảnh chính (đạt ở mọi điều kiện), gate bóng cá cả lúc chạng vạng; ba dòng bóng cá High ban ngày âm u/mưa đổi từ hỏng sang đạt theo cách đếm mới (33–156 px). **Ngày 2026-12-09:** lượt đo sau review cho mọi dòng hỏng là bóng cá; ban ngày mưa ở High chỉ 2–19 px vì game vẽ lớp lấp lánh (+5 mã sRGB) cả khi trời phủ mây. Sửa: lấp lánh giảm tuyến tính theo độ phủ mây (`assumed`); miễn gate khi tối như trên |
 
 ## 16.1. Các quyết định còn mở
 
@@ -1594,6 +1595,9 @@ Các điểm sau chưa được chốt và cần quyết định trước phase 
 | Phong cách đồ họa và nguồn asset | Phase 1 | "Realistic-lite" đòi hỏi 3D artist; phương án khác là stylized hoặc mua asset pack. Phase 1 đang làm theo phương án tạm đã thử ở prototype: ánh sáng HDR, nước PBR, asset quét CC0 qua quy trình asset, nhân vật dựng bằng hình khối cho tới khi có model. Người dùng chưa chốt |
 | Quy mô đội và mốc thời gian từng phase | Phase 0 | Chưa có trong tài liệu này |
 | Khôi phục mật khẩu | Trước khi công bố | Đăng nhập bằng tên + mật khẩu không thu email nên chưa có cách lấy lại tài khoản khi quên mật khẩu. MVP chấp nhận mất tài khoản |
+| Cổng đọc được với vật lớn (bóng cá, xoáy) | Cổng Phase 6 | Đếm 20 px dễ hơn p95 với vật có ROI lớn: bóng cá High ban ngày mưa đạt với 33 trong khoảng 470 px của bóng (trước bản sửa 2026-12-09; sau bản sửa phần lớn dòng ban ngày có hàng trăm px, một dòng buổi sáng âm u High còn 18 px). Thêm tiêu chí theo tỉ lệ diện tích vật hay giữ như hiện tại? Review đối kháng 2026-12-08 |
+| Câu đáy C+: lọc loài theo cá thể ở B1 | Sau playtest ba loài và P1, P2 câu đáy | Chỉ làm nếu P2 cho thấy C′ thiếu lý do chọn; hệ số ≤ 1, đo theo buổi, chạy lại D3 và `TestJourneyMeasure` (`docs/content/techniques/bottom-fishing.md` mục 0.3) |
+| Cổng "cắn ở cảnh chính" của câu đáy | Trước khi xong câu đáy | Nếu framing "chờ đáy" không đạt ≥ 20 px: đếm cả chuông đang lắc, hay coi chuông là kênh thay cho gate hình ở cảnh chính (đề xuất mục 3.4) |
 | Tên game | Trước khi công bố | Tên gần với một game câu cá đã phát hành; cần kiểm tra nhãn hiệu |
 
 ---

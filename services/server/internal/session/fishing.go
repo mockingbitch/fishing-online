@@ -8,6 +8,7 @@ import (
 
 	"github.com/ufj/server/internal/fish"
 	"github.com/ufj/server/internal/fishing"
+	"github.com/ufj/server/internal/gamedata"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
 	"github.com/ufj/server/internal/world"
 )
@@ -27,8 +28,11 @@ const (
 // float32 and are widened unchanged.
 type FishCommand struct {
 	Kind FishKind
-	// Yaw and Power belong to FishCast.
+	// Yaw, Power and Method belong to FishCast. Method is the wire value as
+	// sent: the zero value (UNSPECIFIED) means float, so a literal that does
+	// not set it casts a float; any value is checked in room.cast.
 	Yaw, Power float64
+	Method     ufjv1.FishingMethod
 	// Reeling and DragSteps belong to FishReel.
 	Reeling   bool
 	DragSteps int32
@@ -38,7 +42,7 @@ type FishCommand struct {
 // a test can stand in an angler that misbehaves; production code always uses
 // *fishing.Angler.
 type angler interface {
-	Cast(originX, originZ, yaw, power float64) fishing.CastResult
+	Cast(originX, originZ, yaw, power float64, method gamedata.Method) fishing.CastResult
 	CastCooldown() uint32
 	Strike()
 	Retrieve()
@@ -59,8 +63,9 @@ type angler interface {
 //   - ReelInput: the last reeling flag wins; drag_steps add up, each
 //     message first clamped to what one message may turn.
 //   - StrikeRequest, RetrieveRequest: remembered as "asked this tick".
-//   - CastRequest: the last one of the tick is kept (they all ask for the
-//     same thing; the newest aim is the player's current one).
+//   - CastRequest: the last one of the tick is kept, yaw, power and method
+//     together (they all ask for the same thing; the newest aim and the
+//     newest choice of method are the player's current ones).
 type fishIntent struct {
 	reelSet bool
 	reeling bool
@@ -74,6 +79,7 @@ type fishIntent struct {
 
 	castSet    bool
 	yaw, power float64
+	method     ufjv1.FishingMethod
 }
 
 // fish merges one fishing message into the player's intent for the next
@@ -109,7 +115,7 @@ func (r *room) fish(id uint32, cmd FishCommand) {
 			r.counters.fishMerged++
 		}
 		in.castSet = true
-		in.yaw, in.power = cmd.Yaw, cmd.Power
+		in.yaw, in.power, in.method = cmd.Yaw, cmd.Power, cmd.Method
 	}
 }
 
@@ -153,7 +159,7 @@ func (r *room) applyFishIntent(p *player) {
 		p.angler.Retrieve()
 	}
 	if in.castSet {
-		if reason, rejected := r.cast(p, in.yaw, in.power); rejected {
+		if reason, rejected := r.cast(p, in.yaw, in.power, in.method); rejected {
 			r.send(p, r.encode(&ufjv1.ServerMessage{Payload: &ufjv1.ServerMessage_CastRejected{
 				CastRejected: &ufjv1.CastRejected{Reason: reason},
 			}}))
@@ -170,8 +176,10 @@ func (r *room) applyFishIntent(p *player) {
 
 // cast applies a CastRequest. The checks run in a fixed order so a request
 // with several problems always gets the same reason: already fishing, too
-// soon after the previous cast, moving, invalid input, target not water.
-func (r *room) cast(p *player, yaw, power float64) (ufjv1.CastRejected_Reason, bool) {
+// soon after the previous cast, moving, a method value the server does not
+// know (invalid input), then the angler's own order: invalid input, method
+// not allowed in the zone, target not water.
+func (r *room) cast(p *player, yaw, power float64, wireMethod ufjv1.FishingMethod) (ufjv1.CastRejected_Reason, bool) {
 	if p.angler.View().Phase != fishing.PhaseIdle {
 		return ufjv1.CastRejected_REASON_ALREADY_FISHING, true
 	}
@@ -181,7 +189,11 @@ func (r *room) cast(p *player, yaw, power float64) (ufjv1.CastRejected_Reason, b
 	if r.isMoving(p) {
 		return ufjv1.CastRejected_REASON_MOVING, true
 	}
-	switch p.angler.Cast(p.state.X, p.state.Z, yaw, power) {
+	method, known := methodFromWire(wireMethod)
+	if !known {
+		return ufjv1.CastRejected_REASON_INVALID_INPUT, true
+	}
+	switch p.angler.Cast(p.state.X, p.state.Z, yaw, power, method) {
 	case fishing.CastAccepted:
 		return 0, false
 	case fishing.CastAlreadyFishing:
@@ -192,9 +204,38 @@ func (r *room) cast(p *player, yaw, power float64) (ufjv1.CastRejected_Reason, b
 		return ufjv1.CastRejected_REASON_TARGET_NOT_WATER, true
 	case fishing.CastInvalidInput:
 		return ufjv1.CastRejected_REASON_INVALID_INPUT, true
+	case fishing.CastMethodNotAllowed:
+		return ufjv1.CastRejected_REASON_METHOD_NOT_ALLOWED, true
 	default:
 		r.logger.Error("unknown cast result", "player_id", p.id)
 		return ufjv1.CastRejected_REASON_UNSPECIFIED, true
+	}
+}
+
+// methodFromWire maps the method of a CastRequest. UNSPECIFIED is float
+// (clients from before Phase 6); a value the server does not know, negative
+// ones included, is not a method at all.
+func methodFromWire(m ufjv1.FishingMethod) (gamedata.Method, bool) {
+	switch m {
+	case ufjv1.FishingMethod_FISHING_METHOD_UNSPECIFIED, ufjv1.FishingMethod_FISHING_METHOD_FLOAT:
+		return gamedata.MethodFloat, true
+	case ufjv1.FishingMethod_FISHING_METHOD_BOTTOM:
+		return gamedata.MethodBottom, true
+	default:
+		return "", false
+	}
+}
+
+// wireMethod maps the method of a cast in progress. It never gives
+// UNSPECIFIED: a view without a method that the wire can carry is not sent.
+func wireMethod(m gamedata.Method) (ufjv1.FishingMethod, bool) {
+	switch m {
+	case gamedata.MethodFloat:
+		return ufjv1.FishingMethod_FISHING_METHOD_FLOAT, true
+	case gamedata.MethodBottom:
+		return ufjv1.FishingMethod_FISHING_METHOD_BOTTOM, true
+	default:
+		return ufjv1.FishingMethod_FISHING_METHOD_UNSPECIFIED, false
 	}
 }
 
@@ -279,8 +320,13 @@ func (r *room) recordCatch(p *player, res fishing.Result) store.CatchRecord {
 	if g := r.gear; g != nil {
 		rec.BaitID, rec.RodID, rec.ReelID, rec.LineID, rec.HookID = g.BaitID, g.RodID, g.ReelID, g.LineID, g.HookID
 	}
-	if len(r.zone.Methods) > 0 {
-		rec.Method = r.zone.Methods[0]
+	rec.Method = string(res.Method)
+	if rec.Method == "" {
+		// The column refuses an empty method (CHECK fishing_method <> '');
+		// every result of a cast has one, so this is a bug, not a refusal.
+		r.counters.catchesLost++
+		r.logger.Error("catch not recorded: result without a fishing method", "player_id", p.id, "record", rec)
+		return rec
 	}
 	if r.catches == nil {
 		r.counters.catchesLost++
@@ -303,8 +349,9 @@ func (r *room) recordCatch(p *player, res fishing.Result) store.CatchRecord {
 }
 
 // fishingState returns the snapshot entry of a player, or nil when the
-// player is idle. A view with a value that cannot go on the wire is never
-// sent: the entry is left out and the angler is reset.
+// player is idle. A view with a value that cannot go on the wire (a number
+// that is not finite, or no method) is never sent: the entry is left out and
+// the angler is reset.
 func (r *room) fishingState(p *player) *ufjv1.FishingState {
 	view := p.angler.View()
 	if view.Phase == fishing.PhaseIdle {
@@ -312,7 +359,7 @@ func (r *room) fishingState(p *player) *ufjv1.FishingState {
 	}
 	fs, ok := wireFishingState(p.id, view)
 	if !ok {
-		r.resetAngler(p, "fishing view is not finite")
+		r.resetAngler(p, "fishing view cannot be sent (not finite, or no method)")
 		return nil
 	}
 	return fs
@@ -342,9 +389,14 @@ func wireFloat(v float64) (float32, bool) {
 }
 
 // wireFishingState maps every field of a view onto the wire. ok is false
-// when any number in it is not finite.
+// when any number in it is not finite, or when the view of a cast in
+// progress has no method the wire can carry.
 func wireFishingState(playerID uint32, v fishing.View) (*ufjv1.FishingState, bool) {
 	phase, ok := wirePhase(v.Phase)
+	if !ok {
+		return nil, false
+	}
+	method, ok := wireMethod(v.Method)
 	if !ok {
 		return nil, false
 	}
@@ -356,6 +408,7 @@ func wireFishingState(playerID uint32, v fishing.View) (*ufjv1.FishingState, boo
 		Wearing:    v.Wearing,
 		Exhausted:  v.Exhausted,
 		Thrashing:  v.Thrashing,
+		Method:     method,
 	}
 	fields := []struct {
 		dst *float32
@@ -367,6 +420,7 @@ func wireFishingState(playerID uint32, v fishing.View) (*ufjv1.FishingState, boo
 		{&fs.LineOutM, v.LineOutM}, {&fs.SpoolCapacityM, v.SpoolCapacityM},
 		{&fs.SlipSpeedMs, v.SlipSpeedMs}, {&fs.ReelSpeedMs, v.ReelSpeedMs},
 		{&fs.FloatDy, v.FloatDy}, {&fs.FloatDx, v.FloatDx}, {&fs.FloatTilt, v.FloatTilt},
+		{&fs.TipDy, v.TipDy},
 	}
 	for _, f := range fields {
 		value, ok := wireFloat(f.src)
@@ -490,7 +544,11 @@ func (r *room) addSigns(signs []fish.Sign) {
 //
 //   - closer than fishAi.signs.viewM to where the player stands, or
 //   - closer than fishAi.signs.floatViewM to the player's OWN float, while
-//     that float is on the water (from landing until the cast ends).
+//     that float is on the water (from landing until the cast ends), and
+//     only when float fishing: that water is what the float zoom shows. A
+//     bottom angler has no view of the water around the lead and gets signs
+//     there only through the first rule (PLAN.md 16, G1). This is a cost in
+//     feel, not an anti-cheat measure.
 //
 // Another player's float never counts. Each sign goes to a player at most
 // once, whichever of the two holds. Only the position, the kind and the
@@ -508,7 +566,7 @@ func (r *room) sendSigns() {
 		var frame []byte
 		for _, p := range r.players {
 			inSight := math.Hypot(p.state.X-s.X, p.state.Z-s.Z) < r.viewM
-			byOwnFloat := p.floatOut && math.Hypot(p.floatX-s.X, p.floatZ-s.Z) < r.floatViewM
+			byOwnFloat := p.floatOut && p.baitMethod == gamedata.MethodFloat && math.Hypot(p.floatX-s.X, p.floatZ-s.Z) < r.floatViewM
 			if !inSight && !byOwnFloat {
 				continue
 			}

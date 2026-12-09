@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { QualityLevel } from '../game/quality';
 import type { GameHandle } from '../game/startGame';
 import { createAuthApi, logoutOutcome, type AccountUser, type LogoutOutcome } from '../net/auth';
@@ -10,15 +10,35 @@ import type { TransportFactory } from '../net/transport';
 import { ControlsHint } from '../ui/ControlsHint';
 import { FishingHud, type FishingHudRefs } from '../ui/FishingHud';
 import { JournalPanel, type JournalSource } from '../ui/JournalPanel';
-import { isJournalKey } from '../ui/journalModel';
-import { PersonalNotices } from '../ui/PersonalNotices';
-import { GameCanvas, type HudRefs } from '../ui/GameCanvas';
-import { LakeNotices } from '../ui/LakeNotices';
+import { GameLoadBoundary } from '../ui/GameLoadBoundary';
 import { LoginScreen } from '../ui/LoginScreen';
+import { isJournalKey } from '../ui/journalKey';
+import { PersonalNotices } from '../ui/PersonalNotices';
+import type { HudRefs } from '../ui/GameCanvas';
+import { LakeNotices } from '../ui/LakeNotices';
 import { loadMuted, saveMuted } from '../ui/soundSetting';
 import { loadQuality, saveQuality } from '../ui/qualitySetting';
 import { StatusPanel } from '../ui/StatusPanel';
 import { WorldNotice } from '../ui/WorldNotice';
+
+// The game (Babylon and everything drawn) is its own chunk, fetched once the player is logged in,
+// while the HUD and the status panel, which the game writes into, are already mounted. This keeps
+// the main chunk under 2000 kB. App starts fetching it as soon as it mounts, so the download
+// overlaps the session check and the login form. A failed fetch is caught by GameLoadBoundary
+// (message and reload button) and, in a build, first by installPreloadRecovery (one reload).
+// The journal and the login screen are small and stay in the main chunk: nothing else can fail
+// to load once the page is up.
+const loadGameCanvas = () => import('../ui/GameCanvas');
+const GameCanvas = lazy(() => loadGameCanvas().then((m) => ({ default: m.GameCanvas })));
+
+/** Shown while the session is checked. */
+function CheckingScreen() {
+  return (
+    <main className="login-screen" data-testid="auth-checking">
+      <p>Checking your session…</p>
+    </main>
+  );
+}
 
 /** Fired by the dev-only debug hook to unmount and remount the game (leak check in scripts/smoke.mjs). */
 export const REMOUNT_EVENT = 'ufj:remount-game';
@@ -41,8 +61,10 @@ function useFishingHudRefs(): FishingHudRefs {
   const result = useRef<HTMLDivElement>(null);
   const retrieve = useRef<HTMLButtonElement>(null);
   const zoomFrame = useRef<HTMLDivElement>(null);
+  const zoomLabel = useRef<HTMLSpanElement>(null);
+  const method = useRef<HTMLButtonElement>(null);
   return useMemo(
-    () => ({ root, prompt, hint, notice, gauge, fill, slack, dragMarker, breakZone, dragText, lineText, power, powerFill, result, retrieve, zoomFrame }),
+    () => ({ root, prompt, hint, notice, gauge, fill, slack, dragMarker, breakZone, dragText, lineText, power, powerFill, result, retrieve, zoomFrame, zoomLabel, method }),
     [],
   );
 }
@@ -73,6 +95,11 @@ type Account =
 export function App({ transport, journal }: AppProps = {}) {
   const api = useMemo(() => createAuthApi(), []);
   const [account, setAccount] = useState<Account>(() => (transport ? { kind: 'dev' } : { kind: 'checking' }));
+
+  // Prefetch the game's chunk; a failure here shows up when GameCanvas itself loads.
+  useEffect(() => {
+    loadGameCanvas().catch(() => {});
+  }, []);
 
   // Page load (and after a login whose answer did not name the account): who is logged in?
   useEffect(() => {
@@ -123,11 +150,7 @@ export function App({ transport, journal }: AppProps = {}) {
 
   switch (account.kind) {
     case 'checking':
-      return (
-        <main className="login-screen" data-testid="auth-checking">
-          <p>Checking your session…</p>
-        </main>
-      );
+      return <CheckingScreen />;
     case 'anonymous':
       return (
         <LoginScreen
@@ -176,8 +199,9 @@ function Game({ transport, authCheck, onLoggedOut, account, journal }: GameProps
   const position = useRef<HTMLElement>(null);
   const pending = useRef<HTMLElement>(null);
   const correction = useRef<HTMLElement>(null);
+  const cameraView = useRef<HTMLElement>(null);
   const fishing = useFishingHudRefs();
-  const hud = useMemo<HudRefs>(() => ({ fps, position, pending, correction, fishing }), [fishing]);
+  const hud = useMemo<HudRefs>(() => ({ fps, position, pending, correction, camera: cameraView, fishing }), [fishing]);
 
   const [game, setGame] = useState<GameHandle | null>(null);
   const [quality, setQuality] = useState<QualityLevel>(loadQuality);
@@ -214,6 +238,7 @@ function Game({ transport, authCheck, onLoggedOut, account, journal }: GameProps
     [game],
   );
   const retrieve = useCallback(() => game?.fishing.retrieve(), [game]);
+  const toggleMethod = useCallback(() => game?.fishing.toggleMethod(), [game]);
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -224,17 +249,20 @@ function Game({ transport, authCheck, onLoggedOut, account, journal }: GameProps
 
   return (
     <>
-      <GameCanvas
-        key={generation}
-        hud={hud}
-        quality={quality}
-        muted={muted}
-        transport={transport}
-        authCheck={authCheck}
-        onLoggedOut={onLoggedOut}
-        onGame={setGame}
-      />
-      <FishingHud nodes={fishing} onRetrieve={retrieve} />
+      <GameLoadBoundary key={generation}>
+        <Suspense fallback={null}>
+          <GameCanvas
+            hud={hud}
+            quality={quality}
+            muted={muted}
+            transport={transport}
+            authCheck={authCheck}
+            onLoggedOut={onLoggedOut}
+            onGame={setGame}
+          />
+        </Suspense>
+      </GameLoadBoundary>
+      <FishingHud nodes={fishing} onRetrieve={retrieve} onToggleMethod={toggleMethod} />
       <StatusPanel
         clientVersion={__APP_VERSION__}
         buildMode={import.meta.env.MODE}
@@ -245,6 +273,7 @@ function Game({ transport, authCheck, onLoggedOut, account, journal }: GameProps
         positionRef={position}
         pendingRef={pending}
         correctionRef={correction}
+        cameraRef={cameraView}
         quality={quality}
         onQuality={chooseQuality}
         muted={muted}

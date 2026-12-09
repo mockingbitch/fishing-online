@@ -1,4 +1,4 @@
-import { CastRejected_Reason, FishingPhase, FishingResult_BreakCause, FishingResult_Outcome, SurfaceSign_Kind } from '@ufj/game-protocol';
+import { CastRejected_Reason, FishingMethod, FishingPhase, FishingResult_BreakCause, FishingResult_Outcome, SurfaceSign_Kind } from '@ufj/game-protocol';
 
 /**
  * Scripted fishing for the fake server. It follows the message semantics written in
@@ -135,6 +135,8 @@ export interface FakeAngler {
   /** A strike or retrieve received since the last tick. */
   strike: boolean;
   retrieve: boolean;
+  /** FLOAT or BOTTOM (UNSPECIFIED is read as FLOAT, as the server does). */
+  method: FishingMethod;
 }
 
 /** A fight that walks through every state the HUD has a reaction for, then lands the fish. */
@@ -216,7 +218,7 @@ export class FakeFishing {
   }
 
   /** Why a cast is refused, or the new angler state. */
-  cast(player: { x: number; z: number; standing: boolean; fishing: boolean; secondsSinceCastEnded: number }, yaw: number, power: number): FakeAngler | CastRejected_Reason {
+  cast(player: { x: number; z: number; standing: boolean; fishing: boolean; secondsSinceCastEnded: number }, yaw: number, power: number, method: FishingMethod = FishingMethod.UNSPECIFIED): FakeAngler | CastRejected_Reason {
     if (this.rejectNextCast !== null) {
       const reason = this.rejectNextCast;
       this.rejectNextCast = null;
@@ -227,6 +229,8 @@ export class FakeFishing {
     if (player.secondsSinceCastEnded < this.castCooldownS) return CastRejected_Reason.TOO_SOON;
     if (!player.standing) return CastRejected_Reason.MOVING;
     if (!Number.isFinite(yaw) || !Number.isFinite(power)) return CastRejected_Reason.INVALID_INPUT;
+    // Not checked against the zone here: the fake offers both methods (the real server checks zones.json).
+    if (method !== FishingMethod.UNSPECIFIED && method !== FishingMethod.FLOAT && method !== FishingMethod.BOTTOM) return CastRejected_Reason.INVALID_INPUT;
     const [near, far] = this.options.castDistanceM;
     const p = Math.min(1, Math.max(0, power));
     const distance = near + (far - near) * p;
@@ -251,6 +255,7 @@ export class FakeFishing {
       fightTicks: 0,
       strike: false,
       retrieve: false,
+      method: method === FishingMethod.BOTTOM ? FishingMethod.BOTTOM : FishingMethod.FLOAT,
     };
   }
 
@@ -385,10 +390,14 @@ export class FakeFishing {
       floatZ: angler.floatZ,
       dragN,
       reeling: angler.reeling,
+      method: angler.method,
     };
     if (angler.phase === FishingPhase.BITING && this.script.bite) {
       // Only the pose of this tick leaves the server.
       const pose = poseAt(this.script.bite.keys, angler.biteSeconds);
+      // Bottom fishing: the scripted dip moves the rod tip instead (a stand-in for the server's
+      // bottomBite signal, enough to draw it), within game-data's 0.3 m.
+      if (angler.method === FishingMethod.BOTTOM) return { ...base, tipDy: Math.max(-0.3, Math.min(0.3, pose.dy)) };
       return { ...base, floatDy: pose.dy, floatDx: pose.dx, floatTilt: pose.tilt };
     }
     if (angler.phase !== FishingPhase.FIGHTING) return base;

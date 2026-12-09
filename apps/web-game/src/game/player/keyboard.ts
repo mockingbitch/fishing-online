@@ -19,8 +19,8 @@ export interface KeyEventSource {
   removeEventListener(type: string, listener: (event: Event) => void): void;
 }
 
-
-function isTextEntry(target: unknown): boolean {
+/** True for a field the player types into: keys there are text, not game controls. */
+export function isTextEntry(target: unknown): boolean {
   if (typeof target !== 'object' || target === null) return false;
   const element = target as { tagName?: unknown; isContentEditable?: unknown };
   if (element.isContentEditable === true) return true;

@@ -1,3 +1,4 @@
+import type { MethodId } from './method';
 import { CastRejected_Reason, FishingPhase, FishingResult_BreakCause, FishingResult_Outcome, type FishingResult } from '@ufj/game-protocol';
 import { fishingConfig } from './fishingConfig';
 import { isOnWater, type FishingFrame } from './frame';
@@ -32,6 +33,12 @@ export interface HudModel {
   powerPercent: number;
   retrieveVisible: boolean;
   zoomVisible: boolean;
+  /** What the inset frame is labelled: the float or the rod tip (bottom fishing). */
+  zoomLabel: string;
+  /** The method selector (B): shown in zones with more than one method; enabled only while it can change. */
+  methodVisible: boolean;
+  methodEnabled: boolean;
+  methodText: string;
   /** Changes whenever the result card must be rewritten. Empty: no card. */
   resultKey: string;
   resultText: string;
@@ -53,6 +60,9 @@ export const HINT_TEXT: Record<HintId, string> = {
   heavy: 'Heavy fish, the drag is slipping: tighten the drag to gain line',
 };
 
+/** English names of the methods for the HUD (game-data has the Vietnamese ones, fishing.json methods.*.nameVi). */
+export const METHOD_NAMES: Record<MethodId, string> = { float: 'Float fishing', bottom: 'Bottom fishing' };
+
 export const PROMPTS = {
   idle: 'Hold the left mouse button or Space to wind up, release to cast',
   charging: 'Release to cast',
@@ -60,6 +70,8 @@ export const PROMPTS = {
   // The same line while WAITING and BITING: the float is the only bite indicator.
   // No word about whether anything is there: fish come and go under the surface, and the water shows it.
   onWater: 'Watch the float and the water · Click or Space to strike · R to reel in',
+  // Bottom fishing: the rod rests; the bite comes through the bell and the rod tip.
+  onBottom: 'Listen for the bell, watch the rod tip · Click or Space to strike · R to reel in',
   fighting: 'Hold the left mouse button or Space to reel · Wheel or Q / E: drag',
   result: 'Hold the left mouse button or Space to cast again',
 } as const;
@@ -81,6 +93,10 @@ export function createHudModel(): HudModel {
     powerPercent: 0,
     retrieveVisible: false,
     zoomVisible: false,
+    zoomLabel: 'Float',
+    methodVisible: false,
+    methodEnabled: false,
+    methodText: '',
     resultKey: '',
     resultText: '',
     resultTone: 'neutral',
@@ -161,6 +177,8 @@ export function noticeText(notice: CastNotice): string {
       return 'Too soon after the last cast. Wait a moment and cast again.';
     case CastRejected_Reason.INVALID_INPUT:
       return 'The server could not read that cast. Try again.';
+    case CastRejected_Reason.METHOD_NOT_ALLOWED:
+      return 'That fishing method is not allowed here. Press B to switch.';
     default:
       return 'The server refused the cast.';
   }
@@ -178,7 +196,7 @@ export function fillHudModel(out: HudModel, frame: FishingFrame, gear: FishingGe
 
   if (frame.charging) out.prompt = PROMPTS.charging;
   else if (fighting) out.prompt = PROMPTS.fighting;
-  else if (onWater) out.prompt = PROMPTS.onWater;
+  else if (onWater) out.prompt = frame.method === 'bottom' ? PROMPTS.onBottom : PROMPTS.onWater;
   else if (fishing || frame.status === 'cast-pending') out.prompt = PROMPTS.casting;
   else out.prompt = frame.result ? PROMPTS.result : PROMPTS.idle;
 
@@ -200,6 +218,10 @@ export function fillHudModel(out: HudModel, frame: FishingFrame, gear: FishingGe
   out.powerPercent = percent(frame.castPower, 1);
   out.retrieveVisible = onWater;
   out.zoomVisible = onWater && frame.zoomEnabled;
+  out.zoomLabel = frame.method === 'bottom' ? 'Rod tip' : 'Float';
+  out.methodVisible = frame.methodsOffered > 1;
+  out.methodEnabled = frame.methodChoosable;
+  out.methodText = `${METHOD_NAMES[frame.selectedMethod]} (B)`;
 
   const result = frame.result;
   out.resultKey = result ? `${frame.resultSerial}` : '';

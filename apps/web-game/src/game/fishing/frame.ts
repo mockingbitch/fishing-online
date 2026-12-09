@@ -1,5 +1,7 @@
 import { FishingPhase, type CatchNews, type FishingResult } from '@ufj/game-protocol';
+import type { BellEvent } from '@ufj/game-data/bell';
 import { restFloatPose, type FloatPose } from './floatPose';
+import type { MethodId } from './method';
 import type { CastNotice, FishingCue, FishingStatus } from './viewState';
 
 /** Cues that start on the client: feedback for a button, not news from the server. */
@@ -9,7 +11,12 @@ export type LocalCue =
   /** The player struck: the rod flicks up. */
   | 'strike'
   /** The float, drawn from the pose in the server's states, went under the surface. */
-  | 'plip';
+  | 'plip'
+  /**
+   * The sinker of a bottom cast hit the water: the server's 'landing' of a cast whose
+   * FishingState.method is bottom. Replaces 'landing' in the frame (heavier splash, a jet of water).
+   */
+  | 'sinker-landing';
 
 export type FrameCue = FishingCue | LocalCue;
 
@@ -36,6 +43,25 @@ export interface FishingFrame {
   floatPose: FloatPose;
   /** The player's choice (Z). The inset shows while this is true and the float is on the water. */
   zoomEnabled: boolean;
+  /**
+   * What hangs on the line and how the rod is held: the server's FishingState.method while the
+   * server describes a cast, otherwise the player's selection (so pressing B swaps float and
+   * sinker on the idle rod). Never the selection while a cast is out.
+   */
+  method: MethodId;
+  /** Rod tip deflection, metres, negative down: the server's tip_dy interpolated; 0 unless bottom fishing and BITING. */
+  tipDy: number;
+  /** The method the next cast will ask for (B or the HUD button). For the HUD. */
+  selectedMethod: MethodId;
+  /** Whether B would change the selection now: idle, not winding up, no cast held, the zone offers more than one. */
+  methodChoosable: boolean;
+  /** The zone offers more than one method: the HUD shows the selector. */
+  methodsOffered: number;
+  /**
+   * Bell strokes of the own bottom cast that are due since the last frame, from the server's ticks
+   * (bellTrack.ts). `t` is the delay from now, seconds, at which the stroke is to sound.
+   */
+  readonly bells: BellEvent[];
 
   dragN: number;
   /** The fields below are zero or false outside a fight. */
@@ -81,6 +107,12 @@ export function createFishingFrame(): FishingFrame {
     floatZ: 0,
     floatPose: restFloatPose(),
     zoomEnabled: true,
+    method: 'float',
+    tipDy: 0,
+    selectedMethod: 'float',
+    methodChoosable: false,
+    methodsOffered: 1,
+    bells: [],
     dragN: 0,
     fishX: 0,
     fishZ: 0,

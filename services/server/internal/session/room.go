@@ -136,6 +136,10 @@ type player struct {
 	// around their own float wherever they stand.
 	floatOut       bool
 	floatX, floatZ float64
+	// baitMethod is the method of the cast whose bait made floatOut true,
+	// taken from the same view (so on the tick a cast ends it is the method
+	// of the cast that ended, not the idle view's empty one).
+	baitMethod gamedata.Method
 
 	// movedLastTick is true when the most recent tick changed the player's
 	// position. Unlike the cosmetic moving flag it has no hold.
@@ -634,10 +638,10 @@ func (r *room) step() {
 		// The float counts as out for this tick if it was on the water
 		// before the angler's Tick or is after it, so the player still gets
 		// the swirl of the fish that bolted when their own bite ended.
-		p.floatOut = false
+		p.floatOut, p.baitMethod = false, ""
 		for _, v := range []fishing.View{viewAfter, viewBefore} {
 			if v.Phase == fishing.PhaseWaiting || v.Phase == fishing.PhaseBiting || v.Phase == fishing.PhaseFighting {
-				p.floatOut, p.floatX, p.floatZ = true, v.FloatX, v.FloatZ
+				p.floatOut, p.floatX, p.floatZ, p.baitMethod = true, v.FloatX, v.FloatZ, v.Method
 			}
 		}
 	}

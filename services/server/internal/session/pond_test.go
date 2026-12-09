@@ -351,7 +351,7 @@ func TestRefusedBiteOfferIsReleased(t *testing.T) {
 	g := newRig(t, 37, 1)
 	g.toWaiting(0)
 	// The angler is swapped for one that refuses everything.
-	stub := &stubAngler{view: fishing.View{Phase: fishing.PhaseWaiting, FloatX: -14, FloatZ: 23.5}}
+	stub := &stubAngler{view: fishing.View{Phase: fishing.PhaseWaiting, FloatX: -14, FloatZ: 23.5, Method: gamedata.MethodFloat}}
 	g.r.players[0].angler = stub
 	for i := 0; i < 200*TickRateHz && g.r.counters.bitesRefused == 0; i++ {
 		for _, m := range g.tick() {

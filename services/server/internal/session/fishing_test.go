@@ -1411,15 +1411,17 @@ type stubAngler struct {
 	ticks int
 }
 
-func (s *stubAngler) Cast(_, _, _, _ float64) fishing.CastResult { return fishing.CastAccepted }
-func (s *stubAngler) CastCooldown() uint32                       { return 0 }
-func (s *stubAngler) OfferBite(string, float64) bool             { return false }
-func (s *stubAngler) Strike()                                    {}
-func (s *stubAngler) Retrieve()                                  {}
-func (s *stubAngler) SetReeling(bool)                            {}
-func (s *stubAngler) AdjustDrag(int)                             {}
-func (s *stubAngler) SetFrozen(bool)                             {}
-func (s *stubAngler) Abandon() fishing.Event                     { return fishing.Event{} }
+func (s *stubAngler) Cast(_, _, _, _ float64, _ gamedata.Method) fishing.CastResult {
+	return fishing.CastAccepted
+}
+func (s *stubAngler) CastCooldown() uint32           { return 0 }
+func (s *stubAngler) OfferBite(string, float64) bool { return false }
+func (s *stubAngler) Strike()                        {}
+func (s *stubAngler) Retrieve()                      {}
+func (s *stubAngler) SetReeling(bool)                {}
+func (s *stubAngler) AdjustDrag(int)                 {}
+func (s *stubAngler) SetFrozen(bool)                 {}
+func (s *stubAngler) Abandon() fishing.Event         { return fishing.Event{} }
 func (s *stubAngler) Tick() fishing.Event {
 	s.ticks++
 	ev := s.event
@@ -1439,7 +1441,7 @@ func TestEveryAnglerTicksExactlyOncePerTick(t *testing.T) {
 	_, p1 := mustJoin(t, r, "An")
 	mustJoin(t, r, "Binh")
 	mustJoin(t, r, "Chi")
-	stubs[1].view = fishing.View{Phase: fishing.PhaseWaiting} // one fishing, two idle
+	stubs[1].view = fishing.View{Phase: fishing.PhaseWaiting, Method: gamedata.MethodFloat} // one fishing, two idle
 	for i := 0; i < 25; i++ {
 		r.step()
 	}
@@ -1468,6 +1470,9 @@ func TestNonFiniteViewIsNeverSent(t *testing.T) {
 		"infinite float dx": func(v *fishing.View) { v.FloatDx = math.Inf(1) },
 		"NaN float tilt":    func(v *fishing.View) { v.FloatTilt = math.NaN() },
 		"unknown phase":     func(v *fishing.View) { v.Phase = fishing.Phase(99) },
+		"NaN tip dy":        func(v *fishing.View) { v.TipDy = math.NaN() },
+		"no method":         func(v *fishing.View) { v.Method = "" },
+		"unknown method":    func(v *fishing.View) { v.Method = "spinning" },
 	}
 	for name, corrupt := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -1480,7 +1485,7 @@ func TestNonFiniteViewIsNeverSent(t *testing.T) {
 			}
 			id, peer := mustJoin(t, r, "An")
 			drain(t, peer)
-			stubs[0].view = fishing.View{Phase: fishing.PhaseFighting, TensionN: 10, BreakN: 42, LineOutM: 12, SpoolCapacityM: 50, FloatX: 1, FloatZ: 30, DragN: 16}
+			stubs[0].view = fishing.View{Phase: fishing.PhaseFighting, TensionN: 10, BreakN: 42, LineOutM: 12, SpoolCapacityM: 50, FloatX: 1, FloatZ: 30, DragN: 16, Method: gamedata.MethodFloat}
 			if snap := stepSnapshot(t, r, peer); len(snap.GetFishing()) != 1 {
 				t.Fatalf("a healthy view was not sent: %v", snap)
 			}
@@ -1510,10 +1515,11 @@ func TestWireFishingStateMapsEveryField(t *testing.T) {
 		FishX: 4.5, FishZ: 5.5, TensionN: 6.5, BreakN: 7.5, LineOutM: 8.5, SpoolCapacityM: 9.5,
 		SlipSpeedMs: 10.5, ReelSpeedMs: 11.5, Wearing: true, Exhausted: true, Thrashing: true,
 		FloatDy: -12.5, FloatDx: 13.5, FloatTilt: 0.5,
+		Method: gamedata.MethodBottom, TipDy: -14.5,
 	}
 	// Guard: a field added to View must be added to this test and the mapping.
-	if n := reflect.TypeOf(v).NumField(); n != 20 {
-		t.Fatalf("fishing.View has %d fields; this test and wireFishingState know 20", n)
+	if n := reflect.TypeOf(v).NumField(); n != 22 {
+		t.Fatalf("fishing.View has %d fields; this test and wireFishingState know 22", n)
 	}
 	fs, ok := wireFishingState(9, v)
 	if !ok {
@@ -1525,6 +1531,7 @@ func TestWireFishingStateMapsEveryField(t *testing.T) {
 		FishX: 4.5, FishZ: 5.5, TensionN: 6.5, BreakN: 7.5, LineOutM: 8.5, SpoolCapacityM: 9.5,
 		SlipSpeedMs: 10.5, ReelSpeedMs: 11.5, Wearing: true, Exhausted: true, Thrashing: true,
 		FloatDy: -12.5, FloatDx: 13.5, FloatTilt: 0.5,
+		Method: ufjv1.FishingMethod_FISHING_METHOD_BOTTOM, TipDy: -14.5,
 	}
 	if !proto.Equal(fs, want) {
 		t.Fatalf("got  %v\nwant %v", fs, want)
@@ -1552,6 +1559,34 @@ func TestWireEnumMappings(t *testing.T) {
 	}
 	if _, ok := wirePhase(fishing.PhaseIdle); ok {
 		t.Error("idle has no wire phase")
+	}
+	// Methods: the server never sends UNSPECIFIED, and reads it as float.
+	for in, want := range map[gamedata.Method]ufjv1.FishingMethod{
+		gamedata.MethodFloat:  ufjv1.FishingMethod_FISHING_METHOD_FLOAT,
+		gamedata.MethodBottom: ufjv1.FishingMethod_FISHING_METHOD_BOTTOM,
+	} {
+		if got, ok := wireMethod(in); !ok || got != want {
+			t.Errorf("wireMethod(%q) = %v, %v; want %v", in, got, ok, want)
+		}
+	}
+	for _, in := range []gamedata.Method{"", "spinning"} {
+		if _, ok := wireMethod(in); ok {
+			t.Errorf("wireMethod(%q) has a wire value", in)
+		}
+	}
+	for in, want := range map[ufjv1.FishingMethod]gamedata.Method{
+		ufjv1.FishingMethod_FISHING_METHOD_UNSPECIFIED: gamedata.MethodFloat,
+		ufjv1.FishingMethod_FISHING_METHOD_FLOAT:       gamedata.MethodFloat,
+		ufjv1.FishingMethod_FISHING_METHOD_BOTTOM:      gamedata.MethodBottom,
+	} {
+		if got, ok := methodFromWire(in); !ok || got != want {
+			t.Errorf("methodFromWire(%v) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+	for _, in := range []ufjv1.FishingMethod{3, 99, -1, math.MaxInt32, math.MinInt32} {
+		if got, ok := methodFromWire(in); ok || got != "" {
+			t.Errorf("methodFromWire(%d) = %q, %v; want no method", in, got, ok)
+		}
 	}
 	outcomes := map[fishing.Outcome]ufjv1.FishingResult_Outcome{
 		fishing.OutcomeNone:       ufjv1.FishingResult_OUTCOME_UNSPECIFIED,
@@ -1649,7 +1684,7 @@ func benchmarkFighting(b *testing.B, players int) {
 				switch v := a.View(); v.Phase {
 				case fishing.PhaseIdle:
 					if a.CastCooldown() == 0 {
-						a.Cast(p.state.X, p.state.Z, 0, 0.5)
+						a.Cast(p.state.X, p.state.Z, 0, 0.5, gamedata.MethodFloat)
 					}
 				case fishing.PhaseWaiting:
 					if !a.OfferBite(heavy.ID, heavy.WeightKg[1]) {

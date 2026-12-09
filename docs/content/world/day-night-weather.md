@@ -1,6 +1,6 @@
 # Ngày/đêm và thời tiết
 
-- **Phiên bản:** v2.3 (2026-12-04). v2 do agent `game-designer` soạn; v2.1 sửa theo review lần 2 (mục 13); v2.2 đổi tiêu chí độ đọc được thành một chiều; v2.3 thay tỉ số bằng sàn tuyệt đối ΔL\* (người dùng chốt 2026-12-04, PLAN.md mục 16).
+- **Phiên bản:** v2.5 (2026-12-09). v2 do agent `game-designer` soạn; v2.1 sửa theo review lần 2 (mục 13); v2.2 đổi tiêu chí độ đọc được thành một chiều; v2.3 thay tỉ số bằng sàn tuyệt đối ΔL\* (người dùng chốt 2026-12-04, PLAN.md mục 16); v2.4 đổi sàn từ phân vị 95 sang số pixel đổi ≥ 3 ΔL\*, phao đứng yên ở cảnh chính chỉ báo cáo (người dùng chốt 2026-12-08), thêm sàn ánh sáng lúc chạng vạng (sau review đối kháng cùng ngày); v2.5 (2026-12-09) miễn gate bóng cá khi tối (đêm hẳn hoặc nền dưới BG_FLOOR), dưới mây bóng cá là mảng tối (người dùng chốt 2026-12-09).
 - **Loại:** môi trường và cân bằng.
 - **Phạm vi:** Phase 6.
 - **Trạng thái:** đã qua hai lượt review đối kháng. Không còn BLOCKER hay MAJOR sau v2.1; đủ để thiết kế kỹ thuật.
@@ -32,7 +32,7 @@
 | 8 | Hash độc lập cho từng ô thời tiết, kèm `noRepeat` | Xích Markov có tính bền | Chân thực, và tỉ lệ thời tiết được đặc tả rõ |
 | 9 | Đồng hồ suy từ `server_tick` | Message `WorldClock` chỉ dùng số không âm, hiệu chỉnh khi lệch ≥ 0,5 s | `time.Ticker` trễ dần so với giờ thật |
 | 10 | PhotoDome + HDR cố định | Trời thủ tục theo vật lý, IBL sinh theo giờ | Ảnh trời in sẵn mặt trời ở một chỗ |
-| 11 | Độ đọc được xét một chiều | Xét hai chiều: tương phản đêm và mưa nằm trong [0,8; 1,25] lần ban ngày; thêm bóng cá lúc kéo | Ban đêm có thể dễ đọc hơn ban ngày. **Đã thay ngày 2026-12-04:** người dùng chốt quay về một chiều (≥ 0,8), vì giữ cận trên buộc phải làm mờ nguồn sáng thật và chuẩn hóa độ sáng vật theo nền, trái với chân thực. Độ dễ đọc ban đêm đưa vào playtest. **Thay lần nữa cùng ngày (v2.3):** bỏ tỉ số, dùng sàn tuyệt đối ΔL\* (mục 7), vì ánh sáng đúng vật lý cho tỉ số âm u/mưa ban ngày chỉ 0,1–0,3 |
+| 11 | Độ đọc được xét một chiều | Xét hai chiều: tương phản đêm và mưa nằm trong [0,8; 1,25] lần ban ngày; thêm bóng cá lúc kéo | Ban đêm có thể dễ đọc hơn ban ngày. **Đã thay ngày 2026-12-04:** người dùng chốt quay về một chiều (≥ 0,8), vì giữ cận trên buộc phải làm mờ nguồn sáng thật và chuẩn hóa độ sáng vật theo nền, trái với chân thực. Độ dễ đọc ban đêm đưa vào playtest. **Thay lần nữa cùng ngày (v2.3):** bỏ tỉ số, dùng sàn tuyệt đối ΔL\* (mục 7), vì ánh sáng đúng vật lý cho tỉ số âm u/mưa ban ngày chỉ 0,1–0,3. **v2.4 (2026-12-08):** sàn tính bằng số pixel đổi thay cho phân vị 95 |
 | 12 | D1: 100 % có tín hiệu trong 60 s | ≥ 98 % | Ban ngày hiện chỉ đạt 99,4 % |
 
 ## 1. Trải nghiệm người chơi
@@ -311,18 +311,18 @@ Giới hạn của D3 (review): cửa sổ 60 phút luôn chứa ít nhất mộ
 - **Hạng Cúp** không đổi theo buổi.
 - **Số đo Phase 5** cần ghi chú: rô phi chậm hơn khoảng 8 %, chép nhanh hơn khoảng 8 %.
 
-## 7. Đọc phao và dấu hiệu (sàn tuyệt đối, từ v2.3)
+## 7. Đọc phao và dấu hiệu (sàn tuyệt đối, từ v2.3; số pixel, từ v2.4)
 
-**Ánh sáng:** chân thực. Dưới mây, tổng độ rọi không vượt trời quang ở cùng độ cao mặt trời và độ chói tầng mây khớp độ rọi khuếch tán; lấp lánh trăng tỉ lệ cường độ trăng. Không chuẩn hóa độ sáng vật theo nền, không thêm trợ giúp phi vật lý để vật dễ đọc hơn. Que phát sáng ban đêm là nguồn sáng thật và được phép rõ hơn ban ngày.
+**Ánh sáng:** chân thực. Dưới mây, tổng độ rọi không vượt trời quang ở cùng độ cao mặt trời và độ chói tầng mây khớp độ rọi khuếch tán; lấp lánh trăng tỉ lệ cường độ trăng. **Chạng vạng (v2.4):** cảnh không bao giờ tối hơn đêm cùng thời tiết, vì chạng vạng thật luôn sáng hơn ánh trăng còn đêm của game được làm sáng hơn thực tế cho dễ đọc; phần thiếu bù vào tầng mây khi có mây (tầng mây vẫn khớp độ rọi khuếch tán), vào fill khi trời quang. Trước đó, seed 4 tìm ra lúc mặt trời −0,4° dưới mây cảnh không còn ánh khuếch tán nào, và trời quang lúc mọc chỉ bằng nửa đêm trăng. Không chuẩn hóa độ sáng vật theo nền, không thêm trợ giúp phi vật lý để vật dễ đọc hơn. Que phát sáng ban đêm là nguồn sáng thật và được phép rõ hơn ban ngày.
 
-**Cổng (`assumed`):** ảnh chụp 720p ở Low và High, cho mọi buổi × thời tiết và tập giữ lại. Với mỗi đối tượng gate, **phân vị 95 của |ΔL\*| (CIELAB, ảnh sRGB hiển thị) giữa cặp ảnh có/không có đối tượng (hoặc trước/sau chuyển động) trong ROI ≥ 3**. Lý do chọn: JND của ΔL\* khoảng 1–2; 3 là mức thấy được khi chú ý, chưa phải nổi bật. Phân vị 95 thay cho trung bình để ROI rộng không pha loãng một vật nhỏ. Đối tượng gate: phao (cảnh chính và inset), chuyển động cắn (cảnh chính và inset), ba loại dấu hiệu. **Bóng cá ban đêm không gate:** người chơi dựa vào gợn, dây và âm thanh; vẫn đo và báo cáo.
+**Cổng (`assumed`):** ảnh chụp 720p ở Low và High, cho mọi buổi × thời tiết và tập giữ lại. Với mỗi đối tượng gate, **ít nhất N = 20 pixel trong ROI có |ΔL\*| ≥ 3** (CIELAB, ảnh sRGB hiển thị, giữa cặp ảnh có/không có đối tượng hoặc trước/sau chuyển động), sau khi trừ số pixel đổi ≥ 3 giữa cặp ảnh nhiễu (hai lần vẽ cùng một cảnh; với phao là cùng khoảnh khắc, với cắn và dấu hiệu là hai lượt cách nhau khoảng 0,3 s, đồng hồ nước và mưa dừng). Lý do chọn: JND của ΔL\* khoảng 1–2 trên nền phẳng; 3 là mức thấy được khi chú ý, chưa phải nổi bật. 20 px ở 720p là một đốm cỡ 4 × 5 px (`assumed`). **Đây là sàn kỹ thuật, chưa phải sàn cảm nhận:** chưa hiệu chỉnh bằng người nhìn, và mặt nước có vân sóng che lấp làm ΔL\* 3 khó thấy hơn trên nền phẳng. Dòng gate dưới 40 px được gắn cờ "sát ngưỡng" (hai lượt cùng code lệch tới 2 lần vì vị trí cá và dấu hiệu rút lại) và đưa vào kịch bản playtest. Cặp nhiễu không thấy hạt và vòng mưa nhấp nháy (mưa đứng yên khi đo); phân biệt lăn tăn với mưa là tiêu chí riêng ở mục 1, chưa đo. Đếm pixel không phụ thuộc cỡ ROI, nên ROI rộng (ví dụ đặt theo quầng đêm) không pha loãng một vật nhỏ — điều phân vị 95 của v2.3 không giữ được (lượt đo 2026-12-08: 31 dòng inset có 149–684 px đổi ≥ 3 mà p95 thấp hoặc bằng 0). Đối tượng gate: phao ở inset, chuyển động cắn ở inset và ở cảnh chính (inset tắt được bằng Z), ba loại dấu hiệu, bóng cá trừ lúc tối (`night` ≥ 1, hoặc độ chói trung bình của nước trong ROI dưới BG_FLOOR = 0,016 Y tuyến tính — mức đã cố định trước mọi lần đo, bằng sàn đêm; v2.5, người dùng chốt 2026-12-09). **Phao đứng yên ở cảnh chính (25 m) chỉ báo cáo:** ở 720p phao chỉ còn 4–24 px kể cả ban ngày; người chơi đọc phao qua inset (camera zoom phao, PLAN.md mục 2.3). **Bóng cá lúc tối không gate:** trên mặt nước gần đen lưng cá thật cũng không hiện; người chơi dựa vào gợn, dây và âm thanh; vẫn đo và báo cáo. Ban ngày, kể cả âm u và mưa, bóng cá vẫn gate. Phân vị 95 của |ΔL\*| vẫn được báo cáo.
 
 **Báo cáo, không gate:** tỉ số Weber tuyến tính so với ngày/quang (cách đo của v2.2). Âm u, mưa và đêm khó đọc hơn trưa nắng là độ khó thật; playtest phải hỏi người chơi có thấy nó bất công không.
 
 Các đối tượng:
 - phao và chuyển động cắn ở 25 m;
 - ba loại dấu hiệu ở 20 m;
-- bóng cá lúc kéo: mặt nước vỡ quanh con cá. Khi lấp lánh của ánh sáng trực tiếp (mặt trời hoặc trăng) sáng hơn bầu trời mà nước lặng phản chiếu thì vẽ lớp sáng (cộng, tỉ lệ ánh sáng trực tiếp), ngược lại vẽ lớp tối (độ đục cố định); xem `AnglerRig.setLight` và `docs/design/phase-6-readability.md` mục 2.4.
+- bóng cá lúc kéo: mặt nước vỡ quanh con cá. Khi lấp lánh của ánh sáng trực tiếp (mặt trời hoặc trăng) sáng hơn bầu trời mà nước lặng phản chiếu thì vẽ lớp sáng (cộng, tỉ lệ ánh sáng trực tiếp), ngược lại vẽ lớp tối (độ đục cố định). Lấp lánh là ảnh của đĩa mặt trời hoặc trăng, nên chỉ phần ánh sáng đi qua mây thành tia mới tạo ra nó: lấp lánh nhân (1 − độ phủ mây) (v2.5, `assumed`); dưới mây phủ kín bóng cá luôn là lớp tối. Xem `AnglerRig.setLight` và `docs/design/phase-6-readability.md` mục 2.4.
 
 **Ban đêm:**
 - Sàn sáng tối thiểu là hemispheric fill màu trăng.

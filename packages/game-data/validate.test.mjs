@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { arcContains, checkProgressionLock, classFloorG, classIndexOf, densityIn, isWalkable, progressionLock, speciesRangeG, validateAll } from './validate.mjs';
+import { arcContains, bellCadenceProblems, bottomWindowS, checkProgressionLock, classFloorG, classIndexOf, densityIn, floatWindowS, isWalkable, progressionLock, pullHeavyProblem, speciesRangeG, validateAll } from './validate.mjs';
 
 const load = (name) => JSON.parse(readFileSync(new URL(`./data/${name}.json`, import.meta.url), 'utf8'));
 const data = () => ({ species: load('species'), gear: load('gear'), zones: load('zones'), fishing: load('fishing'), progression: load('progression') });
@@ -33,13 +33,100 @@ test('the shipped data files are valid', () => {
   assert.deepEqual(validateAll(data()), []);
 });
 
-test('MVP scope is what PLAN.md says: three species and one eight-player float-fishing lake', () => {
+test('scope is what PLAN.md says: three species and one eight-player lake with float and, from Phase 6, bottom fishing', () => {
   const { species, zones } = data();
   assert.deepEqual(species.species.map((s) => s.id).sort(), ['common_carp', 'grass_carp', 'tilapia']);
   assert.equal(zones.zones.length, 1);
   assert.equal(zones.zones[0].inMvp, true);
   assert.equal(zones.zones[0].maxPlayers, 8);
-  assert.deepEqual(zones.zones[0].methods, ['float']);
+  assert.deepEqual(zones.zones[0].methods, ['float', 'bottom']);
+});
+
+// ---- bottom fishing (docs/design/phase-6-bottom-fishing.md section 3)
+test('bottom bite windows match the float windows of the same species (0.6 / 2.0 / 1.8 s)', () => {
+  const d = data();
+  const want = { tilapia: 0.6, common_carp: 2.0, grass_carp: 1.8 };
+  for (const [id, w] of Object.entries(want)) {
+    assert.ok(Math.abs(bottomWindowS(sp(d, id).bottomBite) - w) < 1e-9, `${id} bottom window`);
+    assert.ok(Math.abs(floatWindowS(sp(d, id).bite) - w) < 1e-9, `${id} float window`);
+  }
+  assert.deepEqual(['tilapia', 'common_carp', 'grass_carp'].map((id) => sp(d, id).bottomBite.kind), ['tap', 'pull', 'dropback']);
+});
+test('the common carp reaches the heavy bell between windowStart - 0.2 s and windowStart, two ticks clear of both', () => {
+  const d = data();
+  assert.equal(pullHeavyProblem(sp(d, 'common_carp').bottomBite, d.fishing.methods.bottom.bell.heavyM), null);
+});
+test('the bell cadence holds for the three species: quiet moves stay light and slow, clunks are fast', () => {
+  const d = data();
+  for (const id of ['tilapia', 'common_carp', 'grass_carp']) {
+    assert.deepEqual(bellCadenceProblems(sp(d, id).bottomBite, d.fishing.methods.bottom.bell), [], id);
+  }
+});
+// The two mutations an adversarial review regenerated vectors for and passed every test with
+// (2026-12-09): a common carp knock that rings "keng" and a grass carp rise too slow to clunk.
+rejects('reviewer mutation: common carp knock rings heavy', (d) => (sp(d, 'common_carp').bottomBite.knockDepthM = 0.035), 'common_carp.bottomBite: knockDepthM 0.035 m reaches bell.heavyM');
+rejects('reviewer mutation: grass carp rise too slow to clunk', (d) => (sp(d, 'grass_carp').bottomBite.riseS = 0.2), 'grass_carp.bottomBite: riseM / riseS = 0.2500 m/s is no clunk');
+// A tap exactly at heavyM rings heavy (bell.mjs: dy <= -heavyM), so the rule is strict.
+rejects('tilapia tap rings heavy', (d) => (sp(d, 'tilapia').bottomBite.tapDepthM = [0.012, 0.03]), 'tilapia.bottomBite: tapDepthM[1] 0.03 m reaches bell.heavyM');
+rejects('grass carp twitch rings heavy', (d) => { sp(d, 'grass_carp').bottomBite.twitchM = 0.031; sp(d, 'grass_carp').bottomBite.twitchS = 0.6; }, 'grass_carp.bottomBite: twitchM 0.031 m reaches bell.heavyM');
+// With heavyM 0.03 and segments of >= 3 ticks a quiet move can rise at most 0.03 / 0.1 = 0.3 m/s,
+// exactly clunkSpeedMs; the slow rule bites when clunkSpeedMs is lowered.
+rejects('tilapia tap rises fast enough to clunk', (d) => (d.fishing.methods.bottom.bell.clunkSpeedMs = 0.18), 'tilapia.bottomBite: tapDepthM[1] / tapUpS = 0.1800 m/s would clunk');
+rejects('common carp knock rises fast enough to clunk', (d) => (d.fishing.methods.bottom.bell.clunkSpeedMs = 0.12), 'common_carp.bottomBite: knockDepthM / (knockS / 2) = 0.1333 m/s would clunk');
+rejects('grass carp twitch rises fast enough to clunk', (d) => { sp(d, 'grass_carp').bottomBite.twitchM = 0.02; d.fishing.methods.bottom.bell.clunkSpeedMs = 0.12; }, 'grass_carp.bottomBite: twitchM / (twitchS / 2) = 0.1333 m/s would clunk');
+rejects('tilapia release too slow to clunk', (d) => (sp(d, 'tilapia').bottomBite.releaseS = 0.2), '(takeDepthM + releaseKickM) / releaseS = 0.3000 m/s is no clunk');
+rejects('common carp release too slow to clunk', (d) => (sp(d, 'common_carp').bottomBite.releaseS = 0.6), 'runDepthM / releaseS = 0.3667 m/s is no clunk');
+rejects('grass carp release too slow to clunk', (d) => (sp(d, 'grass_carp').bottomBite.releaseS = 0.3), 'pullDepthM / releaseS = 0.3333 m/s is no clunk');
+rejects('a shallower heavy bell makes the common carp knock ring heavy', (d) => (d.fishing.methods.bottom.bell.heavyM = 0.02), 'knockDepthM 0.02 m reaches bell.heavyM');
+test('bell cadence: the bounds are exact', () => {
+  const bell = { strokeM: 0.004, heavyM: 0.03, clunkSpeedMs: 0.3, maxStrokesPerS: 45 };
+  // 0.02998 m < heavyM, 0.2998 m/s < clunkSpeedMs, (0.0275 + 0.01) / 0.1 = 0.375 m/s = 0.3 * 1.25
+  const tap = { kind: 'tap', tapDepthM: [0.01, 0.02998], tapUpS: 0.1, takeDepthM: 0.0275, releaseKickM: 0.01, releaseS: 0.1 };
+  assert.deepEqual(bellCadenceProblems(tap, bell), []);
+  // At heavyM the tap rings heavy (and rises at clunkSpeedMs): both rules.
+  assert.equal(bellCadenceProblems({ ...tap, tapDepthM: [0.01, 0.03] }, bell).length, 2);
+  assert.equal(bellCadenceProblems({ ...tap, tapDepthM: [0.01, 0.03], tapUpS: 0.2 }, bell).length, 1);
+  assert.equal(bellCadenceProblems({ ...tap, takeDepthM: 0.027 }, bell).length, 1);
+  assert.deepEqual(bellCadenceProblems({ ...tap, kind: 'wobble' }, bell), []);
+  assert.deepEqual(bellCadenceProblems(tap, undefined), []);
+  assert.deepEqual(bellCadenceProblems({ ...tap, tapUpS: 0 }, bell).length, 0); // the zero duration is reported by the per-kind checks
+});
+rejects('first method is not float', (d) => (zone0(d).methods = ['bottom', 'float']), 'first method must be "float"');
+rejects('bottom without float', (d) => (zone0(d).methods = ['bottom']), 'first method must be "float"');
+rejects('method listed twice', (d) => (zone0(d).methods = ['float', 'float']), 'methods: has duplicates');
+rejects('no method', (d) => (zone0(d).methods = []), 'methods: must be a non-empty list');
+rejects('zone method not described in fishing.methods', (d) => delete d.fishing.methods.bottom, '"bottom" is not described in fishing.methods');
+rejects('fishing.methods missing', (d) => delete d.fishing.methods, 'fishing.methods: must be an object');
+rejects('fishing.methods without float', (d) => delete d.fishing.methods.float, 'fishing.methods.float: is required');
+rejects('unknown method in fishing.methods', (d) => (d.fishing.methods.spinning = { nameVi: 'x' }), 'fishing.methods: unknown key "spinning"');
+rejects('zero tip deflection bound', (d) => (d.fishing.methods.bottom.maxTipDeflectM = 0), 'maxTipDeflectM');
+rejects('bell missing a number', (d) => delete d.fishing.methods.bottom.bell.heavyM, 'bell.heavyM');
+rejects('bell with a negative number', (d) => (d.fishing.methods.bottom.bell.strokeM = -1), 'bell.strokeM');
+rejects('bell with an unknown key', (d) => (d.fishing.methods.bottom.bell.volume = 1), 'unknown key "volume"');
+rejects('species of a bottom zone without bottomBite', (d) => delete sp(d, 'grass_carp').bottomBite, 'grass_carp.bottomBite: is required');
+rejects('unknown bottom bite kind', (d) => (sp(d, 'tilapia').bottomBite.kind = 'wobble'), 'bottomBite.kind');
+rejects('bottom bite with a key of another kind', (d) => (sp(d, 'tilapia').bottomBite.knockS = 0.3), 'unknown key "knockS"');
+rejects('bottom bite missing a key', (d) => delete sp(d, 'common_carp').bottomBite.runDepthM, 'bottomBite.runDepthM');
+rejects('fractional tap count', (d) => (sp(d, 'tilapia').bottomBite.taps = [1.5, 3]), 'bottomBite.taps');
+rejects('negative release kick', (d) => (sp(d, 'tilapia').bottomBite.releaseKickM = -0.01), 'releaseKickM');
+rejects('tap shorter than three ticks', (d) => (sp(d, 'tilapia').bottomBite.tapDownS = 0.09), 'tapDownS: 0.09 s is shorter than 3 ticks');
+rejects('knock half shorter than three ticks', (d) => (sp(d, 'common_carp').bottomBite.knockS = 0.15), 'knockS/2');
+rejects('pause shorter than three ticks', (d) => (sp(d, 'grass_carp').bottomBite.pauseS = [0.05, 1.0]), 'pauseS[0]');
+rejects('settle shorter than three ticks', (d) => (d.fishing.bite.settleS = 0.05), 'settleS: 0.05 s is shorter than 3 ticks');
+rejects('tip deflection beyond the bound', (d) => (sp(d, 'common_carp').bottomBite.runDepthM = 0.35), 'runDepthM: 0.35 m exceeds');
+rejects('tip kick beyond the bound', (d) => (sp(d, 'grass_carp').bottomBite.riseM = 0.31), 'riseM: 0.31 m exceeds');
+rejects('bottom window longer than the float window', (d) => (sp(d, 'tilapia').bottomBite.takeHoldS = 0.6), 'they must match within 0.05 s');
+rejects('pull window shorter than the float window', (d) => (sp(d, 'common_carp').bottomBite.runS = 0.5), 'they must match within 0.05 s');
+rejects('pull window opening after the take', (d) => (sp(d, 'common_carp').bottomBite.windowDelayS = 2.4), 'the strike window would open after the take has ended');
+rejects('two species with the same rod tip signal', (d) => (sp(d, 'grass_carp').bottomBite = structuredClone(sp(d, 'common_carp').bottomBite)), 'own rod tip signal');
+rejects('pull reaching the heavy bell too early', (d) => (sp(d, 'common_carp').bottomBite.pullDepthM = 0.16), 'reaches the heavy bell');
+rejects('pull reaching the heavy bell too late', (d) => (sp(d, 'common_carp').bottomBite.pullDepthM = 0.1), 'reaches the heavy bell');
+rejects('pull that never reaches the heavy bell', (d) => (sp(d, 'common_carp').bottomBite.pullDepthM = 0.02), 'never reaches the heavy bell');
+test('accepts: a species outside every bottom zone without bottomBite', () => {
+  assert.deepEqual(problemsAfter((d) => { zone0(d).methods = ['float']; delete sp(d, 'tilapia').bottomBite; }), []);
+});
+test('accepts: a float-only zone', () => {
+  assert.deepEqual(problemsAfter((d) => { zone0(d).methods = ['float']; }), []);
 });
 
 // ---- species

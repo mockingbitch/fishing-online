@@ -86,7 +86,7 @@ Bảng thứ tư, `schema_migrations`, là sổ sách của trình chạy migrat
 | `src/game/player` | Nhịp input theo tick của server, dự đoán, hòa giải, làm mượt vị trí vẽ, hình nộm và chu kỳ bước |
 | `src/game/fishing` | Input câu cá, trạng thái hiển thị suy từ message của server, dây và cần (chỉ để vẽ), phao, HUD lực căng |
 | `src/game/audio` | Âm thanh tổng hợp bằng Web Audio, tham số suy từ trạng thái server |
-| `src/game/camera` | Camera góc nhìn thứ ba, xoay bằng kéo chuột, không lọt xuống đất hay nước |
+| `src/game/camera` | Camera chính: góc nhìn thứ ba (mặc định), xoay bằng kéo chuột, không lọt xuống đất hay nước; góc nhìn thứ nhất là một chế độ của cùng camera (`thirdPerson`), bật bằng V hoặc cuộn bánh xe quá mức gần nhất, ẩn thân và đầu của chính mình theo layer (`src/game/layers.ts`), vẫn vẽ cần và tay cầm cần |
 | `src/net` | `GameClient` (trạng thái kết nối, RTT), kiểm tra tên hiển thị, hỏi trạng thái server |
 | `src/ui` | `GameCanvas` (cầu nối duy nhất giữa React và engine), bảng trạng thái, banner kết nối, chọn chất lượng |
 
@@ -203,6 +203,28 @@ Thiết kế: `docs/design/phase-6-day-night-weather.md`; nội dung: `docs/cont
 - **Client:** `src/game/world/sky/` (trời Preetham, probe phản chiếu chỉ vẽ trời làm lại theo lịch, sao/trăng, `SkyClock` giữ pha khi nối lại), `world/rain/` (gợn mưa qua plugin vật liệu; hạt mưa GPU chỉ ở High), que phát sáng trên phao ban đêm, âm nền tổng hợp (`audio/ambience.ts`). Phần trời tải động để chunk chính dưới 2000 kB. Probe lỗi thì dùng ánh sáng dự phòng và báo trong `problems`.
 - **Kiểm chứng:** `TestPeriodTrack`, `TestRecastAroundPeriodChange`, `TestJourneyD3` (Go); `scripts/contrast-shots.mjs` đo tương phản phao, dấu hiệu và bóng cá theo buổi × thời tiết; `smoke.mjs --day-cycle`.
 
+## Câu đáy (Phase 6)
+
+Thiết kế: `docs/design/phase-6-bottom-fishing.md`. Đề xuất: `docs/content/techniques/bottom-fishing.md`. Quyết định: PLAN.md mục 2.5 và 16.
+
+- **Client:**
+  - Chọn kỹ thuật bằng phím B hoặc nút HUD, chỉ khi idle.
+  - Gửi `CastRequest.method`, là ý định chọn đồ câu.
+- **Server:**
+  - Kiểm `method` theo `zones[].methods`.
+  - Dựng tín hiệu đầu cần bằng `fishing.MakeBottomBiteScript` (chỉ trục Dy, cửa sổ bằng câu phao cùng loài).
+  - Gửi `FishingState.method` và `tip_dy` (tư thế của tick hiện tại, chỉ khi BITING).
+  - Fish AI không đổi.
+  - Người câu đáy không nhận dấu hiệu qua nhánh "quanh phao của mình" (G1).
+- **Client trình bày:**
+  - Cần gác trên cọc; ngọn sơn võng theo `tip_dy`, độ võng dồn ở đoạn ngọn.
+  - Chuông: `@ufj/game-data/bell` chạy trên chuỗi `tip_dy` theo tick server, không theo frame. Tiếng tổng hợp bằng WebAudio, có hạ âm nền.
+  - Inset nhìn ngọn từ bên hông; camera "chờ đáy"; pitch góc nhìn thứ nhất khi gác cần.
+- **Kiểm chứng:**
+  - Golden trace câu phao ở hai tầng Angler và room.
+  - Vector đầu cần do Go sinh, `bell.test.mjs` chạy luật chuông và bộ phân loại trên đó.
+  - Luật nhịp chuông trong `validate.mjs`.
+
 ## Giới hạn đã biết
 
 - Vào lại sau khi hết thời gian giữ chỗ là xuất hiện ở điểm spawn; server khởi động lại thì mất mọi chỗ và trận đang dở.
@@ -215,7 +237,17 @@ Thiết kế: `docs/design/phase-6-day-night-weather.md`; nội dung: `docs/cont
 - Chưa đo FPS trên GPU thật; chưa ai nghe âm thanh.
 - Mọi con số của Fish AI là giả định, chỉ được đo bằng mô phỏng; chưa có người thật nào chơi thử. Người đang câu nhận khoảng 8–12 dấu hiệu mỗi phút, chưa biết như vậy có quá dày không.
 - Ảnh chụp trên trình duyệt headless cho thấy gợn lăn tăn ở xa khó thấy; xoáy thì rõ.
-- Phase 6: chuyển bình minh→ngày ở bãi thềm, chép, một phao lệch +8,7 so với mốc (giới hạn đã biết, ngưỡng 12 trong test và đặc tả). Tương phản theo buổi và thời tiết đang được chỉnh; số đo chỉ từ SwiftShader.
+- Câu đáy:
+  - Chưa ai nghe tiếng chuông (headless tắt tiếng).
+  - Chưa playtest; độ khó so với câu phao chỉ đo bằng bot proxy.
+  - Trên Chrome headless (khoảng 10 FPS) bot hay giật muộn nên rô phi trộm mồi.
+  - Khi khung hình khựng, tiếng chuông nhẹ quá hạn hơn 0,25 s bị bỏ; tiếng "keng" và "cạch" mới nhất luôn được giữ.
+  - Cọc và chuông là hình khối dựng bằng code, chưa qua quy trình asset.
+- Phase 6: chuyển bình minh→ngày ở bãi thềm, chép, một phao lệch +8,7 so với mốc (giới hạn đã biết, ngưỡng 12 trong test và đặc tả). Tương phản theo buổi và thời tiết (cổng v2.4, đo 2026-12-08):
+  - Bóng cá ở cảnh chính: sau bản sửa 2026-12-09 (lấp lánh giảm theo mây, lưng cá màu đen; miễn gate khi tối), còn 1 dòng hỏng ở tập giữ lại: buổi sáng âm u, High, 18 px. Người dùng chấp nhận (2026-12-09); playtest quyết có cần bóng đậm hơn không.
+  - Lúc hoàng hôn, trời quang tối hơn trời âm u.
+  - Sàn đêm chỉ cao hơn ngưỡng khoảng 0,5 % ở Low.
+  - Mọi số đo đều từ SwiftShader, chưa đo trên GPU thật. Kết quả chi tiết ở `docs/design/phase-6-readability.md` mục 3.
 
 ## Việc sau Phase 5
 

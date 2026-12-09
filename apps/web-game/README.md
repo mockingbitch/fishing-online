@@ -415,6 +415,7 @@ src/
 - Kiểu JSON của `/readyz` và `/api/v1/version` khai báo trong `src/net/serverStatus.ts` vì đây là endpoint chẩn đoán HTTP, không phải message của game. Message của game sẽ lấy từ code sinh ra trong `packages/game-protocol`.
 - Chữ trên giao diện đang là tiếng Anh; chưa có quyết định về ngôn ngữ giao diện hay i18n.
 - Chunk khởi động 1.992 kB (gzip 539 kB) sau phần client của Phase 3 (1.977 kB sau Phase 2), còn cách ngưỡng cảnh báo 2.000 kB đặt trong `vite.config.ts`; Phase 1 ghi nhận khoảng 1,9 MB (gzip 500 kB). Shader của dây câu (`color`) nằm ở chunk riêng, tải khi dây được vẽ lần đầu. Loader glTF nằm ở chunk riêng, chỉ tải khi nạp đồ vật. Vite còn sinh nhiều chunk shader WGSL của Babylon; chúng không được tải vì client chỉ chạy WebGL2.
+- Phase 6 (câu đáy, 2026-12-09): chunk vào `index` 359 kB (gzip 112 kB) gồm React, màn đăng nhập và sổ cá; trò chơi (`GameCanvas`, Babylon) là chunk lười 1.661 kB (gzip 449 kB), tải ngay khi trang mở. Lỗi tải chunk này không làm trắng trang: `GameLoadBoundary` hiện thông báo tiếng Việt và nút tải lại; trong bản build, `vite:preloadError` tải lại trang một lần (chặn vòng lặp bằng `sessionStorage`, 30 s). Kiểm bằng `node scripts/smoke.mjs <url> --game-chunk-failure`. Chuông (`bellAudio`) và đồ câu đáy (`bottomTackle`) import tĩnh trong chunk trò chơi.
 
 ## Chưa làm hoặc chưa kiểm chứng
 
