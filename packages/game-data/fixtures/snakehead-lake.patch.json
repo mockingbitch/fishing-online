@@ -1,0 +1,39 @@
+{
+  "note": "JSON merge patch over packages/game-data/data (fixtures.mjs, with the $byId list patch). Puts the snakehead (species.json) into freshwater_lake_01 with the densities of docs/content/species/snakehead.md v2 section 4: reed_edge 0.015 by day, 0.24 at twilight (dawn and dusk), 0.12 at night (grass carp at night stays 2.4); 0 in every other region. All assumed and PROVISIONAL. NOT MET (KHONG DAT) on this fixture, 2026-12-09, with this data and with each of the other two options the proposal allows (species.json source): T12d recast every 30 s at dusk 91.0 %, every 15 s at night 94.9 %, every 30 s at night 89.5 % of leaving the bait; D5 one float, dusk start +120 s 92.8 %, night start -60 s 94.2 % (gate >= 95 % for both). Reproduce: cd services/server && go test -count=1 ./internal/fish -run TestSnakeheadMeasurements -v -data.fixture=snakehead-lake; go test -count=1 -timeout 30m ./internal/fish -run TestRecastAroundPeriodChange -v -data.fixture=snakehead-lake. Listed as KNOWN GAP in those tests (not passed). The numbers stay as they are until the user decides; no .snakehead-lake golden is generated. Measured 2026-12-09 and kept unchanged: reed edge first signals snakehead day 1.6 % / dusk 19.9 % / night 11.3 % (targets <= 4, 18-28, 9-18), grass carp 60.5 / 47.6 / 51.9 % (52-68, >= 43, >= 48); grass carp landed per minute at the reed edge vs the real data 0.86-0.90 at dawn and dusk, 0.93-0.94 at night, 0.99-1.00 by day (gate >= 0.80); first snakehead landed at the reed edge, start at any hour, median 12-13 min (gate <= 20); J1 first trophy grass carp 33.7-35.3 min (gate <= 44.9). Until the three-species playtest the snakehead reaches the lake only through this fixture (PLAN.md 16, \"Cá lóc (Phase 6)\", branch a).",
+  "zones": {
+    "zones": {
+      "$byId": {
+        "freshwater_lake_01": {
+          "species": ["tilapia", "common_carp", "grass_carp", "snakehead"],
+          "journalHints": {
+            "snakehead": {
+              "hintVi": "Rình sát bãi sậy; phao bị lôi tuột không báo trước",
+              "hintEn": "Lurks by the reeds; the float is dragged under without warning",
+              "region": "reed_edge",
+              "periodHintVi": "Ra ăn lúc chạng vạng và rạng sáng, đêm thưa",
+              "earlyMissVi": "Giật sớm: cá lóc chưa nuốt mồi",
+              "earlyMissEn": "Too early: the snakehead had not swallowed yet"
+            }
+          },
+          "habitats": {
+            "regions": {
+              "$byId": {
+                "landing_bay": { "density": { "snakehead": 0 } },
+                "reed_edge": {
+                  "density": { "snakehead": 0.015 },
+                  "densityAt": {
+                    "twilight": { "snakehead": 0.24 },
+                    "night": { "grass_carp": 2.4, "snakehead": 0.12 }
+                  }
+                },
+                "margin": { "density": { "snakehead": 0 } },
+                "shelf": { "density": { "snakehead": 0 } },
+                "open_water": { "density": { "snakehead": 0 } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

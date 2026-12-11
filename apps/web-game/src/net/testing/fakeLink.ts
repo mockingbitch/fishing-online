@@ -3,7 +3,7 @@ import fishingData from '@ufj/game-data/fishing' with { type: 'json' };
 import type { JournalSource } from '../../ui/JournalPanel';
 import type { TransportFactory } from '../transport';
 import { FakeBot } from './fakeBot';
-import { demoScript } from './fakeFishing';
+import { demoScript, type FakeBite } from './fakeFishing';
 import { FakeServer, type FakeConnection, type FakeZone } from './fakeServer';
 
 export interface FakeLinkOptions {
@@ -132,7 +132,14 @@ export function createFakeLink(options: FakeLinkOptions) {
     rejectNextCast: (reason: CastRejected_Reason) => void (server.fishing.rejectNextCast = reason),
     ignoreCasts: (ignore: boolean) => void (server.fishing.ignoreCasts = ignore),
     setWaitTicks: (ticks: number) => void (server.fishing.script.waitTicks = ticks),
-    resetScript: () => void (server.fishing.script = demoScript()),
+    resetScript: () => {
+      server.fishing.script = demoScript();
+      server.fishing.biteHoldS = null;
+    },
+    /** Replaces the scripted bite (plain data, FakeBite), for pictures of a bite of another kind (a snakehead's plunge). */
+    setBite: (bite: FakeBite) => void (server.fishing.script.bite = { ...bite, keys: bite.keys.map((key) => ({ ...key })) }),
+    /** With holdAt('biting'): hold the bite this many seconds after its start; null holds it in the middle of the window. */
+    setBiteHoldS: (seconds: number | null) => void (server.fishing.biteHoldS = seconds),
     /** Ends the fight at the next tick. outcome: 'landed' | 'line_break' | 'hook_lost'; cause: 'overload' | 'worn' | 'spool'. */
     endFight: (outcome: 'landed' | 'line_break' | 'hook_lost', cause: 'overload' | 'worn' | 'spool' = 'overload', speciesId = 'common_carp', weightG = 2350) => {
       server.fishing.forceEnd = {

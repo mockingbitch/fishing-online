@@ -2316,7 +2316,9 @@ func (x *SurfaceSign) GetTick() uint64 {
 	return 0
 }
 
-// How a cast ended. Decided by the server only. Sent to everyone in the session.
+// How a cast ended. Decided by the server only. Sent to everyone in the
+// session, with one field (missed_species_id) only in the owner's copy: every
+// other player receives the same result with that field empty.
 type FishingResult struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
 	PlayerId uint32                 `protobuf:"varint,1,opt,name=player_id,json=playerId,proto3" json:"player_id,omitempty"`
@@ -2332,9 +2334,15 @@ type FishingResult struct {
 	// Weight class id from packages/game-data progression.json weightClasses
 	// (for example "trophy"), decided by the server from weight_g. Set only for
 	// OUTCOME_LANDED. A client that does not know the id shows no class.
-	WeightClass   string `protobuf:"bytes,7,opt,name=weight_class,json=weightClass,proto3" json:"weight_class,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WeightClass string `protobuf:"bytes,7,opt,name=weight_class,json=weightClass,proto3" json:"weight_class,omitempty"`
+	// Species that let go of the bait. Set only for OUTCOME_MISS_EARLY and
+	// OUTCOME_MISS_LATE, and only in the copy sent to the owner of the float
+	// (player_id); everyone else receives this result with the field empty.
+	// Sent in the tick the fish leaves the bait, never before. Not set for
+	// OUTCOME_BAIT_STOLEN, OUTCOME_RETRIEVED or a hooked fish (species_id).
+	MissedSpeciesId string `protobuf:"bytes,8,opt,name=missed_species_id,json=missedSpeciesId,proto3" json:"missed_species_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *FishingResult) Reset() {
@@ -2412,6 +2420,13 @@ func (x *FishingResult) GetFightTicks() uint32 {
 func (x *FishingResult) GetWeightClass() string {
 	if x != nil {
 		return x.WeightClass
+	}
+	return ""
+}
+
+func (x *FishingResult) GetMissedSpeciesId() string {
+	if x != nil {
+		return x.MissedSpeciesId
 	}
 	return ""
 }
@@ -3028,7 +3043,7 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\fKIND_DIMPLES\x10\x01\x12\x10\n" +
 	"\fKIND_BUBBLES\x10\x02\x12\x0e\n" +
 	"\n" +
-	"KIND_SWIRL\x10\x03\"\xf6\x04\n" +
+	"KIND_SWIRL\x10\x03\"\xa2\x05\n" +
 	"\rFishingResult\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\rR\bplayerId\x127\n" +
 	"\aoutcome\x18\x02 \x01(\x0e2\x1d.ufj.v1.FishingResult.OutcomeR\aoutcome\x12\x1d\n" +
@@ -3039,7 +3054,8 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"breakCause\x12\x1f\n" +
 	"\vfight_ticks\x18\x06 \x01(\rR\n" +
 	"fightTicks\x12!\n" +
-	"\fweight_class\x18\a \x01(\tR\vweightClass\"\xdb\x01\n" +
+	"\fweight_class\x18\a \x01(\tR\vweightClass\x12*\n" +
+	"\x11missed_species_id\x18\b \x01(\tR\x0fmissedSpeciesId\"\xdb\x01\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eOUTCOME_LANDED\x10\x01\x12\x16\n" +

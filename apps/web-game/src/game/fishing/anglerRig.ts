@@ -25,6 +25,7 @@ import { reelTurning, type RigFrame } from '../remote/remoteFishing';
 import { DynamicTube } from './dynamicTube';
 import { fishingConfig } from './fishingConfig';
 import { isOnWater } from './frame';
+import { floatTopM, haloVisible, ringsFor } from './floatPose';
 import { fillRodPath, rodBend } from './rodShape';
 import { RopeSolver, tautness, type Point3 } from './rope';
 import { BottomTackle } from './bottomTackle';
@@ -172,11 +173,12 @@ export class AnglerRig {
 
     // Float: red stem, yellow tip, white body under the surface. Lit; the paint's fluorescent glow follows the daylight (setLight).
     this.floatRoot = new TransformNode(`${name}-float`, scene);
-    const stem = CreateCylinder(`${name}-float-stem`, { diameter: 0.05, height: 0.26, tessellation: 10 }, scene);
-    stem.position.y = 0.13;
+    const floatCfg = fishingConfig.float;
+    const stem = CreateCylinder(`${name}-float-stem`, { diameter: 0.05, height: floatCfg.stemHeightM, tessellation: 10 }, scene);
+    stem.position.y = floatCfg.stemHeightM / 2;
     stem.material = this.material('float-stem', new Color3(0.9, 0.1, 0.08), 0.5, new Color3(0.45, 0.04, 0.03));
-    const tip = CreateSphere(`${name}-float-tip`, { diameter: 0.08, segments: 8 }, scene);
-    tip.position.y = 0.28;
+    const tip = CreateSphere(`${name}-float-tip`, { diameter: floatCfg.tipDiameterM, segments: 8 }, scene);
+    tip.position.y = floatCfg.tipCentreM;
     tip.material = this.material('float-tip', new Color3(1, 0.75, 0.1), 0.5, new Color3(0.5, 0.36, 0.03));
     const bodyMesh = CreateCylinder(`${name}-float-body`, { diameter: 0.07, height: 0.14, tessellation: 10 }, scene);
     bodyMesh.position.y = -0.07;
@@ -191,7 +193,7 @@ export class AnglerRig {
     const stickMaterial = this.material('glow-stick', new Color3(...night.stickColor), 1);
     stickMaterial.unlit = true;
     this.glowStick = CreateCylinder(`${name}-glow-stick`, { diameter: night.stickDiameterM, height: night.stickHeightM, tessellation: 8 }, scene);
-    this.glowStick.position.y = 0.32 + night.stickHeightM / 2;
+    this.glowStick.position.y = floatTopM(false) + night.stickHeightM / 2;
     this.glowStick.material = stickMaterial;
     this.haloTexture = haloTexture(scene);
     const haloMaterial = this.material('glow-halo', new Color3(...night.haloColor), 1);
@@ -340,7 +342,8 @@ export class AnglerRig {
 
     // One-shot moments.
     for (let i = 0; i < frame.cues.length; i++) {
-      switch (frame.cues[i]) {
+      const cue = frame.cues[i];
+      switch (cue) {
         case 'cast-swing':
           this.swingTimer = rodCfg.castSwingSeconds;
           break;
@@ -363,7 +366,10 @@ export class AnglerRig {
           this.spawnRipple(frame.fishX, frame.fishZ, 1.8, 0.8);
           break;
         case 'plip':
-          this.spawnRipple(this.floatRoot.position.x, this.floatRoot.position.z, 0.7, 0.8);
+        case 'plunge':
+        case 'surface':
+          // A plip; "bụp", the water boils where the float went down; "lóc", it pops back up.
+          for (const [size, life] of ringsFor(cue)) this.spawnRipple(this.floatRoot.position.x, this.floatRoot.position.z, size, life);
           break;
         case 'line-break':
           this.hideLineSeconds = 2.5;
@@ -510,6 +516,8 @@ export class AnglerRig {
     if (bottom) floatVisible = false;
     this.floatRoot.setEnabled(floatVisible && lineShown);
     this.floatRoot.position.set(end.x, end.y, end.z);
+    // The halo is a light in the air: when the stick is dragged under (a plunge), it goes with it.
+    this.glowHalo.isVisible = haloVisible(end.y, waterLevel);
     const sinkerShown = bottom && lineShown && !fighting && !resting;
     this.lastTipDy = tipDy;
     this.tackle?.update({

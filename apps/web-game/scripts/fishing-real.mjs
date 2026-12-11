@@ -5,6 +5,15 @@
 // Plan step "bottom" (Phase 6): presses B to choose bottom fishing, casts, photographs the rod
 // tip inset with the "waiting on the bottom" framing and in first person, strikes when the drawn
 // rod tip is pulled down (what a player watching the tip sees), then fights as "land" does.
+// Plan step "wait-surface" (Phase 6, the snakehead, docs/content/species/snakehead.md v2 section 2):
+// a player who knows the plunge. A watcher inside the page reads the drawn float every frame: when
+// it is dragged under the plunge cue depth (fishing.json methods.float.plungeCueDepthM) it does NOT
+// strike; it waits for the client's 'surface' cue (the float back above surfaceCueM) and strikes
+// --surface-delay ms later (default 250, inside the 1.4 s window). Pictures: the float under water
+// and the float back up (inset and main view are in the same picture). A bite that never goes deep
+// (another species) is struck as a player would: lying flat, or under 7 cm for 0.35 s.
+// Plan step "plunge-early": the same watcher, but it strikes the moment the float goes under the
+// plunge cue depth, to see the early-strike note of the snakehead (MISS_EARLY, missed_species_id).
 // Phase 4: logs in first (scripts/lib/account.mjs; the account is created on first use).
 //
 // The player it simulates only reacts to what a player can see: the float pose the
@@ -44,6 +53,12 @@ const castYaw = Number(option('yaw', '0'));
 const holdMs = option('hold', null) === null ? null : Number(option('hold', null));
 // The account to play as; two runs at the same time need two accounts (one seat per account).
 const account = option('account', 'real01');
+const surfaceDelayMs = Number(option('surface-delay', '250'));
+// --size=WxH: a smaller page draws faster on a software renderer (pointer positions assume 1280x720 and scale).
+const [viewW, viewH] = option('size', '1280x720').split('x').map(Number);
+const px = (x) => Math.round((x * viewW) / 1280);
+const py = (y) => Math.round((y * viewH) / 720);
+const floatMethod = fishingData.methods?.float ?? {};
 const chromePath = findChrome();
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 fs.mkdirSync(outDir, { recursive: true });
@@ -59,8 +74,8 @@ const REJECT = ['UNSPECIFIED', 'ALREADY_FISHING', 'MOVING', 'TARGET_NOT_WATER', 
 const browser = await puppeteer.launch({
   executablePath: chromePath,
   headless: true,
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--window-size=1280,720', '--mute-audio'],
-  defaultViewport: { width: 1280, height: 720 },
+  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', `--window-size=${viewW},${viewH}`, '--mute-audio'],
+  defaultViewport: { width: viewW, height: viewH },
 });
 const consoleErrors = [];
 const summary = { casts: [], checks: {} };
@@ -104,6 +119,7 @@ try {
         fight: f.fight,
         movementLocked: f.movementLocked,
         sent: f.sent,
+        floatCues: f.floatCues,
         result: f.result,
         noticeKind: f.noticeKind,
         drawn: f.drawn,
@@ -145,7 +161,7 @@ try {
       if (event.kind === 'phase') {
         log(`  WIRE tick ${event.tick}: ${PHASE[event.from]} -> ${PHASE[event.to]}`, `phase_ticks ${event.lastPhaseTicks} -> ${event.phaseTicks}`, event.to ? `drag ${event.dragN} reeling ${event.reeling}` : `(last drag ${event.lastDragN}, reeling ${event.lastReeling})`, at);
       } else if (event.kind === 'result') {
-        log(`  WIRE after snapshot ${event.afterSnapshotTick}: FishingResult ${OUTCOME[event.outcome]}`, event.speciesId || '-', `${event.weightG} g`, `cause ${CAUSE[event.breakCause]}`, `fight_ticks ${event.fightTicks}`, at);
+        log(`  WIRE after snapshot ${event.afterSnapshotTick}: FishingResult ${OUTCOME[event.outcome]}`, event.speciesId || '-', event.missedSpeciesId ? `missed ${event.missedSpeciesId}` : '', `${event.weightG} g`, `cause ${CAUSE[event.breakCause]}`, `fight_ticks ${event.fightTicks}`, at);
       } else if (event.kind === 'bite') {
         log(`  WIRE after snapshot ${event.afterSnapshotTick}: BiteSignal start_tick ${event.startTick}`, event.extraFields.length ? `EXTRA FIELDS ${event.extraFields}` : '(no other fields)', at);
       } else if (event.kind === 'castRejected') {
@@ -190,9 +206,9 @@ try {
       const pixels = Math.round(angle(yaw, target) / 0.0055);
       if (Math.abs(pixels) < 6) break;
       const step = Math.sign(pixels) * (Math.min(500, Math.abs(pixels)) + 8);
-      await page.mouse.move(640, 330);
+      await page.mouse.move(px(640), py(330));
       await page.mouse.down({ button: 'right' });
-      await page.mouse.move(640 + step, 330, { steps: 6 });
+      await page.mouse.move(px(640) + step, py(330), { steps: 6 });
       await page.mouse.up({ button: 'right' });
       await sleep(300);
     }
@@ -227,6 +243,23 @@ try {
     const cast = { n: castIndex, policy, notes: [] };
     summary.casts.push(cast);
     log(`=== cast ${castIndex}: plan "${policy}"`);
+    if (policy === 'journal') {
+      // Not a cast: open the journal (J), photograph it and list its cells and stamps, close it.
+      await page.keyboard.press('KeyJ');
+      await page.waitForSelector('[data-testid="journal-panel"]', { timeout: 15000 }).catch(() => {});
+      await sleep(1500);
+      const journal = await page.evaluate(() => ({
+        cells: [...document.querySelectorAll('[data-testid^="journal-cell-"]')].map((el) => ({ id: el.getAttribute('data-testid').slice('journal-cell-'.length), caught: el.getAttribute('data-caught'), text: el.textContent.replace(/\s+/g, ' ').trim() })),
+        stamps: [...document.querySelectorAll('[data-testid="journal-stamps"] li')].map((el) => el.textContent.replace(/\s+/g, ' ').trim()),
+        stats: document.querySelector('[data-testid="journal-stats"]')?.textContent ?? null,
+      }));
+      cast.journal = journal;
+      log(`journal: ${journal.cells.length} cells ${JSON.stringify(journal.cells.map((c) => [c.id, c.caught]))}; stamps ${journal.stamps.length}: ${JSON.stringify(journal.stamps)}; stats "${journal.stats}"`);
+      await shot(`cast${castIndex}-journal`);
+      await page.keyboard.press('KeyJ');
+      await sleep(500);
+      continue;
+    }
     const before = await look();
     if (before.net !== 'joined') {
       log('not connected any more; stopping');
@@ -245,9 +278,9 @@ try {
       const pixels = Math.round((castYaw === 0 ? -yaw : angle(yaw, castYaw)) / 0.0055);
       if (Math.abs(pixels) < 6) break;
       const step = Math.sign(pixels) * (Math.min(500, Math.abs(pixels)) + 8);
-      await page.mouse.move(640, 330);
+      await page.mouse.move(px(640), py(330));
       await page.mouse.down({ button: 'right' });
-      await page.mouse.move(640 + step, 330, { steps: 6 });
+      await page.mouse.move(px(640) + step, py(330), { steps: 6 });
       await page.mouse.up({ button: 'right' });
       await sleep(300);
     }
@@ -282,7 +315,7 @@ try {
       cast.castKeyReleasedAtPageMs = Math.round(releasedAt);
       cast.notes.push(`walked back from z ${startZ?.toFixed(2)} and cast at once (Space released at page ${(releasedAt / 1000).toFixed(2)} s)`);
     } else if (castIndex % 2 === 1) {
-      await page.mouse.move(640, 250);
+      await page.mouse.move(px(640), py(250));
       await page.mouse.down();
       await sleep(policy === 'photo' ? 1300 : (holdMs ?? 800));
       await page.mouse.up();
@@ -387,6 +420,86 @@ try {
         requestAnimationFrame(watch);
       });
     }
+    // wait-surface: the in-page watcher (see the header). It never strikes on the plunge itself.
+    const watched = policy === 'wait-surface' || policy === 'plunge-early';
+    if (watched) {
+      await page.evaluate(
+        (cueDepth, delayMs, onPlunge) => {
+          window.__wsStrike = { plunged: null, surfaced: null, struck: null, other: null, frames: 0, bitingFrames: 0, minDy: 0, maxTilt: 0, error: null };
+          let deepSince = 0;
+          const strike = (why) => {
+            window.__wsStrike.struck = { why, at: performance.now(), dy: window.__ufjDebug.game().fishing.float.dy };
+            window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ' }));
+            setTimeout(() => window.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ' })), 60);
+          };
+          const watch = () => {
+            const st = window.__wsStrike;
+            try {
+              watchFrame(st);
+            } catch (error) {
+              st.error = String(error);
+            }
+          };
+          const watchFrame = (st) => {
+            st.frames++;
+            const f = window.__ufjDebug.game().fishing;
+            if (f.status !== 'fishing' || f.phase === 4 || st.struck) return;
+            const { dy, tilt } = f.float;
+            const now = performance.now();
+            if (f.phase === 3) {
+              st.bitingFrames++;
+              st.minDy = Math.min(st.minDy, dy);
+              st.maxTilt = Math.max(st.maxTilt, tilt);
+              if (!st.plunged && dy < -cueDepth) {
+                st.plunged = { at: now, dy, cues: { ...f.floatCues } };
+                // plunge-early: the reflex the snakehead punishes, strike the moment the float goes under.
+                if (onPlunge) {
+                  strike('the float went under (deliberately early)');
+                  return;
+                }
+              }
+              if (st.plunged && !st.surfaced && f.floatCues.surface > st.plunged.cues.surface) {
+                st.surfaced = { at: now, dy, cues: { ...f.floatCues } };
+                setTimeout(() => strike(`${delayMs} ms after the float came back up`), delayMs);
+              }
+              if (!st.plunged) {
+                if (dy < -0.07) deepSince ||= now;
+                else deepSince = 0;
+                if (tilt > 0.85 || (deepSince && now - deepSince > 350)) {
+                  st.other = { dy, tilt };
+                  strike(`not a plunge: dy ${dy.toFixed(3)} tilt ${tilt.toFixed(2)}`);
+                  return;
+                }
+              }
+            }
+            requestAnimationFrame(watch);
+          };
+          requestAnimationFrame(watch);
+        },
+        floatMethod.plungeCueDepthM ?? 0.3,
+        surfaceDelayMs,
+        policy === 'plunge-early',
+      );
+      // Pictures as soon as the watcher sees the moment: waiting on the page's own frames, not on the
+      // polling loop below (each of its round trips takes a frame, and at a few FPS that is too slow).
+      cast.photos = (async () => {
+        const seen = (what) =>
+          page
+            .waitForFunction((w) => window.__wsStrike?.[w] || window.__wsStrike?.struck || window.__ufjDebug.game().fishing.status !== 'fishing', { polling: 'raf', timeout: 120000 }, what)
+            .then(() => page.evaluate((w) => window.__wsStrike?.[w] ?? null, what))
+            .catch(() => null);
+        if (await seen('plunged')) {
+          await shot(`cast${castIndex}-plunge-under`);
+          const f = await page.evaluate(() => window.__ufjDebug.game().fishing);
+          log(`picture of the float under water: drawn dy ${f.float.dy.toFixed(3)}, phase ${PHASE[f.phase]}, rings ${f.drawn.ripplesVisible}`);
+        }
+        if (policy === 'wait-surface' && (await seen('surfaced'))) {
+          await shot(`cast${castIndex}-plunge-surfaced`);
+          const f = await page.evaluate(() => window.__ufjDebug.game().fishing);
+          log(`picture of the float back up: drawn dy ${f.float.dy.toFixed(3)}, phase ${PHASE[f.phase]}, rings ${f.drawn.ripplesVisible}`);
+        }
+      })();
+    }
     const signsAtCast = waiting.wire.signs;
     let trigger = null;
     let previousDy = 0;
@@ -399,7 +512,7 @@ try {
         break;
       }
       // A sign close to the float: the picture a player would have of a fish coming.
-      if (!cast.signShot && policy !== 'bottom' && s.wire.lastSign && s.wire.signs > signsAtCast && s.wire.lastSign.toFloatM !== null && s.wire.lastSign.toFloatM < 6 && s.signsDrawn.active > 0) {
+      if (!cast.signShot && policy !== 'bottom' && !watched && s.wire.lastSign && s.wire.signs > signsAtCast && s.wire.lastSign.toFloatM !== null && s.wire.lastSign.toFloatM < 6 && s.signsDrawn.active > 0) {
         // Only while something is still on screen: a dimple lives about a second, and a late picture proves nothing.
         cast.signShot = true;
         await shot(`cast${castIndex}-sign-near-float`);
@@ -415,6 +528,23 @@ try {
         hooked = await until('idle', (x) => x.status === 'idle', 10000);
         break;
       }
+      if (watched) {
+        const st = await page.evaluate(() => window.__wsStrike);
+        if (st?.plunged && !cast.plunge) {
+          cast.plunge = st.plunged;
+          log(`float dragged under: drawn dy ${st.plunged.dy.toFixed(3)}; cues ${JSON.stringify(st.plunged.cues)}`);
+        }
+        if (st?.surfaced && !cast.surfaced) {
+          cast.surfaced = st.surfaced;
+          log(`float back up after ${((st.surfaced.at - st.plunged.at) / 1000).toFixed(2)} s under: drawn dy ${st.surfaced.dy.toFixed(3)}; cues ${JSON.stringify(st.surfaced.cues)}`);
+        }
+        if (st?.struck && !struckAt) {
+          struckAt = Date.now();
+          trigger = { why: st.struck.why, dy: st.struck.dy, wireTick: s.wire.tick };
+          cast.trigger = trigger;
+          log(`strike (in page): ${st.struck.why}; drawn dy ${st.struck.dy.toFixed(3)}`);
+        }
+      }
       if (!struckAt && pageStrike) {
         const hit = await page.evaluate(() => window.__bfStrike);
         if (hit) {
@@ -424,7 +554,7 @@ try {
           log(`strike (in page): ${trigger.why}`);
         }
       }
-      if (!struckAt && !pageStrike) {
+      if (!struckAt && !pageStrike && !watched) {
         const { dy, dx, tilt } = s.float;
         let why = null;
         if (policy === 'drift' && !cast.driftPhoto && Math.abs(dx) > 0.25) {
@@ -457,7 +587,7 @@ try {
             await sleep(60);
             await page.keyboard.up('Space');
           } else {
-            await page.mouse.move(640, 250);
+            await page.mouse.move(px(640), py(250));
             await page.mouse.down();
             await sleep(60);
             await page.mouse.up();
@@ -470,6 +600,13 @@ try {
       await sleep(40);
     }
     await flushWire();
+    if (watched) {
+      await cast.photos;
+      delete cast.photos;
+      const st = await page.evaluate(() => window.__wsStrike);
+      cast.watcher = st;
+      log(`watcher: ${st.frames} frames (${st.bitingFrames} while BITING), deepest drawn dy ${st.minDy.toFixed(3)}, most tilt ${st.maxTilt.toFixed(2)}, plunged ${!!st.plunged}, surfaced ${!!st.surfaced}, struck ${st.struck ? st.struck.why : 'no'}${st.error ? `, ERROR ${st.error}` : ''}`);
+    }
     if (!hooked || hooked.phase !== 4) {
       const done = await until('the result', (s) => s.result !== null || s.status === 'idle', 8000);
       await sleep(600);
@@ -497,7 +634,7 @@ try {
     let end = null;
     if (policy === 'maxdrag') {
       // Crank the drag to the maximum, half with the wheel, half with the key.
-      await page.mouse.move(640, 300);
+      await page.mouse.move(px(640), py(300));
       for (let i = 0; i < 8; i++) await page.mouse.wheel({ deltaY: -100 });
       for (let i = 0; i < 10; i++) await page.keyboard.press('KeyE');
     }

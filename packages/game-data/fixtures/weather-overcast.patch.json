@@ -1,0 +1,16 @@
+{
+  "note": "JSON merge patch over packages/game-data/data (fixtures.mjs). Pins the weather to overcast (one-state chain); apply after long-day-clear for the fish-shadow check of the three-species playtest (overcast morning). Presentation only: the weather does not act on fish (day-night-weather.md v2.1 section 3.3).",
+  "fishing": {
+    "weather": {
+      "states": [
+        {
+          "id": "overcast",
+          "nameVi": "Âm u",
+          "next": {
+            "overcast": 1
+          }
+        }
+      ]
+    }
+  }
+}

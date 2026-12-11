@@ -20,6 +20,11 @@
       "normal": 3000,
       "good": 5920,
       "trophy": 6716
+    },
+    "snakehead": {
+      "normal": 800,
+      "good": 2406,
+      "trophy": 2844
     }
   },
   "stamps": {
@@ -61,6 +66,26 @@
       "species": "grass_carp",
       "minCount": 1,
       "minClass": "trophy"
+    },
+    "first_snakehead": {
+      "species": "snakehead",
+      "minCount": 1,
+      "minClass": "normal"
+    },
+    "trophy_snakehead": {
+      "species": "snakehead",
+      "minCount": 1,
+      "minClass": "trophy"
+    },
+    "journal_complete_snakehead": {
+      "speciesAll": [
+        "tilapia",
+        "common_carp",
+        "grass_carp",
+        "snakehead"
+      ],
+      "minCount": 1,
+      "minClass": "normal"
     }
   }
 }

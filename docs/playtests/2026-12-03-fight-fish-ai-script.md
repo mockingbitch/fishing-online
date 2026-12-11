@@ -3,6 +3,8 @@
 Ngày soạn: 2026-12-03
 Trạng thái: chưa thực hiện
 
+> Đã thay bằng `docs/playtests/2026-12-09-three-species-script.md` (bản build Phase 6). Giữ file này làm lịch sử.
+
 Buổi thử này là điều kiện của cổng Phase 2 và Phase 3 (playtest nội bộ). Nó **không thay** playtest Phase −1, vốn cần người ngoài đội phát triển và chơi trên prototype `prototypes/feel/`. Nếu người chơi của buổi này cũng là người ngoài đội, có thể ghi kết quả cho cả ba tiêu chí ở PLAN.md mục 3.3; việc có tính nó là bằng chứng cho Phase −1 hay không là quyết định của bạn.
 
 ## 1. Câu hỏi cần trả lời

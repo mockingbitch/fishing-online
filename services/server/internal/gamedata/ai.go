@@ -14,6 +14,12 @@ const (
 	SignDimples = "dimples"
 	SignBubbles = "bubbles"
 	SignSwirl   = "swirl"
+	// SignNone: the species shows no surface sign of its own (Phase 6,
+	// docs/design/phase-6-snakehead.md section 2). It needs
+	// ambientPerFishPerMin 0 and approach mode none, and rule 9 (one kind
+	// per species of a zone) skips it. Spooked fish of every species still
+	// give the swirl of G5.
+	SignNone = "none"
 )
 
 // Approach sign modes.
@@ -133,10 +139,16 @@ func readAI(o *object) AI {
 	spook.done()
 
 	signs := o.child("signs")
-	ai.Signs.Kind = signs.oneOf("kind", SignDimples, SignBubbles, SignSwirl)
+	ai.Signs.Kind = signs.oneOf("kind", SignDimples, SignBubbles, SignSwirl, SignNone)
 	ai.Signs.AmbientPerFishPerMin = signs.numIn("ambientPerFishPerMin", 0, 2, false)
+	if ai.Signs.Kind == SignNone && ai.Signs.AmbientPerFishPerMin != 0 {
+		signs.fail("ambientPerFishPerMin", `must be 0 when kind is "none"`)
+	}
 	approach := signs.child("approach")
 	ai.Signs.Approach.Mode = approach.oneOf("mode", ApproachNone, ApproachOnce, ApproachTrail)
+	if ai.Signs.Kind == SignNone && ai.Signs.Approach.Mode != "" && ai.Signs.Approach.Mode != ApproachNone {
+		approach.fail("mode", `must be none when kind is "none"`)
+	}
 	switch ai.Signs.Approach.Mode {
 	case ApproachOnce:
 		ai.Signs.Approach.Chance = approach.num("chance", unit)

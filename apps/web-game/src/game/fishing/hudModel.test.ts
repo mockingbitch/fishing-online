@@ -5,6 +5,7 @@ import { fishingConfig } from './fishingConfig';
 import { createFishingFrame, type FishingFrame } from './frame';
 import { floatInsetWidthM, loadDefaultGear, speciesName } from './gear';
 import { createHudModel, fightHint, fillHudModel, HINT_TEXT, noticeText, PROMPTS, resultText, resultTone } from './hudModel';
+import { MVP_ZONE_ID } from '../world/zone';
 
 const gear = loadDefaultGear();
 const P = FishingPhase;
@@ -230,6 +231,21 @@ describe('result card', () => {
     expect(text(FishingResult_Outcome.RETRIEVED)).toBe('Reeled in. No fish this time.');
     expect(text(FishingResult_Outcome.UNSPECIFIED)).toBe('The cast is over.');
     expect(text(42 as FishingResult_Outcome)).toBe('The cast is over.');
+  });
+
+  it('names no fish on a missed strike in the shipped lake: no zone there has an earlyMiss note (the lake reads as before)', () => {
+    const miss = (outcome: FishingResult_Outcome, missedSpeciesId: string, speciesId = '', zoneId: string | null = MVP_ZONE_ID) =>
+      resultText(result({ outcome, missedSpeciesId, speciesId }), 1 / 30, zoneId);
+    for (const zoneId of [MVP_ZONE_ID, null]) {
+      for (const missed of ['snakehead', 'tilapia', 'grass_carp', '', 'kraken']) {
+        expect(miss(FishingResult_Outcome.MISS_EARLY, missed, '', zoneId)).toBe('Too early: the fish had not taken the bait.');
+        expect(miss(FishingResult_Outcome.MISS_LATE, missed, '', zoneId)).toBe('Too late: the fish let go of the bait.');
+      }
+    }
+    // species_id means "was hooked"; a miss never reads it.
+    expect(miss(FishingResult_Outcome.MISS_LATE, '', 'common_carp')).toBe('Too late: the fish let go of the bait.');
+    // Other outcomes ignore missed_species_id.
+    expect(miss(FishingResult_Outcome.BAIT_STOLEN, 'tilapia')).toBe('The fish stole the bait.');
   });
 
   it('gives each outcome a tone', () => {

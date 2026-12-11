@@ -25,6 +25,7 @@ type Keyframe struct {
 //	nibble - fast nibbles, then a short take
 //	lift   - a touch or two, the float lifts and lies flat, then runs off
 //	drift  - the float slides sideways steadily and sinks slowly
+//	plunge - the float vanishes, stays under, comes back up and runs off
 type BiteScript struct {
 	Keys []Keyframe
 	// A strike inside [WindowStart, WindowEnd] hooks the fish. The window is
@@ -53,8 +54,11 @@ const (
 // float takes to come to rest at the end. Every shape number comes from the
 // species' bite data.
 //
-// It follows makeBiteScript in prototypes/feel/src/sim/bite.ts operation for
-// operation, including the order of the random draws.
+// For nibble, lift and drift it follows makeBiteScript in
+// prototypes/feel/src/sim/bite.ts operation for operation, including the
+// order of the random draws. plunge exists only here (PLAN.md 16, "Cá lóc
+// (Phase 6)"). The loader admits no other kind; an unknown kind would give
+// an empty window that no strike can hit.
 func MakeBiteScript(sp *gamedata.Species, leadInS, settleS float64, rng Rand) BiteScript {
 	keys := []Keyframe{{}}
 	side := coinSide(rng)
@@ -94,7 +98,30 @@ func MakeBiteScript(sp *gamedata.Species, leadInS, settleS float64, rng Rand) Bi
 			Keyframe{T: runEnd, Dy: -b.RunDepthM, Dx: float64(b.RunDistM * side), Tilt: b.RunTilt},
 			Keyframe{T: runEnd + settleS, Dx: float64(b.RunDistM * side)},
 		)
-	default: // gamedata.BiteDrift; the loader admits no other kind
+	case gamedata.BitePlunge:
+		// Phase 6, docs/design/phase-6-snakehead.md section 4. The float is
+		// dragged under and shifted sideways in the same plunge, then lies
+		// perfectly still for the drawn underS: a float drifting while
+		// under would tell its remaining time through the slope of Dx
+		// before the window opens. It comes back up (the window opens at
+		// the surface) and runs. Draws: side above, then underS.
+		under := randRange(rng, b.UnderS)
+		plungeEnd := t + b.PlungeS
+		underEnd := plungeEnd + under
+		riseEnd := underEnd + b.RiseS
+		runEnd := riseEnd + b.RunS
+		drift := float64(b.UnderDriftM * side)
+		windowStart = riseEnd
+		windowEnd = runEnd
+		keys = append(keys,
+			Keyframe{T: t},
+			Keyframe{T: plungeEnd, Dy: -b.PlungeDepthM, Dx: drift},
+			Keyframe{T: underEnd, Dy: -b.PlungeDepthM, Dx: drift},
+			Keyframe{T: riseEnd, Dx: drift},
+			Keyframe{T: runEnd, Dy: -b.RunDepthM, Dx: float64(b.RunDistM * side), Tilt: b.RunTilt},
+			Keyframe{T: runEnd + settleS, Dx: float64(b.RunDistM * side)},
+		)
+	case gamedata.BiteDrift:
 		keys = append(keys, Keyframe{T: t}, Keyframe{T: t + b.TwitchS/2, Dx: float64(b.TwitchM * side), Tilt: b.TwitchTilt}, Keyframe{T: t + b.TwitchS})
 		t += b.TwitchS + randRange(rng, b.PauseS)
 		sinkStart := t + b.SinkStartS

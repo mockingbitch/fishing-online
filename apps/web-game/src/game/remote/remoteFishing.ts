@@ -1,6 +1,9 @@
 import { FishingPhase, type FishingState } from '@ufj/game-protocol';
+import { SESSION_TICK_HZ } from '@ufj/game-data/validate';
 import { fishingConfig } from '../fishing/fishingConfig';
-import { crossedBelow, interpolateFloatPose, interpolateTipDy, restFloatPose, type FloatPose } from '../fishing/floatPose';
+import { FloatCueTrack } from '../fishing/floatCueTrack';
+import { interpolateFloatPose, interpolateTipDy, restFloatPose, type FloatPose } from '../fishing/floatPose';
+import { loadFloatCueParams } from '../fishing/gear';
 import { isOnWater, type FrameCue } from '../fishing/frame';
 import { methodFromWire, type MethodId } from '../fishing/method';
 import type { FishingStatus } from '../fishing/viewState';
@@ -71,6 +74,8 @@ interface Entry {
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 const HISTORY = 8;
+/** Thresholds of the float cues, from game-data; the same for every remote angler. */
+const FLOAT_CUES = loadFloatCueParams();
 
 /**
  * Another player's fishing as the server described it, drawn at the same delayed tick
@@ -79,7 +84,9 @@ const HISTORY = 8;
  * a cast ends when the server's states stop, or when its FishingResult arrives.
  *
  * Cues are what the rig needs to show a moment: the rod swings when a cast appears,
- * a ring when the float lands, a splash on the hook-set and on a thrash, a plip on a dip.
+ * a ring when the float lands, a splash on the hook-set and on a thrash, a plip on a dip, a
+ * plunge and a surfacing (FloatCueTrack: fed the states tick by tick as the delayed clock reaches
+ * them, so the cues do not depend on the frame rate).
  */
 export class RemoteFishingTrack {
   private readonly entries: Entry[] = [];
@@ -87,10 +94,14 @@ export class RemoteFishingTrack {
   private endedFromTick = Number.NEGATIVE_INFINITY;
   private lastDrawnPhase = FishingPhase.UNSPECIFIED;
   private lastDrawnThrashing = false;
-  private lastDy = 0;
+  /** The float cues; fed each entry once, when the delayed clock starts drawing towards it. */
+  readonly floatCueTrack = new FloatCueTrack(FLOAT_CUES, fishingConfig.float);
+  private fedTick = Number.NEGATIVE_INFINITY;
   private newestTick = Number.NEGATIVE_INFINITY;
   /** Nothing drawn yet: a player seen first in the middle of a cast shows it without the moments that led there. */
   private fresh = true;
+
+  constructor(private readonly tickRateHz: number = SESSION_TICK_HZ) {}
 
   /** One snapshot: the player's entry, or null when they had none. */
   push(tick: number, state: FishingState | null): void {
@@ -130,6 +141,14 @@ export class RemoteFishingTrack {
     }
     const at = i >= 0 ? (this.entries[i] as Entry) : null;
     const current = at?.state ?? null;
+    // The states drawn up to now and the one being drawn towards go to the float cues, once each, in order.
+    for (let k = 0; k <= i + 1 && k < this.entries.length; k++) {
+      const e = this.entries[k] as Entry;
+      if (e.tick <= this.fedTick) continue;
+      this.fedTick = e.tick;
+      this.floatCueTrack.push(e.tick, this.tickRateHz, e.state);
+    }
+    this.floatCueTrack.drain(tick, this.tickRateHz, out.cues);
     if (!current || !at) {
       out.status = 'idle';
       out.phase = FishingPhase.UNSPECIFIED;
@@ -139,7 +158,6 @@ export class RemoteFishingTrack {
       out.tipDy = 0;
       this.lastDrawnPhase = FishingPhase.UNSPECIFIED;
       this.lastDrawnThrashing = false;
-      this.lastDy = 0;
       return;
     }
     const nextEntry = this.entries[i + 1];
@@ -164,12 +182,9 @@ export class RemoteFishingTrack {
       interpolateFloatPose(current, next && isOnWater(next.phase) ? next : current, next && isOnWater(next.phase) ? u : 0, out.floatPose);
       // Their rod tip moves as the server says; their bell stays silent (fishingConfig.bottom.otherBellsEnabled).
       out.tipDy = interpolateTipDy(current, next && isOnWater(next.phase) ? next : current, next && isOnWater(next.phase) ? u : 0);
-      if (crossedBelow(this.lastDy, out.floatPose.dy, fishingConfig.float.plipDepthM)) out.cues.push('plip');
-      this.lastDy = out.floatPose.dy;
     } else {
       out.floatPose.dy = out.floatPose.dx = out.floatPose.tilt = 0;
       out.tipDy = 0;
-      this.lastDy = 0;
     }
     const from = this.lastDrawnPhase;
     const quiet = this.fresh && current.phase !== FishingPhase.CASTING;

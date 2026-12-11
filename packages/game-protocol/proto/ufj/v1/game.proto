@@ -401,7 +401,9 @@ message SurfaceSign {
   uint64 tick = 5;
 }
 
-// How a cast ended. Decided by the server only. Sent to everyone in the session.
+// How a cast ended. Decided by the server only. Sent to everyone in the
+// session, with one field (missed_species_id) only in the owner's copy: every
+// other player receives the same result with that field empty.
 message FishingResult {
   enum Outcome {
     OUTCOME_UNSPECIFIED = 0;
@@ -440,6 +442,12 @@ message FishingResult {
   // (for example "trophy"), decided by the server from weight_g. Set only for
   // OUTCOME_LANDED. A client that does not know the id shows no class.
   string weight_class = 7;
+  // Species that let go of the bait. Set only for OUTCOME_MISS_EARLY and
+  // OUTCOME_MISS_LATE, and only in the copy sent to the owner of the float
+  // (player_id); everyone else receives this result with the field empty.
+  // Sent in the tick the fish leaves the bait, never before. Not set for
+  // OUTCOME_BAIT_STOLEN, OUTCOME_RETRIEVED or a hooked fish (species_id).
+  string missed_species_id = 8;
 }
 
 // What a landed fish made new in its player's journal: a personal best

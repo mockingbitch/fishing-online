@@ -1,0 +1,7 @@
+{
+  "note": "JSON merge patch over packages/game-data/data (fixtures.mjs). A 10-minute day for the snakehead playtest P-L5 (docs/content/species/snakehead.md v2 section 8): dusk lasts 90 s. Every clock and weather time is the real one scaled by 600 / 2400; the period fractions are unchanged. Composes with other fixtures, e.g. `make server-fixture FIXTURE=snakehead-lake,ten-minute-day`.",
+  "fishing": {
+    "worldClock": { "dayLengthS": 600, "blendS": 30 },
+    "weather": { "slotS": 150, "blendS": 22.5 }
+  }
+}

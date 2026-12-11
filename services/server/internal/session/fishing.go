@@ -259,27 +259,40 @@ func (r *room) isMoving(p *player) bool {
 	return false
 }
 
-// tickAngler runs the player's angler for this tick and returns the frame to
-// broadcast for its event, or nil.
-func (r *room) tickAngler(p *player) []byte {
+// tickAngler runs the player's angler for this tick and returns the frames
+// for its event, or a zero outFrame.
+func (r *room) tickAngler(p *player) outFrame {
 	ev := p.angler.Tick()
 	if ev.Kind != fishing.EventResult {
-		return nil
+		return outFrame{}
 	}
 	if ev.Result.Outcome != fishing.OutcomeLanded {
-		return r.resultFrame(p, ev.Result)
+		return r.resultOut(p, ev.Result)
 	}
 	rec := r.recordCatch(p, ev.Result)
-	frame := r.resultFrame(p, ev.Result)
+	out := r.resultOut(p, ev.Result)
 	r.journalCatch(p, landedCatch(rec))
-	return frame
+	return out
 }
 
-// resultFrame encodes a player's FishingResult and does what every result
-// does to the player: it becomes the last result (sent again on resume if
-// it may have been missed) and the reel stops being wanted.
-func (r *room) resultFrame(p *player, res fishing.Result) []byte {
-	frame := r.encode(&ufjv1.ServerMessage{Payload: &ufjv1.ServerMessage_FishingResult{FishingResult: &ufjv1.FishingResult{
+// resultOut is resultFrames packed as an outFrame for the player.
+func (r *room) resultOut(p *player, res fishing.Result) outFrame {
+	public, own := r.resultFrames(p, res)
+	return outFrame{all: public, owner: p.id, own: own}
+}
+
+// resultFrames encodes a player's FishingResult twice: public for everyone
+// else in the room, own for the player whose cast ended. They differ only in
+// missed_species_id, which only the owner may learn (MISS_EARLY, MISS_LATE;
+// docs/design/phase-6-snakehead.md section 1); otherwise own is public.
+// public never carries that field, so it is byte for byte the frame this
+// room sent before the field existed.
+//
+// It also does what every result does to the player: own becomes the last
+// result (sent again on resume if it may have been missed) and the reel
+// stops being wanted.
+func (r *room) resultFrames(p *player, res fishing.Result) (public, own []byte) {
+	msg := &ufjv1.FishingResult{
 		PlayerId:    p.id,
 		Outcome:     wireOutcome(res.Outcome),
 		SpeciesId:   res.SpeciesID,
@@ -287,12 +300,27 @@ func (r *room) resultFrame(p *player, res fishing.Result) []byte {
 		BreakCause:  wireBreakCause(res.BreakCause),
 		FightTicks:  res.FightTicks,
 		WeightClass: r.weightClass(res),
-	}}})
-	p.reelWanted = false
-	if frame != nil {
-		p.lastResult, p.lastResultTick = frame, r.tick
 	}
-	return frame
+	public = r.encode(&ufjv1.ServerMessage{Payload: &ufjv1.ServerMessage_FishingResult{FishingResult: msg}})
+	own = public
+	if missed := missedSpecies(res); missed != "" {
+		msg.MissedSpeciesId = missed
+		own = r.encode(&ufjv1.ServerMessage{Payload: &ufjv1.ServerMessage_FishingResult{FishingResult: msg}})
+	}
+	p.reelWanted = false
+	if own != nil {
+		p.lastResult, p.lastResultTick = own, r.tick
+	}
+	return public, own
+}
+
+// missedSpecies is the species the owner may learn from a result: set only
+// for the two strike misses, whatever the angler put in the Result.
+func missedSpecies(res fishing.Result) string {
+	if res.Outcome == fishing.OutcomeMissEarly || res.Outcome == fishing.OutcomeMissLate {
+		return res.MissedSpeciesID
+	}
+	return ""
 }
 
 // weightClass is the class id of a landed fish, "" for any other outcome or

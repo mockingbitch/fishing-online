@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { JournalView } from '../net/auth';
-import { buildJournalModel, isJournalKey, zoneHints } from './journalModel';
+import { buildJournalModel, isJournalKey, zoneHints, zoneStamps } from './journalModel';
 
 const empty: JournalView = { species: [], stamps: [], stats: { totalCatches: 0, totalG: 0 } };
 
@@ -40,6 +40,14 @@ describe('journal model', () => {
     expect(model.stamps.filter((s) => s.earned).map((s) => s.id)).toEqual(['first_common_carp']);
     expect(model.stamps.some((s) => s.id === 'stamp_from_the_future')).toBe(false);
     expect(model.stats).toMatchObject({ totalCatches: 13, totalG: 52340, speciesCaught: 1 });
+  });
+
+  it('lists only the stamps the lake can give: none of a species that does not live there', () => {
+    const ids = zoneStamps().map((s) => s.id);
+    expect(ids).toEqual(['first_tilapia', 'first_common_carp', 'first_grass_carp', 'journal_complete', 'trophy_tilapia', 'trophy_common_carp', 'trophy_grass_carp']);
+    // The snakehead's stamps are in progression.json but the shipped lake has no snakehead.
+    expect(ids.some((id) => id.includes('snakehead'))).toBe(false);
+    expect(buildJournalModel(empty).stamps.map((s) => s.id)).toEqual(ids);
   });
 
   it('toggles on J only, not while typing, not on repeat or with a modifier', () => {

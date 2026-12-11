@@ -13,6 +13,13 @@ export type LocalCue =
   /** The float, drawn from the pose in the server's states, went under the surface. */
   | 'plip'
   /**
+   * The float, drawn from the server's states, was dragged deep under (fishing.json
+   * methods.float.plungeCueDepthM): a deep "bloop" and a ring of bubbles. Only a plunge bite gets there.
+   */
+  | 'plunge'
+  /** After a plunge, the float came back up (methods.float.surfaceCueM): a small "lóc" and a ring. */
+  | 'surface'
+  /**
    * The sinker of a bottom cast hit the water: the server's 'landing' of a cast whose
    * FishingState.method is bottom. Replaces 'landing' in the frame (heavier splash, a jet of water).
    */

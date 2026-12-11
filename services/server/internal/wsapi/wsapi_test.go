@@ -1132,6 +1132,10 @@ func TestEndToEndFishing(t *testing.T) {
 		res.GetSpeciesId() != "" || res.GetWeightG() != 0 || res.GetFightTicks() != 0 {
 		t.Fatalf("result = %v, want a bare MISS_EARLY", res)
 	}
+	// Only the angler learns which fish let go (missed_species_id).
+	if res.GetMissedSpeciesId() == "" {
+		t.Fatalf("result = %v: the angler's copy of a MISS_EARLY names no missed species", res)
+	}
 	// The snapshot that follows the result has no fishing entry any more.
 	if fs := fishingOf(angler.recvUntil("snapshot", isSnap).GetSnapshot(), id); fs != nil {
 		t.Fatalf("fishing entry after the result: %v", fs)
@@ -1149,7 +1153,10 @@ func TestEndToEndFishing(t *testing.T) {
 		}
 		return m.GetFishingResult() != nil
 	}).GetFishingResult()
-	if !proto.Equal(watchedBite, bite) || !proto.Equal(watchedRes, res) {
+	// The watcher's copy is the angler's without missed_species_id.
+	publicRes := proto.Clone(res).(*ufjv1.FishingResult)
+	publicRes.MissedSpeciesId = ""
+	if !proto.Equal(watchedBite, bite) || !proto.Equal(watchedRes, publicRes) || watchedRes.GetMissedSpeciesId() != "" {
 		t.Fatalf("watcher saw bite %v and result %v", watchedBite, watchedRes)
 	}
 

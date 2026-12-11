@@ -590,7 +590,7 @@ func (r *room) step() {
 	}
 	states := make([]*ufjv1.PlayerState, 0, len(r.players))
 	var fishStates []*ufjv1.FishingState
-	var events [][]byte
+	var events []outFrame
 	for _, p := range r.players {
 		r.applyFishIntent(p)
 		// (e): a fight runs only while the player is present; the reel
@@ -630,8 +630,8 @@ func (r *room) step() {
 		// player's bait: it is in the water from the tick the float lands
 		// until the tick the cast ends or a fish is hooked.
 		viewBefore := p.angler.View()
-		if frame := r.tickAngler(p); frame != nil {
-			events = append(events, frame)
+		if out := r.tickAngler(p); out.all != nil || out.own != nil {
+			events = append(events, out)
 		}
 		viewAfter := p.angler.View()
 		r.syncBait(p, viewBefore.Phase, viewAfter)
@@ -658,7 +658,7 @@ func (r *room) step() {
 		r.addSigns(signs)
 		for _, bite := range bites {
 			if frame := r.offerBite(bite); frame != nil {
-				events = append(events, frame)
+				events = append(events, outFrame{all: frame})
 			}
 		}
 	}
@@ -668,8 +668,8 @@ func (r *room) step() {
 			fishStates = append(fishStates, fs)
 		}
 	}
-	for _, frame := range events {
-		r.broadcast(frame)
+	for _, out := range events {
+		r.broadcastOut(out)
 	}
 	// CatchNews only to the players they belong to, after the results
 	// they follow and before the signs and the snapshot.
@@ -764,7 +764,8 @@ func (r *room) closeAll(reason CloseReason) {
 // remove takes a player out without flushing slow peers; it reports whether
 // the player existed. A running cast is abandoned first (a hooked fish ends
 // as ABANDONED, a float is retrieved) and its result goes to everyone,
-// the player included; then the bait leaves the pond, the connection (if
+// the player included, through the same resultFrames as a tick's results
+// (each recipient gets their copy); then the bait leaves the pond, the connection (if
 // any) is closed with reason and the others get PlayerLeft.
 func (r *room) remove(id uint32, reason CloseReason) bool {
 	p := r.find(id)
@@ -773,7 +774,7 @@ func (r *room) remove(id uint32, reason CloseReason) bool {
 	}
 	before := p.angler.View().Phase
 	if ev := p.angler.Abandon(); ev.Kind == fishing.EventResult {
-		r.broadcast(r.resultFrame(p, ev.Result))
+		r.broadcastOut(r.resultOut(p, ev.Result))
 	}
 	r.syncBait(p, before, p.angler.View())
 	r.pond.RemoveBait(p.id)
@@ -825,6 +826,25 @@ func (r *room) flushSlow() {
 func (r *room) broadcast(frame []byte) {
 	for _, p := range r.players {
 		r.send(p, frame)
+	}
+}
+
+// outFrame is one event of a tick as each player receives it: own goes to
+// the player owner, all to everyone else (and to owner too when own is nil).
+type outFrame struct {
+	all   []byte
+	owner uint32
+	own   []byte
+}
+
+// broadcastOut sends an outFrame to every player, each getting their copy.
+func (r *room) broadcastOut(out outFrame) {
+	for _, p := range r.players {
+		if out.own != nil && p.id == out.owner {
+			r.send(p, out.own)
+		} else {
+			r.send(p, out.all)
+		}
 	}
 }
 

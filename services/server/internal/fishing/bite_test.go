@@ -104,6 +104,19 @@ func TestBiteShapeComesFromData(t *testing.T) {
 			{"sinkStartTilt", func(b *gamedata.Bite) { b.SinkStartTilt += 0.1 }},
 			{"endTilt", func(b *gamedata.Bite) { b.EndTilt += 0.1 }},
 		},
+		// Every number of the plunge (Phase 6): the snakehead is in
+		// species.json, though in no zone of the real data.
+		"snakehead": {
+			{"plungeS", func(b *gamedata.Bite) { b.PlungeS *= 1.5 }},
+			{"plungeDepthM", func(b *gamedata.Bite) { b.PlungeDepthM += 0.05 }},
+			{"underS", func(b *gamedata.Bite) { b.UnderS[0] += 0.1; b.UnderS[1] += 0.1 }},
+			{"underDriftM", func(b *gamedata.Bite) { b.UnderDriftM += 0.05 }},
+			{"riseS", func(b *gamedata.Bite) { b.RiseS *= 1.5 }},
+			{"runS", func(b *gamedata.Bite) { b.RunS *= 1.5 }},
+			{"runDistM", func(b *gamedata.Bite) { b.RunDistM += 0.2 }},
+			{"runDepthM", func(b *gamedata.Bite) { b.RunDepthM += 0.05 }},
+			{"runTilt", func(b *gamedata.Bite) { b.RunTilt -= 0.2 }},
+		},
 	}
 	checked := 0
 	for id, list := range fields {
@@ -122,8 +135,8 @@ func TestBiteShapeComesFromData(t *testing.T) {
 			checked++
 		}
 	}
-	if checked != 11 {
-		t.Fatalf("checked %d shape numbers, want all 11", checked)
+	if checked != 20 {
+		t.Fatalf("checked %d shape numbers, want all 20", checked)
 	}
 	// touchS and twitchS also place the half-way keyframe: exactly half, for
 	// a value other than the recorded one.

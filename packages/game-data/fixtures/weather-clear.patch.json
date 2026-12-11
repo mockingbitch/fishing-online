@@ -1,0 +1,6 @@
+{
+  "note": "JSON merge patch over packages/game-data/data (fixtures.mjs). Pins the weather to clear (one-state chain) without touching the clock; for the snakehead playtest part T (docs/playtests/2026-12-09-snakehead-script.md), where the real 40-minute day must run through dusk. Presentation only: the weather does not act on fish (day-night-weather.md v2.1 section 3.3).",
+  "fishing": {
+    "weather": { "states": [ { "id": "clear", "nameVi": "Trời quang", "next": { "clear": 1 } } ] }
+  }
+}

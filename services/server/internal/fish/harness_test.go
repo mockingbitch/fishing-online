@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ufj/server/internal/gamedata"
+	"github.com/ufj/server/internal/gamedata/gamedatatest"
 )
 
 const (
@@ -20,11 +21,24 @@ const (
 	tilapia = iota
 	carp
 	grass
+	// snake is the snakehead, the fourth species of the snakehead-lake
+	// fixture (-data.fixture=snakehead-lake); the real lake has three.
+	snake
 )
+
+// maxSpecies sizes the per-species tallies: the real lake's three species
+// and the snakehead of the fixture.
+const maxSpecies = 4
+
+// hasSnakehead tells whether cfg is the snakehead-lake fixture.
+func hasSnakehead(cfg *Config) bool {
+	return len(cfg.species) > snake && cfg.species[snake].ID == "snakehead"
+}
 
 func loadData(tb testing.TB) *gamedata.Data {
 	tb.Helper()
-	data, err := gamedata.Load(gameDataDir)
+	// -data.fixture applies fixtures to the real data (gamedatatest.DataDir).
+	data, err := gamedata.Load(gamedatatest.DataDir(tb, gameDataDir))
 	if err != nil {
 		tb.Fatalf("load game data: %v", err)
 	}
@@ -37,8 +51,12 @@ func realConfig(tb testing.TB) *Config {
 	if err != nil {
 		tb.Fatalf("NewConfig: %v", err)
 	}
-	if len(cfg.species) != 3 || cfg.species[tilapia].ID != "tilapia" || cfg.species[carp].ID != "common_carp" || cfg.species[grass].ID != "grass_carp" {
-		tb.Fatalf("the tests assume the species order tilapia, common_carp, grass_carp")
+	n := len(cfg.species)
+	if n == 4 && cfg.species[snake].ID != "snakehead" {
+		tb.Fatalf("a fourth species must be the snakehead of the snakehead-lake fixture, got %q", cfg.species[snake].ID)
+	}
+	if (n != 3 && n != 4) || cfg.species[tilapia].ID != "tilapia" || cfg.species[carp].ID != "common_carp" || cfg.species[grass].ID != "grass_carp" {
+		tb.Fatalf("the tests assume the species order tilapia, common_carp, grass_carp (then snakehead with -data.fixture=snakehead-lake)")
 	}
 	return cfg
 }
@@ -210,7 +228,7 @@ func speciesIndex(cfg *Config, id string) int {
 // stats summarises waiting times; a cast without a signal counts as limitS.
 type stats struct {
 	waits   []float64
-	mix     [3]int
+	mix     [maxSpecies]int
 	signals int
 	minWait float64
 }
@@ -274,8 +292,8 @@ func firstSignals(cfg *Config, at place, n int, seed uint64, tally *totals) *sta
 // decisions of B4.
 type totals struct {
 	steps, capHits uint64
-	decisions      [3]int
-	refusals       [3]int
+	decisions      [maxSpecies]int
+	refusals       [maxSpecies]int
 	// Grass carp decisions by bait age: under 25 s, 25-45 s, from 60 s.
 	grassByAge  [3]int
 	grassRefuse [3]int

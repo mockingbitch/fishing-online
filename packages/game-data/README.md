@@ -73,4 +73,12 @@ Nội dung mới đi qua `/content-design` trước khi thêm vào đây.
 
 Đặc tả: `docs/content/world/day-night-weather.md` mục 4. `fishing.json` có `worldClock` (độ dài ngày, các buổi, mỗi buổi trỏ tới một bộ mật độ qua `fish`) và `weather` (xích Markov theo ô `slotS`). Trong `zones.json`, `regions[].densityAt` ghi đè mật độ của một số loài trong từng bộ (`twilight`, `night`); loài không có trong bộ dùng `density` gốc (hàm `densityIn`). `journalHints[loài].periodHintVi` là tùy chọn. Mọi số đều `assumed`.
 
-Fixture kiểm thử là JSON merge patch trong `fixtures/` (`fixtures.mjs`, `make-fixture.mjs`; phía Go là `gamedatatest.FixtureDir`). `short-day`: ngày 120 s, blend 5 s, ô thời tiết 40 s; chạy server với nó bằng `make server-short-day`.
+Fixture kiểm thử là JSON merge patch trong `fixtures/` (`fixtures.mjs`, `make-fixture.mjs`; phía Go là `gamedatatest.FixtureDir`).
+
+- Mở rộng `"$byId"`: `{"$byId": {"<id>": <patch>}}` vá từng phần tử có `id` của một danh sách (null là xóa; id chưa có thì thêm vào cuối, theo thứ tự id tăng dần). Bộ ca thử chung cho JS và Go: `testdata/merge-patch-cases.json`.
+- Fixture ghép được, áp theo thứ tự: `node make-fixture.mjs snakehead-lake,ten-minute-day <thư mục>`; Go: `gamedatatest.FixtureDir(tb, realDir, "a", "b")`.
+- `short-day`: ngày 120 s, blend 5 s, ô thời tiết 40 s; chạy server bằng `make server-short-day`.
+- `ten-minute-day`: ngày 600 s (chạng vạng 90 s), mọi thời lượng đồng hồ và thời tiết nhân 600/2400.
+- `snakehead-lake`: đưa cá lóc vào `freshwater_lake_01` với mật độ của đề xuất `docs/content/species/snakehead.md` v2 mục 4. Cá lóc chỉ vào hồ qua fixture này cho tới sau buổi playtest ba loài (PLAN.md mục 16).
+- Server trên fixture bất kỳ: `make server-fixture FIXTURE=a[,b]`, dùng database riêng `ufj_fixture`.
+- Test Go đọc dữ liệu qua `gamedatatest.DataDir` nhận flag `-data.fixture=a[,b]` (chỉ ở các gói fishing, fish, session; luôn kèm `-run`).

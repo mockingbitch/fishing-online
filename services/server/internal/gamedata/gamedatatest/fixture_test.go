@@ -1,6 +1,9 @@
 package gamedatatest
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -91,11 +94,62 @@ func TestShortDayFixture(t *testing.T) {
 	}
 }
 
-func TestMergePatch(t *testing.T) {
-	got := MergePatch(map[string]any{"a": 1.0, "b": map[string]any{"c": 2.0, "d": 3.0}},
-		map[string]any{"b": map[string]any{"c": nil, "e": 4.0}, "f": []any{1.0}})
-	want := map[string]any{"a": 1.0, "b": map[string]any{"d": 3.0, "e": 4.0}, "f": []any{1.0}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("MergePatch = %v, want %v", got, want)
+// The shared cases of packages/game-data/testdata/merge-patch-cases.json,
+// which validate.test.mjs runs against fixtures.mjs too.
+func TestMergePatchCases(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(realDir, "..", "testdata", "merge-patch-cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file struct {
+		Cases []struct {
+			Name   string `json:"name"`
+			Target any    `json:"target"`
+			Patch  any    `json:"patch"`
+			Want   any    `json:"want"`
+			Error  bool   `json:"error"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Cases) < 10 {
+		t.Fatalf("only %d cases", len(file.Cases))
+	}
+	for _, c := range file.Cases {
+		got, err := MergePatch(c.Target, c.Patch)
+		switch {
+		case c.Error && err == nil:
+			t.Errorf("%s: no error, got %v", c.Name, got)
+		case !c.Error && err != nil:
+			t.Errorf("%s: %v", c.Name, err)
+		case !c.Error && !reflect.DeepEqual(got, c.Want):
+			t.Errorf("%s: got %v, want %v", c.Name, got, c.Want)
+		}
+	}
+}
+
+func TestFixtureNames(t *testing.T) {
+	if got, err := FixtureNames("a, b-c"); err != nil || !reflect.DeepEqual(got, []string{"a", "b-c"}) {
+		t.Fatalf("FixtureNames = %v, %v", got, err)
+	}
+	if _, err := FixtureNames("a,,b"); err == nil {
+		t.Fatal("an empty name was accepted")
+	}
+}
+
+// The fixtures compose: ten-minute-day on top of snakehead-lake changes the
+// clock and keeps the fourth species.
+func TestFixturesCompose(t *testing.T) {
+	data, err := gamedata.Load(FixtureDir(t, realDir, "snakehead-lake", "ten-minute-day"))
+	if err != nil {
+		t.Fatalf("snakehead-lake,ten-minute-day is not valid game data: %v", err)
+	}
+	if data.Fishing.WorldClock.DayLengthS != 600 {
+		t.Fatalf("day %d s, want 600", data.Fishing.WorldClock.DayLengthS)
+	}
+	zone := data.Zones["freshwater_lake_01"]
+	if got := zone.Fishing.Species; !reflect.DeepEqual(got, []string{"tilapia", "common_carp", "grass_carp", "snakehead"}) {
+		t.Fatalf("zone species %v", got)
 	}
 }

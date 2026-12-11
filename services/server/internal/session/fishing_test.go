@@ -496,10 +496,13 @@ func outcomeHunt(t *testing.T, want ufjv1.FishingResult_Outcome, play func(g *ri
 		seen[res.GetOutcome()]++
 		checkVisibility(t, g)
 		if res.GetOutcome() == want {
-			// Both players received it, identical.
+			// Both players received it, identical but for the owner-only
+			// missed_species_id (checkVisibility checks who has it).
 			other := findResult(g.got[1], g.ids[0])
-			if !proto.Equal(other, res) {
-				t.Fatalf("seed %d: other player got %v, want %v", seed, other, res)
+			public := proto.Clone(res).(*ufjv1.FishingResult)
+			public.MissedSpeciesId = ""
+			if !proto.Equal(other, public) {
+				t.Fatalf("seed %d: other player got %v, want %v", seed, other, public)
 			}
 			if g.state(0, 0) != nil {
 				t.Fatalf("seed %d: fishing entry still present after the result", seed)
@@ -599,34 +602,77 @@ func TestEveryOutcomeReachesTheWire(t *testing.T) {
 	})
 }
 
-var speciesIDs = []string{"tilapia", "common_carp", "grass_carp"}
+// allSpeciesIDs is every species id of the game data, the ones in no zone
+// (the snakehead before the three-species playtest) included: none of them
+// may leak.
+func allSpeciesIDs(t *testing.T) []string {
+	t.Helper()
+	var ids []string
+	for _, sp := range loadData(t).Species {
+		ids = append(ids, sp.ID)
+	}
+	if len(ids) < 3 {
+		t.Fatalf("only %d species in the data", len(ids))
+	}
+	return ids
+}
 
-// checkVisibility scans everything every player of a rig has received.
+// checkVisibility scans everything every player of a rig has received, per
+// recipient (docs/design/phase-6-snakehead.md section 1).
 //
-//   - A species id may appear in exactly one kind of frame: a FishingResult
-//     whose outcome means a fish was hooked.
+//   - A species id may appear in exactly two kinds of frame: a FishingResult
+//     whose outcome means a fish was hooked (species_id, sent to everyone),
+//     and a MISS_EARLY or MISS_LATE FishingResult of the recipient's own
+//     cast (missed_species_id, field 8, sent to its owner only).
+//   - missed_species_id is set exactly in the recipient's own strike misses,
+//     to a species of the game data, and nowhere else: never in a copy that
+//     reached anyone but the owner.
 //   - A weight may appear only in a landed FishingResult.
 //   - No frame carries fields the receiver's generated code does not know.
 func checkVisibility(t *testing.T, g *rig) {
 	t.Helper()
-	data := loadData(t)
-	if len(data.Species) != len(speciesIDs) {
-		t.Fatalf("test list of species ids is out of date: data has %d species", len(data.Species))
+	speciesIDs := allSpeciesIDs(t)
+	known := map[string]bool{}
+	for _, id := range speciesIDs {
+		known[id] = true
 	}
 	for player, log := range g.got {
+		recipient := g.ids[player]
 		for _, m := range log {
 			res := m.msg.GetFishingResult()
-			hooked := false
+			hooked, missed := false, false
 			switch res.GetOutcome() {
-			case ufjv1.FishingResult_OUTCOME_LANDED, ufjv1.FishingResult_OUTCOME_LINE_BREAK, ufjv1.FishingResult_OUTCOME_HOOK_LOST:
+			case ufjv1.FishingResult_OUTCOME_LANDED, ufjv1.FishingResult_OUTCOME_LINE_BREAK, ufjv1.FishingResult_OUTCOME_HOOK_LOST,
+				ufjv1.FishingResult_OUTCOME_ABANDONED:
 				hooked = true
+			case ufjv1.FishingResult_OUTCOME_MISS_EARLY, ufjv1.FishingResult_OUTCOME_MISS_LATE:
+				missed = true
+			}
+			ownMiss := res != nil && missed && res.GetPlayerId() == recipient
+			// What the frame says outside field 8: the frame itself, or for
+			// the recipient's own miss the same message without that field.
+			rest := m.raw
+			if ownMiss {
+				clone := proto.Clone(m.msg).(*ufjv1.ServerMessage)
+				clone.GetFishingResult().MissedSpeciesId = ""
+				var err error
+				if rest, err = proto.Marshal(clone); err != nil {
+					t.Fatal(err)
+				}
 			}
 			for _, id := range speciesIDs {
-				if bytes.Contains(m.raw, []byte(id)) && !hooked {
-					t.Fatalf("player %d, tick %d: frame names species %q but is not the result of a hooked fish: %v", player, m.tick, id, m.msg)
+				if bytes.Contains(rest, []byte(id)) && !hooked {
+					t.Fatalf("player %d, tick %d: frame names species %q but is neither the result of a hooked fish nor field 8 of the player's own miss: %v", player, m.tick, id, m.msg)
 				}
 			}
 			if res != nil {
+				hasMissed := res.ProtoReflect().Has(res.ProtoReflect().Descriptor().Fields().ByName("missed_species_id"))
+				if ownMiss != hasMissed {
+					t.Fatalf("player %d (id %d), tick %d: result %v: missed_species_id must be set exactly in the recipient's own MISS_EARLY/MISS_LATE", player, recipient, m.tick, res)
+				}
+				if hasMissed && !known[res.GetMissedSpeciesId()] {
+					t.Fatalf("player %d: result %v: missed_species_id is not a species of the game data", player, res)
+				}
 				if hooked == (res.GetSpeciesId() == "") {
 					t.Fatalf("player %d: result %v: species must be set exactly when a fish was hooked", player, res)
 				}
@@ -668,8 +714,9 @@ func TestNothingLeaksBeforeTheResult(t *testing.T) {
 		checkVisibility(t, g)
 		// The onlooker saw the species only in that one frame.
 		named := 0
+		ids := allSpeciesIDs(t)
 		for _, m := range g.got[1] {
-			for _, id := range speciesIDs {
+			for _, id := range ids {
 				if bytes.Contains(m.raw, []byte(id)) {
 					named++
 				}
@@ -693,6 +740,12 @@ func TestProtocolHasNoFieldForHiddenKnowledge(t *testing.T) {
 		"ufj.v1.FishingResult.weight_g":   true,
 		// Phase 5: derived from weight_g of a fish that has already landed.
 		"ufj.v1.FishingResult.weight_class": true,
+		// Phase 6 (docs/design/phase-6-snakehead.md section 1): the species
+		// that let go of the bait, in a MISS_EARLY or MISS_LATE only, sent in
+		// the tick the fish has already left and only in the owner's copy.
+		// It names the past, not a fish still at the bait; checkVisibility
+		// and privacy_test.go check that no one else ever receives it.
+		"ufj.v1.FishingResult.missed_species_id": true,
 		// CatchNews follows a landed fish's FishingResult and repeats its
 		// species and weight to its owner only.
 		"ufj.v1.CatchNews.species_id": true,

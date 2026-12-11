@@ -1,6 +1,6 @@
 # ULTIMATE FISHING JOURNEY
 ## Product Vision, Game Design & Technical Architecture
-**Version:** 1.10  
+**Version:** 1.11  
 **Platform:** Browser-based 3D Game  
 **Status:** Project Blueprint
 
@@ -272,6 +272,12 @@ Khác biệt giữa các loài không được chỉ nằm ở con số trong fi
 | Cá rô phi | Rỉa nhanh, phao nhấp liên tục | Hay trộm mồi, giật sớm hoặc muộn đều trượt |
 | Cá chép | Nâng phao rồi kéo đi | Những đợt chạy dài, kéo dây ra khỏi máy |
 | Cá trắm cỏ | Kéo phao đi ngang, đều | Vào bờ ngoan rồi bùng nổ khi tới gần vợt |
+
+Phase 6 thêm loài thứ tư (ngoài phạm vi MVP, mục 16 dòng "Cá lóc (Phase 6)"):
+
+| Loài | Khoảnh khắc đặc trưng | Cảm giác fight |
+|---|---|---|
+| Cá lóc | Phao mất hút không báo trước; chờ phao nổi lại mới giật (mép sậy, chạng vạng và rạng sáng) | Quẫy mặt nước liên hồi kể cả khi còn xa, có pha lao về phía người câu; trận ngắn |
 
 ## 3.3. MVP Acceptance Criteria
 
@@ -742,7 +748,7 @@ Từ Phase 4, protocol là V2 (chi tiết ở `docs/design/phase-4-multiplayer.m
 - `FishingResult` có thêm `OUTCOME_ABANDONED`, dùng khi người chơi rời hoặc vắng quá thời gian giữ chỗ trong lúc cá đang mắc câu.
 - `JoinRejected` có thêm `REASON_ALREADY_PLAYING`.
 - Mã đóng kết nối mới: 4004 (bị thay bởi kết nối khác của cùng tài khoản), 4005 (đã đăng xuất), 4006 (hết thời gian giữ chỗ).
-- Phase 6 (chỉ thêm field, vẫn V2): `Welcome` mang `WorldClock` (pha ngày tính bằng tick, không có số âm) và `WeatherState`; message `WorldClock` khi server hiệu chỉnh đồng hồ và `WeatherChanged` khi thời tiết đổi. Không gửi tên buổi hay dự báo. Câu đáy: enum `FishingMethod`, `CastRequest.method` (ý định; UNSPECIFIED đọc là phao), `FishingState.method` và `FishingState.tip_dy` (tư thế ngọn cần của tick hiện tại, chỉ khi BITING và câu đáy), lý do từ chối `REASON_METHOD_NOT_ALLOWED`.
+- Phase 6 (chỉ thêm field, vẫn V2): `Welcome` mang `WorldClock` (pha ngày tính bằng tick, không có số âm) và `WeatherState`; message `WorldClock` khi server hiệu chỉnh đồng hồ và `WeatherChanged` khi thời tiết đổi. Không gửi tên buổi hay dự báo. Câu đáy: enum `FishingMethod`, `CastRequest.method` (ý định; UNSPECIFIED đọc là phao), `FishingState.method` và `FishingState.tip_dy` (tư thế ngọn cần của tick hiện tại, chỉ khi BITING và câu đáy), lý do từ chối `REASON_METHOD_NOT_ALLOWED`. Cá lóc: `FishingResult.missed_species_id` (trường 8), chỉ cho MISS_EARLY/MISS_LATE và chỉ trong bản gửi chủ phao.
 
 ## 7.3. Tick Rate
 
@@ -1575,6 +1581,7 @@ Công việc:
 | Fish AI | Mật độ theo vùng + cá thể gần mồi |
 | MVP World | Một hồ nước ngọt |
 | MVP Fish | Carp, Grass Carp, Tilapia |
+| Cá lóc (Phase 6) | Bản V1 (người dùng duyệt 2026-12-09, đề xuất `docs/content/species/snakehead.md` v2): Loài và tín hiệu: loài thứ tư của `freshwater_lake_01`, ở mép sậy, đông lúc chạng vạng và rạng sáng. Phao kiểu mới `plunge`: mất hút, ở dưới 0,7–1,3 s, nổi lại thì cửa sổ mở. Câu đáy dùng `pull` với `knocks [0,0]`, giữ luật chuông "keng là giật". Tín hiệu `plunge` chỉ viết và kiểm bằng Go. Fight: chỉ bằng dữ liệu, không văng lưỡi. Cá thua được trong fight để sau playtest fight. Dấu hiệu và phản hồi: dấu hiệu `signs.kind: none`, ngoại lệ của luật mỗi loài một kind. Báo loài khi giật trượt bằng `FishingResult.missed_species_id` (trường 8), chỉ điền cho MISS_EARLY/MISS_LATE và chỉ trong bản gửi chủ phao; người xem không bao giờ nhận. Trong lúc phao ở dưới nước, phao không trôi, để không lộ trước lúc cửa sổ mở. Không loài nào khác được chìm quá ngưỡng cue "bụp" vào bất kỳ lúc nào. Thiết kế: `docs/design/phase-6-snakehead.md`. Cổng đo: T10e mới theo buổi; cổng trắm tức thời ≥ 0,80 lần cùng buổi khi không có cá lóc (D3 chỉ báo cáo cho trắm); T12d phải đạt trước khi chốt số. Sổ cá: chỉ thêm dấu mốc, `journal_complete` giữ nguyên. Thời điểm vào hồ (nhánh a): code và dữ liệu làm ngay, nhưng `snakehead` chỉ vào `zones.json` thật sau buổi playtest ba loài; trước đó chỉ chạy qua fixture. Golden trace: hash ba loài phải trùng từng bit trước khi sinh lại golden. |
 | MVP Multiplayer | Mục tiêu 8 người/phòng |
 | Hồ dịch vụ | Tối đa 24 người/hồ, cấu hình theo khu vực |
 | Cá trong hồ | Tài nguyên chung của cả hồ: mỗi phòng một hồ cá, hai mồi gần nhau tranh cùng con cá, một cú giật làm cá quanh đó bỏ đi; mật độ theo vùng không cạn (người dùng chốt 2026-12-03) |

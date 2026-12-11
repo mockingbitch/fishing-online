@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/ufj/server/internal/fish"
 	"github.com/ufj/server/internal/fishing"
 	"github.com/ufj/server/internal/gamedata"
+	"github.com/ufj/server/internal/gamedata/gamedatatest"
 	"github.com/ufj/server/internal/progress"
 )
 
@@ -660,4 +662,275 @@ func TestJourneyD3(t *testing.T) {
 		}
 	}
 	t.Log(b.String())
+}
+
+// TestJourneySnakeheadGates measures the full-loop targets of the snakehead
+// (docs/content/species/snakehead.md v2 section 5, "Bảo vệ trắm" and J1;
+// docs/design/phase-6-snakehead.md section 6) by comparing the real data
+// with the snakehead-lake fixture, both loaded here (no -data.fixture):
+//
+//   - the instantaneous grass carp gate: grass carp landed per minute at
+//     the reed edge, in the settled part of each period (after the blend),
+//     fixture / real >= 0.80;
+//   - the first snakehead at the reed edge: sessions of 60 minutes started
+//     at phases spread evenly over the day (run i at i/N of the day, the
+//     same starts for both data sets); median time to the first snakehead
+//     landed <= 20 minutes (a run without one counts as > 60);
+//   - J1: the first trophy grass carp at the reed edge, as TestJourneyMeasure
+//     measures it (start at midday, its seeds and its window), median on the
+//     fixture <= 37.4 x 1.2 minutes; the real data's value is logged too;
+//   - D3 is not gated here (reported by TestJourneyD3 -data.fixture=...).
+//
+// The bot is TestJourneyMeasure's (perfect strike, reel unless slipping),
+// so every time is a lower bound. Skipped unless -journey.snakehead=N (runs
+// per data set) is given:
+//
+//	go test -count=1 -timeout 60m ./internal/session -run TestJourneySnakeheadGates -v -journey.snakehead=400
+var journeySnakehead = flag.Int("journey.snakehead", 0, "runs per data set of TestJourneySnakeheadGates (0: skip)")
+
+const (
+	snakeheadGrassGate     = 0.80
+	snakeheadFirstMaxMin   = 20.0
+	snakeheadSessionMin    = 60.0
+	snakeheadJ1BaselineMin = 37.4 // TestJourneyMeasure, reed edge, real data (Phase 5 report)
+	snakeheadJ1Slack       = 1.2
+)
+
+func TestJourneySnakeheadGates(t *testing.T) {
+	if raceEnabled {
+		t.Skip("full-loop measurement is not run under the race detector; run without -race")
+	}
+	n := *journeySnakehead
+	if n == 0 {
+		t.Skip("slow; run with -journey.snakehead=N (N runs per data set, e.g. 400)")
+	}
+	type dataset struct {
+		name    string
+		data    *gamedata.Data
+		fishCfg *fishing.Config
+		rules   *progress.Rules
+		reed    journeySpot
+	}
+	load := func(name, dir string) *dataset {
+		data, err := gamedata.Load(dir)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		fishCfg, err := fishing.NewConfig(data, lakeID, TickRateHz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules, err := progress.NewRules(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ds := &dataset{name: name, data: data, fishCfg: fishCfg, rules: rules}
+		for _, s := range journeySpots(t, data) {
+			if s.region == "reed_edge" {
+				ds.reed = s
+			}
+		}
+		return ds
+	}
+	real := load("real", gameDataDir)
+	fixture := load("snakehead-lake", gamedatatest.FixtureDir(t, gameDataDir, "snakehead-lake"))
+	if fixture.data.SpeciesByID("snakehead") == nil || !slices.Contains(fixture.data.Zones[lakeID].Fishing.Species, "snakehead") {
+		t.Fatal("the snakehead-lake fixture does not put the snakehead in the lake")
+	}
+	if slices.Contains(real.data.Zones[lakeID].Fishing.Species, "snakehead") {
+		t.Fatal("the real lake has the snakehead: this comparison needs a baseline without it")
+	}
+
+	clock := real.data.Fishing.WorldClock
+	periods := clock.Periods
+	day0 := dayStart(real.data, testDay)
+	dayS := float64(clock.DayLengthS)
+	blendS := float64(clock.BlendS)
+	// settledPeriod returns the period index of a phase, or -1 inside a blend.
+	settledPeriod := func(phase float64) int {
+		phase = math.Mod(math.Mod(phase, dayS)+dayS, dayS)
+		i := 0
+		for j, p := range periods {
+			if p.StartFrac*dayS <= phase {
+				i = j
+			}
+		}
+		if phase-periods[i].StartFrac*dayS < blendS {
+			return -1
+		}
+		return i
+	}
+	phaseOf := func(at time.Time) float64 {
+		return float64(((at.Unix()-clock.OriginUnixS)%int64(clock.DayLengthS)+int64(clock.DayLengthS))%int64(clock.DayLengthS)) + float64(at.Nanosecond())/1e9
+	}
+
+	type sessionResult struct {
+		grassByPeriod []int
+		firstSnakeS   float64
+	}
+	type j1Result struct{ firstTrophy float64 }
+	began := time.Now()
+	sessions := map[*dataset][]sessionResult{real: make([]sessionResult, n), fixture: make([]sessionResult, n)}
+	j1 := map[*dataset][]j1Result{real: make([]j1Result, n), fixture: make([]j1Result, n)}
+	type job struct {
+		ds   *dataset
+		i    int
+		isJ1 bool
+	}
+	jobs := make(chan job)
+	var wg sync.WaitGroup
+	for w := 0; w < runtime.GOMAXPROCS(0); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range jobs {
+				ds := j.ds
+				if j.isJ1 {
+					// TestJourneyMeasure's seeds for the reed edge (spot index 2).
+					seed := uint32(1_000_000*3) + uint32(*journeySeedOff)*10_000 + uint32(j.i)*8 + 1
+					run := playJourney(t, ds.data, ds.fishCfg, ds.rules, ds.reed, seed, testStart(t, ds.data))
+					v, ok := run.firstTrop["grass_carp"]
+					if !ok {
+						v = math.Inf(1)
+					}
+					j1[ds][j.i] = j1Result{v}
+					continue
+				}
+				start := day0.Add(time.Duration(dayS * float64(j.i) / float64(n) * float64(time.Second)))
+				seed := uint32(5_000_000) + uint32(*journeySeedOff)*10_000 + uint32(j.i)*8 + 1
+				run := playJourneyFor(t, ds.data, ds.fishCfg, ds.rules, ds.reed, seed, start, snakeheadSessionMin, snakeheadSessionMin)
+				res := sessionResult{grassByPeriod: make([]int, len(periods)), firstSnakeS: math.Inf(1)}
+				for _, c := range run.catches {
+					if c.outcome != fishing.OutcomeLanded {
+						continue
+					}
+					switch c.species {
+					case "grass_carp":
+						if p := settledPeriod(phaseOf(start.Add(time.Duration(c.atS * float64(time.Second))))); p >= 0 {
+							res.grassByPeriod[p]++
+						}
+					case "snakehead":
+						res.firstSnakeS = math.Min(res.firstSnakeS, c.atS)
+					}
+				}
+				sessions[ds][j.i] = res
+			}
+		}()
+	}
+	for _, ds := range []*dataset{real, fixture} {
+		for i := 0; i < n; i++ {
+			jobs <- job{ds, i, false}
+			jobs <- job{ds, i, true}
+		}
+	}
+	close(jobs)
+	wg.Wait()
+
+	// Seconds of each settled period over all sessions (the same starts for
+	// both data sets).
+	settledSec := make([]float64, len(periods))
+	for i := 0; i < n; i++ {
+		startPhase := dayS * float64(i) / float64(n)
+		for s := 0.5; s < snakeheadSessionMin*60; s++ {
+			if p := settledPeriod(startPhase + s); p >= 0 {
+				settledSec[p]++
+			}
+		}
+	}
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "\nSnakehead full-loop gates: %d runs per data set; reed edge spot; perfect strike; handling %.0f s. Wall time %s.\n",
+		n, journeyHandlingS, time.Since(began).Round(time.Second))
+	fmt.Fprintf(&b, "\nInstantaneous grass carp gate: grass carp landed per minute in the settled part of each period, %.0f-min sessions from evenly spread starts.\n", snakeheadSessionMin)
+	fmt.Fprintf(&b, "%-8s %10s %12s %12s %10s %10s\n", "period", "minutes", "real /min", "fixture /min", "ratio", "gate")
+	for p, per := range periods {
+		count := func(ds *dataset) int {
+			c := 0
+			for _, r := range sessions[ds] {
+				c += r.grassByPeriod[p]
+			}
+			return c
+		}
+		cr, cf := count(real), count(fixture)
+		mins := settledSec[p] / 60
+		rr, rf := float64(cr)/mins, float64(cf)/mins
+		ratio := rf / rr
+		// Relative standard error of the ratio from the catch counts
+		// (Poisson), for reading the margin.
+		se := ratio * math.Sqrt(1/float64(max(cr, 1))+1/float64(max(cf, 1)))
+		verdict := "pass"
+		if !(ratio >= snakeheadGrassGate) {
+			verdict = "FAIL"
+			t.Errorf("instantaneous grass carp gate, %s: fixture/real %.3f (+-%.3f) < %.2f (%d vs %d landed in %.0f min)", per.ID, ratio, se, snakeheadGrassGate, cf, cr, mins)
+		}
+		fmt.Fprintf(&b, "%-8s %10.0f %12.3f %12.3f %6.3f+-%.3f %6s (%d vs %d landed)\n", per.ID, mins, rr, rf, ratio, se, verdict, cr, cf)
+	}
+
+	median := func(xs []float64) float64 {
+		s := append([]float64(nil), xs...)
+		sort.Float64s(s)
+		return s[(len(s)-1)/2]
+	}
+	firsts := make([]float64, n)
+	byStart := make([]int, len(periods))
+	reachedBy := make([]int, len(periods))
+	for i, r := range sessions[fixture] {
+		firsts[i] = r.firstSnakeS / 60
+		// Reported by the period the session started in (raw, blends
+		// included).
+		ph := dayS * float64(i) / float64(n)
+		k := 0
+		for j, p := range periods {
+			if p.StartFrac*dayS <= ph {
+				k = j
+			}
+		}
+		byStart[k]++
+		if r.firstSnakeS <= snakeheadFirstMaxMin*60 {
+			reachedBy[k]++
+		}
+	}
+	med := median(firsts)
+	within := 0
+	for _, f := range firsts {
+		if f <= snakeheadFirstMaxMin {
+			within++
+		}
+	}
+	fmt.Fprintf(&b, "\nFirst snakehead landed, reed edge, start phases spread over the day: median %s min, within %.0f min %d/%d (%.1f %%)\n",
+		fmtMin(med), snakeheadFirstMaxMin, within, n, 100*float64(within)/float64(n))
+	for p, per := range periods {
+		fmt.Fprintf(&b, "  started in %-6s: %d/%d within %.0f min\n", per.ID, reachedBy[p], byStart[p], snakeheadFirstMaxMin)
+	}
+	if !(med <= snakeheadFirstMaxMin) {
+		t.Errorf("first snakehead at the reed edge: median %s min > %.0f", fmtMin(med), snakeheadFirstMaxMin)
+	}
+
+	j1Med := func(ds *dataset) (float64, int) {
+		xs := make([]float64, n)
+		reached := 0
+		for i, r := range j1[ds] {
+			xs[i] = r.firstTrophy / 60
+			if !math.IsInf(r.firstTrophy, 1) {
+				reached++
+			}
+		}
+		return median(xs), reached
+	}
+	jr, rr := j1Med(real)
+	jf, rf := j1Med(fixture)
+	bound := snakeheadJ1BaselineMin * snakeheadJ1Slack
+	fmt.Fprintf(&b, "\nJ1 first trophy grass carp, reed edge, start at midday (TestJourneyMeasure seeds): real median %s min (%d/%d reached), fixture %s min (%d/%d); gate fixture <= %.1f min (%.1f x %.1f)\n",
+		fmtMin(jr), rr, n, fmtMin(jf), rf, n, bound, snakeheadJ1BaselineMin, snakeheadJ1Slack)
+	if !(jf <= bound) {
+		t.Errorf("J1: first trophy grass carp on the fixture, median %s min > %.1f", fmtMin(jf), bound)
+	}
+	t.Log(b.String())
+}
+
+func fmtMin(v float64) string {
+	if math.IsInf(v, 1) {
+		return ">cap"
+	}
+	return fmt.Sprintf("%.1f", v)
 }

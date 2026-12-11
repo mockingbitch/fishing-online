@@ -26,7 +26,21 @@ const fakes = vi.hoisted(() => ({
   cameraError: null as Error | null,
   startError: null as Error | null,
   onFatal: undefined as ((error: Error) => void) | undefined,
+  gearZones: [] as Array<string | undefined>,
 }));
+
+// The real gear, with the zone each loadout was made for recorded: the zone picks the float inset
+// width and the notes of a missed strike (earlyMissNote), so startGame must pass the zone it loads.
+vi.mock('./fishing/gear', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./fishing/gear')>();
+  return {
+    ...actual,
+    loadDefaultGear: (zoneId?: string) => {
+      fakes.gearZones.push(zoneId);
+      return actual.loadDefaultGear(zoneId);
+    },
+  };
+});
 
 vi.mock('./engine/GameEngine', () => ({
   GameEngine: class implements FakeEngine {
@@ -185,6 +199,7 @@ vi.mock('./player/playerView', () => ({
 }));
 
 import { FPS_STOPPED_TEXT, liveGameList, startGame } from './startGame';
+import { MVP_ZONE_ID } from './world/zone';
 
 /** Minimal host and window: track attached canvases and key listeners. */
 function fakeDom() {
@@ -238,6 +253,7 @@ beforeEach(() => {
   fakes.log.length = 0;
   fakes.lakes.length = 0;
   fakes.cameras.length = 0;
+  fakes.gearZones.length = 0;
   fakes.constructorError = fakes.sceneError = fakes.cameraError = fakes.startError = null;
 });
 afterEach(() => {
@@ -276,6 +292,14 @@ describe('startGame', () => {
     expect(vi.getTimerCount()).toBe(0);
     game.dispose();
     expect(fakes.log.filter((entry) => entry === 'engine.dispose')).toHaveLength(1);
+  });
+
+  it('loads the gear for the zone it opens (the zone the notes and the float inset come from)', () => {
+    const { host } = fakeDom();
+    const { transport } = countingTransport();
+    const game = startGame(host, { transport });
+    expect(fakes.gearZones).toEqual([MVP_ZONE_ID]);
+    game.dispose();
   });
 
   it('opens no connection and starts no download when it is disposed in the task that started it', () => {

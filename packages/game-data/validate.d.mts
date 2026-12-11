@@ -31,6 +31,11 @@ export function bottomSegments(bottomBite: Record<string, unknown>): Array<[stri
 export function bottomAmplitudes(bottomBite: Record<string, unknown>): Array<[string, number]>;
 export function bottomWindowS(bottomBite: unknown): number;
 export function floatWindowS(bite: unknown): number;
+export function floatSegments(bite: unknown): Array<[string, number]>;
+export function floatMaxDepthM(bite: unknown): number;
+export const PLUNGE_MIN_UNDER_S: number;
+export const PLUNGE_CUE_MARGIN_M: number;
+export const SIGN_NONE: string;
 export function pullHeavyProblem(bottomBite: Record<string, number>, heavyM: number): string | null;
 export const BELL_DEPTH_EPS_M: number;
 export const BELL_SPEED_EPS_MS: number;

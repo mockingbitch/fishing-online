@@ -39,6 +39,19 @@ type measurement struct {
 type report struct {
 	t    *testing.T
 	rows []measurement
+	// gaps, when set, replaces knownGaps for this report (a test whose ids
+	// repeat across subtests, such as the snakehead's per period).
+	gaps map[string]string
+}
+
+// knownGap returns why id is a known gap of this report, if it is one.
+func (r *report) knownGap(id string) (string, bool) {
+	gaps := knownGaps
+	if r.gaps != nil {
+		gaps = r.gaps
+	}
+	why, ok := gaps[id]
+	return why, ok
 }
 
 // gate records one target and runs it as a subtest.
@@ -46,12 +59,12 @@ func (r *report) gate(id, what, target string, n int, measured string, ok bool) 
 	r.rows = append(r.rows, measurement{id, what, target, measured, n, ok})
 	r.t.Run(id, func(t *testing.T) {
 		if ok {
-			if why, listed := knownGaps[id]; listed {
+			if why, listed := r.knownGap(id); listed {
 				t.Errorf("%s (%s) now meets its target (%s, measured %s) but is still listed as a known gap: %s", id, what, target, measured, why)
 			}
 			return
 		}
-		if why, listed := knownGaps[id]; listed {
+		if why, listed := r.knownGap(id); listed {
 			t.Skipf("KNOWN GAP %s (%s): target %s, measured %s over %d runs. %s", id, what, target, measured, n, why)
 		}
 		t.Errorf("%s (%s): target %s, measured %s over %d runs", id, what, target, measured, n)
@@ -77,7 +90,7 @@ func (r *report) print() {
 		verdict := "pass"
 		if !m.ok {
 			verdict = "FAIL"
-			if _, listed := knownGaps[m.id]; listed {
+			if _, listed := r.knownGap(m.id); listed {
 				verdict = "KNOWN GAP"
 			}
 		}
@@ -400,7 +413,7 @@ func measurePeriod(t *testing.T, period string, tg periodTargets) {
 			rng := seeded(uint64(400 + si))
 			expected := discIntegral(cfg, spot.at)
 			sum, samples, atLanding := 0.0, 0, 0.0
-			var bySpecies [3]float64
+			var bySpecies [maxSpecies]float64
 			for i := 0; i < m; i++ {
 				p := newPond(cfg, rng)
 				p.noNotice, p.noSplash = true, true

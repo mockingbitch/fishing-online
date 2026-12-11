@@ -87,7 +87,10 @@ function checkHeader(file, name, problems) {
 
 // ---------------------------------------------------------------- species
 // ---- fish AI (pre-bite behaviour), see docs/content/fish-ai/phase-3-fish-ai.md
-const SIGN_KINDS = ['dimples', 'bubbles', 'swirl'];
+// "none" (Phase 6, docs/design/phase-6-snakehead.md section 2): the species shows no surface sign
+// of its own; it needs ambientPerFishPerMin 0 and approach mode none, and may share the kind.
+export const SIGN_NONE = 'none';
+const SIGN_KINDS = ['dimples', 'bubbles', 'swirl', SIGN_NONE];
 const inRange = (lo, hi, { openLo = false } = {}) => (v) =>
   isNum(v) && (openLo ? v > lo : v >= lo) && v <= hi ? null : `must be a number in ${openLo ? '(' : '['}${lo}, ${hi}]`;
 const boundedRange = (lo, hi, { openLo = false } = {}) => (v) => {
@@ -113,6 +116,10 @@ function checkAi(ai, w, problems) {
   if (!checkObject(ai.signs, `${w}.signs`, { kind: oneOf(SIGN_KINDS), ambientPerFishPerMin: inRange(0, 2), approach: SKIP }, problems)) return;
   const approach = ai.signs.approach;
   const aw = `${w}.signs.approach`;
+  if (ai.signs.kind === SIGN_NONE) {
+    if (ai.signs.ambientPerFishPerMin !== 0) problems.push(`${w}.signs.ambientPerFishPerMin: must be 0 when kind is "${SIGN_NONE}"`);
+    if (isObj(approach) && approach.mode !== 'none') problems.push(`${aw}.mode: must be none when kind is "${SIGN_NONE}"`);
+  }
   if (!isObj(approach)) {
     problems.push(`${aw}: must be an object`);
   } else if (approach.mode === 'none') {
@@ -194,7 +201,59 @@ const biteSpecs = {
     // Exponent of the ease-in of the sideways drift; 1 is linear.
     driftCurve: atLeast(1),
   },
+  // Phase 6, docs/design/phase-6-snakehead.md section 4: the float is dragged under (plungeS to
+  // plungeDepthM), stays under for a drawn underS, rises (riseS) and only then runs (runS, the
+  // strike window). The sideways shift underDriftM happens during the plunge, never while under.
+  plunge: {
+    kind: SKIP,
+    plungeS: pos,
+    plungeDepthM: pos,
+    underS: posRange,
+    underDriftM: nonNeg,
+    riseS: pos,
+    runS: pos,
+    runDistM: pos,
+    runDepthM: pos,
+    runTilt: unit,
+  },
 };
+
+// The shortest a plunge stays under, seconds (assumed, docs/design/phase-6-snakehead.md section 2):
+// long enough that "do not strike yet" is a decision a player can make.
+export const PLUNGE_MIN_UNDER_S = 0.6;
+// The plunge must clear the "plunge" cue threshold by at least this, metres.
+export const PLUNGE_CUE_MARGIN_M = 0.1;
+
+/**
+ * The segments of a plunge that last at least BOTTOM_MIN_SEGMENT_TICKS ticks, as [name, seconds].
+ * The settle after the take (fishing.bite.settleS), which Go's Bite.CheckFloatTicks also checks for
+ * a plunge, is checked in validateFishing for every species (rule 4 of the bottom bite), so it holds
+ * whenever a plunge species exists too.
+ */
+export function floatSegments(b) {
+  if (b?.kind !== 'plunge') return [];
+  return [['plungeS', b.plungeS], ['underS[0]', b.underS?.[0]], ['riseS', b.riseS], ['runS', b.runS]];
+}
+
+/**
+ * The deepest the float goes (metres, positive is down) at any time of a float bite, the end
+ * of the take included; NaN when unknown. Used by the rule that only a plunge crosses the
+ * client's "plunge" cue threshold.
+ */
+export function floatMaxDepthM(b) {
+  switch (b?.kind) {
+    case 'nibble':
+      return Math.max(b.nibbleDepthM?.[1], b.takeDepthM);
+    case 'lift':
+      return Math.max(b.touchDepthM, b.runDepthM);
+    case 'drift':
+      return Math.max(b.sinkStartDepthM, b.sinkDepthM);
+    case 'plunge':
+      return Math.max(b.plungeDepthM, b.runDepthM);
+    default:
+      return Number.NaN;
+  }
+}
 
 // Rod tip signal of bottom fishing (docs/design/phase-6-bottom-fishing.md section 3,
 // docs/content/techniques/bottom-fishing.md section 3.2). Only Dy moves: the tip deflection in
@@ -299,6 +358,8 @@ export function floatWindowS(b) {
       return b.liftS + b.holdS + b.runS - b.windowDelayS;
     case 'drift':
       return b.driftS - b.windowDelayS;
+    case 'plunge':
+      return b.runS;
     default:
       return Number.NaN;
   }
@@ -377,6 +438,12 @@ export function validateSpecies(file) {
       }
       if (b.kind === 'drift' && [b.sinkStartS, b.driftS].every(isNum) && b.sinkStartS >= b.driftS) {
         problems.push(`${w}.bite.sinkStartS: must be before the end of the drift`);
+      }
+      for (const [name, seconds] of floatSegments(b)) {
+        if (!atLeastMinTicks(seconds)) problems.push(`${w}.bite.${name}: ${seconds} s is shorter than ${BOTTOM_MIN_SEGMENT_TICKS} ticks at ${SESSION_TICK_HZ} Hz`);
+      }
+      if (b.kind === 'plunge' && Array.isArray(b.underS) && isNum(b.underS[0]) && b.underS[0] < PLUNGE_MIN_UNDER_S - TICK_EPS) {
+        problems.push(`${w}.bite.underS: must start at ${PLUNGE_MIN_UNDER_S} s or later`);
       }
       const signature = canonical(sp.bite);
       if (bites.has(signature)) problems.push(`${w}.bite: identical to ${bites.get(signature)}; each species needs its own float signal`);
@@ -527,7 +594,12 @@ function checkJournalHints(zone, w, problems) {
     if (!zoneSpecies.includes(id)) problems.push(`${hw}: ${id} is not a species of this zone`);
     // periodHintVi (Phase 6, docs/content/world/day-night-weather.md section 4) is optional; when present it is not empty.
     const optionalStr = (v) => (v === undefined ? null : str(v));
-    if (!checkObject(hint, `${hw}.${id}`, { hintVi: str, hintEn: str, region: snakeId, periodHintVi: optionalStr }, problems)) continue;
+    // earlyMissVi/En (Phase 6, docs/design/phase-6-snakehead.md section 2): the note shown when a
+    // strike came too early for this species; optional, both or neither.
+    if (!checkObject(hint, `${hw}.${id}`, { hintVi: str, hintEn: str, region: snakeId, periodHintVi: optionalStr, earlyMissVi: optionalStr, earlyMissEn: optionalStr }, problems)) continue;
+    if ((hint.earlyMissVi === undefined) !== (hint.earlyMissEn === undefined)) {
+      problems.push(`${hw}.${id}: earlyMissVi and earlyMissEn come together or not at all`);
+    }
     if (typeof hint.region === 'string' && !regions.includes(hint.region)) {
       problems.push(`${hw}.${id}.region: ${hint.region} is not a habitat region of this zone`);
     }
@@ -1026,7 +1098,10 @@ function checkWeather(weather, problems) {
 // Fishing methods (docs/design/phase-6-bottom-fishing.md section 3, rule 2). bell is read by the
 // client's bell only (bell.mjs); the server ignores it.
 const methodSpecs = {
-  float: { nameVi: str },
+  // plungeCueDepthM and surfaceCueM are read by the client only (docs/design/phase-6-snakehead.md
+  // section 2): the float sounds "plunge" when its dy goes below -plungeCueDepthM and "surface"
+  // when it comes back above -surfaceCueM after that. The server ignores them.
+  float: { nameVi: str, plungeCueDepthM: pos, surfaceCueM: pos },
   bottom: { nameVi: str, maxTipDeflectM: pos, bell: SKIP },
 };
 
@@ -1041,6 +1116,9 @@ function checkMethods(methods, problems) {
   if (!isObj(methods.float)) problems.push('fishing.methods.float: is required; every other method comes on top of it');
   for (const [id, spec] of Object.entries(methodSpecs)) {
     if (methods[id] !== undefined) checkObject(methods[id], `fishing.methods.${id}`, spec, problems);
+  }
+  if (isObj(methods.float) && isNum(methods.float.plungeCueDepthM) && isNum(methods.float.surfaceCueM) && !(methods.float.surfaceCueM < methods.float.plungeCueDepthM)) {
+    problems.push('fishing.methods.float.surfaceCueM: must be below plungeCueDepthM');
   }
   if (isObj(methods.bottom)) {
     checkObject(methods.bottom.bell, 'fishing.methods.bottom.bell', { strokeM: pos, heavyM: pos, clunkSpeedMs: pos, maxStrokesPerS: pos }, problems);
@@ -1416,7 +1494,7 @@ export function validateAll(data) {
     for (const id of Array.isArray(zone.species) ? zone.species : []) {
       const ai = speciesById.get(id)?.ai;
       if (!isObj(ai)) continue;
-      const kind = isObj(ai.signs) ? ai.signs.kind : undefined;
+      const kind = isObj(ai.signs) && ai.signs.kind !== SIGN_NONE ? ai.signs.kind : undefined;
       if (kind !== undefined && kinds.has(kind)) cross.push(`zones.${zone.id}: ${id} and ${kinds.get(kind)} share the surface sign "${kind}"`);
       if (kind !== undefined) kinds.set(kind, id);
       if (isNum(activeRadiusM) && isObj(ai.notice) && isNum(ai.notice.radiusM) && ai.notice.radiusM >= activeRadiusM) {
@@ -1461,6 +1539,27 @@ export function validateAll(data) {
     for (const id of Array.isArray(zone.species) ? zone.species : []) {
       const s = speciesById.get(id);
       if (s && s.bottomBite === undefined) cross.push(`species.${id}.bottomBite: is required, zone ${zone.id} offers bottom fishing`);
+    }
+  }
+  // The "plunge" cue (docs/design/phase-6-snakehead.md section 2): a plunge clears the threshold by
+  // PLUNGE_CUE_MARGIN_M and runs above it; no other float signal goes below it at any time, since
+  // the client sounds "plunge" whenever dy crosses it.
+  const cueM = methods && isObj(methods.float) && isNum(methods.float.plungeCueDepthM) ? methods.float.plungeCueDepthM : undefined;
+  if (cueM !== undefined) {
+    for (const s of speciesList.filter(isObj)) {
+      const b = s.bite;
+      if (!isObj(b) || !biteSpecs[b.kind]) continue;
+      if (b.kind === 'plunge') {
+        if (isNum(b.plungeDepthM) && b.plungeDepthM < cueM + PLUNGE_CUE_MARGIN_M - TICK_EPS) {
+          cross.push(`species.${s.id}.bite.plungeDepthM: must be at least fishing.methods.float.plungeCueDepthM + ${PLUNGE_CUE_MARGIN_M} m`);
+        }
+        if (isNum(b.runDepthM) && !(b.runDepthM < cueM)) cross.push(`species.${s.id}.bite.runDepthM: must stay above fishing.methods.float.plungeCueDepthM`);
+        continue;
+      }
+      const deepest = floatMaxDepthM(b);
+      if (isNum(deepest) && !(deepest < cueM)) {
+        cross.push(`species.${s.id}.bite: goes ${deepest} m down; only a plunge may reach fishing.methods.float.plungeCueDepthM (${cueM} m)`);
+      }
     }
   }
   for (const s of speciesList.filter(isObj)) {

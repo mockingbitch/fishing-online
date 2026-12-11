@@ -40,8 +40,21 @@ func TestLoadRealFishingData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(data.Species) != 3 || data.Species[0].ID != "tilapia" || data.Species[2].ID != "grass_carp" {
+	if len(data.Species) != 4 || data.Species[0].ID != "tilapia" || data.Species[2].ID != "grass_carp" || data.Species[3].ID != "snakehead" {
 		t.Fatalf("species not in file order: %+v", data.Species)
+	}
+	// The snakehead (Phase 6): in species.json, in no zone of the real data.
+	snake := data.SpeciesByID("snakehead")
+	if snake.Bite.Kind != BitePlunge || snake.Bite.UnderS != [2]float64{0.7, 1.3} || snake.Bite.WindowS() != 1.4 ||
+		snake.AI.Signs.Kind != SignNone || snake.BottomBite == nil || snake.BottomBite.Knocks != [2]float64{0, 0} {
+		t.Errorf("snakehead decoded wrong: %+v", snake)
+	}
+	for id, zone := range data.Zones {
+		for _, sp := range zone.Fishing.Species {
+			if sp == "snakehead" {
+				t.Errorf("zone %s lists the snakehead; it reaches a zone only through a fixture until the three-species playtest", id)
+			}
+		}
 	}
 	carp := data.SpeciesByID("common_carp")
 	if carp == nil || carp.Bolt.TellS != 0.4 || carp.Bite.Kind != BiteLift || carp.Bite.RunDistM != 0.8 || len(carp.Behaviors) != 3 {
@@ -117,7 +130,7 @@ func TestFishingFilesRejectInvalid(t *testing.T) {
 	species := readReal(t, "species.json")
 	gear := readReal(t, "gear.json")
 	fishing := readReal(t, "fishing.json")
-	ids := map[string]bool{"tilapia": true, "common_carp": true, "grass_carp": true}
+	ids := map[string]bool{"tilapia": true, "common_carp": true, "grass_carp": true, "snakehead": true}
 	parse := map[string]func(string) error{
 		"species": func(doc string) error { _, err := ParseSpecies([]byte(doc)); return err },
 		"gear":    func(doc string) error { _, err := ParseGear([]byte(doc), ids); return err },
@@ -149,6 +162,30 @@ func TestFishingFilesRejectInvalid(t *testing.T) {
 		{"species", "bad bite kind", `"kind": "nibble"`, `"kind": "gulp"`, "bite.kind"},
 		{"species", "bite key of another kind", `"takeRampS": 0.1`, `"takeRampS": 0.1, "liftS": 1`, `unknown key "liftS"`},
 		{"species", "zero drift time", `"driftS": 2.4`, `"driftS": 0`, "bite.driftS"},
+		{"species", "plunge under shorter than 0.6 s", `"underS": [
+          0.7,`, `"underS": [
+          0.5,`, "snakehead.bite.underS: must start at 0.6 s or later"},
+		{"species", "plunge without riseS", `"riseS": 0.2,`, ``, "snakehead.bite.riseS"},
+		{"species", "plunge run as deep as the plunge", `"runDepthM": 0.1,
+        "runTilt": 0.8`, `"runDepthM": 0.5,
+        "runTilt": 0.8`, "snakehead.bite.runDepthM: must be above plungeDepthM"},
+		{"species", "plunge key of another kind", `"underDriftM": 0.15,`, `"underDriftM": 0.15, "windowDelayS": 0.2,`, `unknown key "windowDelayS"`},
+		{"species", "sign none with ambient signs", `"kind": "none",
+          "ambientPerFishPerMin": 0,`, `"kind": "none",
+          "ambientPerFishPerMin": 0.1,`, `ambientPerFishPerMin: must be 0 when kind is "none"`},
+		{"species", "sign none with an approach sign", `"approach": {
+            "mode": "none"
+          }
+        }
+      }
+    }
+  ]`, `"approach": {
+            "mode": "trail", "everyS": [2, 4]
+          }
+        }
+      }
+    }
+  ]`, `mode: must be none when kind is "none"`},
 		{"species", "missing window delay", `"runDistM": 0.8,
         "windowDelayS": 0.4`, `"runDistM": 0.8`, "bite.windowDelayS"},
 		{"species", "bad bottom bite kind", `"kind": "tap"`, `"kind": "wobble"`, "bottomBite.kind"},
@@ -215,11 +252,14 @@ func TestFishingFilesRejectInvalid(t *testing.T) {
 		{"fishing", "unknown section", `"cast": {`, `"casting": {}, "cast": {`, `unknown key "casting"`},
 		{"fishing", "missing methods", `"methods": {`, `"methodz": {`, "fishing.methods: must be an object"},
 		{"fishing", "methods without float", `"float": {
-      "nameVi": "Câu phao"
+      "nameVi": "Câu phao",
+      "plungeCueDepthM": 0.3,
+      "surfaceCueM": 0.02
     },`, ``, "methods.float: is required"},
 		{"fishing", "unknown method", `"float": {`, `"spinning": {"nameVi": "x"}, "float": {`, `unknown key "spinning"`},
 		{"fishing", "zero tip deflection", `"maxTipDeflectM": 0.3`, `"maxTipDeflectM": 0`, "methods.bottom.maxTipDeflectM"},
 		{"fishing", "method without a name", `"nameVi": "Câu phao"`, `"nameVi": ""`, "methods.float.nameVi"},
+		{"fishing", "unknown float key", `"surfaceCueM": 0.02`, `"surfaceCueM": 0.02, "plipCueM": 0.1`, `unknown key "plipCueM"`},
 	}
 	for _, c := range cases {
 		t.Run(c.file+"/"+c.name, func(t *testing.T) {

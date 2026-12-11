@@ -287,11 +287,14 @@ func (d *Data) checkReferences() error {
 			if species == nil {
 				continue
 			}
-			kind := species.AI.Signs.Kind
-			if other, taken := kinds[kind]; taken {
-				errs = append(errs, fmt.Errorf("zones.%s: %s and %s share the surface sign %q", id, sp, other, kind))
+			// Kind "none" is no sign at all, so species without one do
+			// not share anything.
+			if kind := species.AI.Signs.Kind; kind != SignNone {
+				if other, taken := kinds[kind]; taken {
+					errs = append(errs, fmt.Errorf("zones.%s: %s and %s share the surface sign %q", id, sp, other, kind))
+				}
+				kinds[kind] = sp
 			}
-			kinds[kind] = sp
 			if species.AI.NoticeRadiusM >= d.Fishing.FishAI.ActiveRadiusM {
 				errs = append(errs, fmt.Errorf("species.%s.ai.notice.radiusM: must be below fishing.fishAi.activeRadiusM", sp))
 			}

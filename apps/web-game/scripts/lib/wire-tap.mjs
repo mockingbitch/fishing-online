@@ -257,13 +257,15 @@ export function installWireTap() {
     }
     if (message[9]) {
       const result = read(message[9][0]);
-      wire.results.push({ t: now, tick: wire.lastTick, playerId: one(result, 1), outcome: one(result, 2), speciesId: result[3] ? text(result[3][0]) : '', weightG: one(result, 4) });
+      // Field 8, missed_species_id (Phase 6): only ever in the owner's own copy of a miss.
+      wire.results.push({ t: now, tick: wire.lastTick, playerId: one(result, 1), outcome: one(result, 2), speciesId: result[3] ? text(result[3][0]) : '', weightG: one(result, 4), missedSpeciesId: result[8] ? text(result[8][0]) : '' });
       if (one(result, 1) === wire.selfId) {
         order({
           t: now,
           kind: 'result',
           outcome: one(result, 2),
           speciesId: result[3] ? text(result[3][0]) : '',
+          missedSpeciesId: result[8] ? text(result[8][0]) : '',
           weightG: one(result, 4),
           breakCause: one(result, 5),
           fightTicks: one(result, 6),

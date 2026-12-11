@@ -15,6 +15,7 @@ import (
 	"github.com/ufj/server/internal/fish"
 	"github.com/ufj/server/internal/fishing"
 	"github.com/ufj/server/internal/gamedata"
+	"github.com/ufj/server/internal/gamedata/gamedatatest"
 	"github.com/ufj/server/internal/names"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
 	"github.com/ufj/server/internal/uuid"
@@ -30,7 +31,8 @@ var quietLogger = slog.New(slog.NewTextHandler(io.Discard, nil))
 
 func loadData(t *testing.T) *gamedata.Data {
 	t.Helper()
-	data, err := gamedata.Load(gameDataDir)
+	// -data.fixture applies fixtures to the real data (gamedatatest.DataDir).
+	data, err := gamedata.Load(gamedatatest.DataDir(t, gameDataDir))
 	if err != nil {
 		t.Fatalf("load game data: %v", err)
 	}

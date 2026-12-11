@@ -146,8 +146,42 @@ export const fishingConfig = {
   float: {
     /** A dip deeper than this makes a ripple and a sound. */
     plipDepthM: 0.015,
+    /**
+     * A plip already sounding is cut when the plunge of the same dive comes within this long: the
+     * plunge's "bloop" stands for it (docs/design/phase-6-snakehead.md section 5). No plip is held
+     * back waiting for a plunge. `assumed`.
+     */
+    plipSuppressS: 0.1,
+    /**
+     * A float cue already this late when its frame comes is dropped (a hidden tab, a long frame),
+     * like the bell's staleS. Never the surfacing: it is the cue to strike and its newest one always
+     * sounds while the bite lasts; nor the newest plunge while the bite lasts. `assumed`.
+     */
+    cueStaleS: 0.25,
+    /**
+     * Rings on the water at the float for each float cue (ringsFor), [size m, life s]: the plip one
+     * small ring; the plunge ("bụp") boils, a wide ring and two inside it; the surfacing ("lóc") one
+     * ring a little wider than a plip's. Presentation, `assumed`.
+     */
+    rings: {
+      plip: [[0.7, 0.8]],
+      plunge: [
+        [2.2, 1.3],
+        [1.3, 1.0],
+        [0.6, 0.7],
+      ],
+      surface: [[0.9, 0.9]],
+    } as Record<'plip' | 'plunge' | 'surface', ReadonlyArray<readonly [number, number]>>,
     /** Lean at tilt 1, radians. */
     maxTiltRad: 1.4,
+    /**
+     * Shape of the drawn float above its rest point (the waterline): a stem this tall, a ball of
+     * this diameter centred at `tipCentreM`; the night glow stick stands on the ball's top. The top of
+     * the stick (floatTopM) must go under on a plunge: a floatPose test checks it against species.json.
+     */
+    stemHeightM: 0.26,
+    tipDiameterM: 0.08,
+    tipCentreM: 0.28,
   },
   zoom: {
     /** Inset rectangle as shares of the canvas: x from the left, y from the bottom (Babylon's viewport convention). */

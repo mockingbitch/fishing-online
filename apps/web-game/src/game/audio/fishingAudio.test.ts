@@ -4,8 +4,10 @@ import { FishingAudio } from './fishingAudio';
 
 /** Counts what a FishingAudio asks of Web Audio. Nothing makes a sound. */
 function fakeAudio() {
-  const stats = { contexts: 0, closed: 0, sourcesStarted: 0, sourcesStopped: 0, oscStarted: 0, oscStopped: 0, resumed: 0, masterGain: Number.NaN };
-  const param = () => ({ value: 0, setValueAtTime() {}, setTargetAtTime() {}, exponentialRampToValueAtTime() {} });
+  const stats = { contexts: 0, closed: 0, sourcesStarted: 0, sourcesStopped: 0, oscStarted: 0, oscStopped: 0, resumed: 0, cancels: 0, masterGain: Number.NaN };
+  const param = () => ({ value: 0, setValueAtTime() {}, setTargetAtTime() {}, exponentialRampToValueAtTime() {}, cancelScheduledValues: () => void stats.cancels++ });
+  /** The newest context, to move its clock. */
+  let newest: { currentTime: number } | null = null;
   /** The pan parameter of every stereo panner created, in order. */
   const pans: Array<{ value: number }> = [];
   const node = () => {
@@ -15,7 +17,7 @@ function fakeAudio() {
   const createContext = (withPanner = true) => {
     stats.contexts++;
     let first = true;
-    return {
+    const context = {
       state: 'running',
       currentTime: 0,
       sampleRate: 100,
@@ -35,7 +37,9 @@ function fakeAudio() {
       ...(withPanner ? { createStereoPanner: () => ({ ...node(), pan: (pans.push(param()), pans.at(-1)!) }) } : {}),
       resume: () => (stats.resumed++, Promise.resolve()),
       close: () => (stats.closed++, Promise.resolve()),
-    } as unknown as AudioContext;
+    };
+    newest = context;
+    return context as unknown as AudioContext;
   };
   const listeners = new Map<string, Set<(event: Event) => void>>();
   const gestures = {
@@ -47,7 +51,8 @@ function fakeAudio() {
   };
   const gesture = (type = 'pointerdown') => [...(listeners.get(type) ?? [])].forEach((listener) => listener({} as Event));
   const listenerCount = () => [...listeners.values()].reduce((sum, set) => sum + set.size, 0);
-  return { stats, createContext, gestures, gesture, listenerCount, pans };
+  const setTime = (seconds: number) => void (newest && (newest.currentTime = seconds));
+  return { stats, createContext, gestures, gesture, listenerCount, pans, setTime };
 }
 
 const loud = { slipSpeed: 3, reelSpeed: 1, strain: 0.9, wearing: true };
@@ -215,6 +220,36 @@ describe('FishingAudio', () => {
     quiet.playSign('bubbles', 0.05, 0, false);
     expect(muted.stats).toMatchObject({ contexts: 0, oscStarted: 0 });
     quiet.dispose();
+  });
+
+  it('plays the plunge and the surfacing, and the plunge cuts a plip of the same dive only (plipSuppressS)', () => {
+    const f = fakeAudio();
+    const audio = new FishingAudio({ gestures: f.gestures, muted: false, createContext: () => f.createContext() });
+    f.gesture();
+    let osc = f.stats.oscStarted;
+    let noise = f.stats.sourcesStarted;
+    audio.play(['surface']);
+    expect([f.stats.oscStarted - osc, f.stats.sourcesStarted - noise]).toEqual([2, 0]);
+    osc = f.stats.oscStarted;
+    noise = f.stats.sourcesStarted;
+    f.setTime(10);
+    audio.play(['plip']);
+    f.setTime(10.06);
+    audio.play(['plunge']);
+    // The plip is cut; the plunge is two low tones, a thump of noise and five bubbles.
+    expect(f.stats.cancels).toBe(1);
+    expect([f.stats.oscStarted - osc, f.stats.sourcesStarted - noise]).toEqual([1 + 7, 1]);
+    // A plip long before the plunge is left to ring out.
+    f.setTime(20);
+    audio.play(['plip']);
+    f.setTime(20.3);
+    audio.play(['plunge']);
+    expect(f.stats.cancels).toBe(1);
+    // A plunge without a plip before it cuts nothing.
+    f.setTime(30);
+    audio.play(['plunge']);
+    expect(f.stats.cancels).toBe(1);
+    audio.dispose();
   });
 
   it('keeps the game going in silence when the browser refuses a context', () => {

@@ -1,0 +1,20 @@
+{
+  "note": "JSON merge patch over packages/game-data/data (fixtures.mjs). Pins the weather to heavy rain (one-state chain, intensity 0.9-1.0, assumed); apply after long-day-clear for bottom fishing P5 (night, heavy rain) and the fish-shadow check in rain. Presentation only: the weather does not act on fish.",
+  "fishing": {
+    "weather": {
+      "states": [
+        {
+          "id": "rain",
+          "nameVi": "Mưa",
+          "next": {
+            "rain": 1
+          },
+          "intensity": [
+            0.9,
+            1.0
+          ]
+        }
+      ]
+    }
+  }
+}

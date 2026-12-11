@@ -1,0 +1,26 @@
+{
+  "note": "JSON merge patch over packages/game-data/data, to apply AFTER snakehead-lake (FIXTURE=snakehead-lake,snakehead-d). Snakehead playtest P-L1 fixture D (docs/content/species/snakehead.md v2 section 8; docs/playtests/2026-12-09-snakehead-script.md): in front of the reeds (region reed_edge, every reed arc) each of the four species makes 25 ± 3 % of ALL bites, at every time of day (reed_edge densityAt removed; other regions unchanged, snakehead stays 0 there). All numbers assumed, playtest-only. Measured 2026-12-09 with TestPlaytestMix on the reeds_southwest arc, 7-13 m from the shore (perfect-strike bot, next float 25 s after a bite; 2000 sessions of 12 min per period, seed 20261209): share of all bites tilapia 23.1-24.3 %, common carp 24.2-24.8 %, grass carp 24.5-25.7 %, snakehead 26.1-26.9 % (day, dusk, night; ±0.5 at 95 %); wait from landing to bite median 27.0 s, p90 43 s; bites per 12-min session p10/median/p90 13/14/15 (with 12 s between bites 16-17/18/20). P-L1 asks >= 16 bites per player: a 12-minute part reaches it only for a fast player (see the script). Reproduce: cd services/server && go test -count=1 ./internal/fish -run TestPlaytestMix -v -data.fixture=snakehead-lake,snakehead-d -fish.playtest=reed -fish.playtest.minutes=12.",
+  "zones": {
+    "zones": {
+      "$byId": {
+        "freshwater_lake_01": {
+          "habitats": {
+            "regions": {
+              "$byId": {
+                "reed_edge": {
+                  "density": {
+                    "tilapia": 0.33,
+                    "common_carp": 0.62,
+                    "grass_carp": 5.0,
+                    "snakehead": 0.42
+                  },
+                  "densityAt": null
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

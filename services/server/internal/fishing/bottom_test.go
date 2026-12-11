@@ -80,7 +80,7 @@ func (c *countingRand) Float64() float64 { c.draws++; return c.r.Float64() }
 func TestMakeBottomBiteScript(t *testing.T) {
 	data := loadData(t)
 	leadIn, settle := data.Fishing.BiteLeadInS, data.Fishing.SettleS
-	floatWindow := map[string]float64{"tilapia": 0.6, "common_carp": 2.0, "grass_carp": 1.8}
+	floatWindow := map[string]float64{"tilapia": 0.6, "common_carp": 2.0, "grass_carp": 1.8, "snakehead": 1.4}
 	for _, sp := range data.Species {
 		b := sp.BottomBite
 		t.Run(sp.ID, func(t *testing.T) {
@@ -805,7 +805,9 @@ func TestBottomTipVectors(t *testing.T) {
 			t.Fatalf("%s seed %d: %d samples for %g s", b.Species, b.Seed, len(b.DyUm), b.DurationS)
 		}
 	}
-	if file.TickRateHz != testTickRate || len(perSpecies) != 3 || perSpecies["tilapia"] != bottomVectorsBites || perSpecies["common_carp"] != bottomVectorsBites || perSpecies["grass_carp"] != bottomVectorsBites {
+	// Every species with a rod tip signal, the snakehead included (in no
+	// zone of the real data, but bell.test.mjs classifies all four).
+	if file.TickRateHz != testTickRate || len(perSpecies) != 4 || perSpecies["tilapia"] != bottomVectorsBites || perSpecies["common_carp"] != bottomVectorsBites || perSpecies["grass_carp"] != bottomVectorsBites || perSpecies["snakehead"] != bottomVectorsBites {
 		t.Fatalf("file holds %d Hz, %v", file.TickRateHz, perSpecies)
 	}
 }

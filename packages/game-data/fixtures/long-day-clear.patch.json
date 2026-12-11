@@ -1,0 +1,19 @@
+{
+  "note": "JSON merge patch over packages/game-data/data (fixtures.mjs). For playtests that must not drift through the day (docs/playtests/2026-12-09-three-species-script.md section 3): the longest day validation allows (7200 s, 2 h; every period fraction, blend and weather slot unchanged, so the day period lasts 48 min and its fish are the real base densities) and the weather pinned to clear (a one-state chain). Where in the day the session starts is set by originUnixS, which the facilitator writes into the generated fishing.json just before starting the server (docs/playtests/2026-12-09-facilitator-checklist.md); a static fixture cannot pin it because the clock runs on wall time. Changes no fish number. Compose with weather-overcast or weather-heavy-rain (applied after) to pin another weather. Not measured: it changes only the clock length and the weather chain.",
+  "fishing": {
+    "worldClock": {
+      "dayLengthS": 7200
+    },
+    "weather": {
+      "states": [
+        {
+          "id": "clear",
+          "nameVi": "Trời quang",
+          "next": {
+            "clear": 1
+          }
+        }
+      ]
+    }
+  }
+}

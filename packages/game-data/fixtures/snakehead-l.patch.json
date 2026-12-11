@@ -1,0 +1,26 @@
+{
+  "note": "JSON merge patch over packages/game-data/data, to apply AFTER snakehead-lake (FIXTURE=snakehead-lake,snakehead-l). Snakehead playtest P-L2 fixture L (docs/content/species/snakehead.md v2 section 8): in front of the reeds (reed_edge, every reed arc) the snakehead makes about 40 % of ALL bites and the other three about 20 % each, at every time of day (reed_edge densityAt removed; other regions unchanged). All numbers assumed, playtest-only. Measured 2026-12-09 with TestPlaytestMix on the reeds_southwest arc, 7-13 m from the shore (perfect-strike bot; 2000 sessions of 18 min per period, seed 20261209): snakehead 39.5-39.9 %, tilapia 16.9-17.9 %, common carp 21.8-22.3 %, grass carp 20.1-21.6 % (day, dusk, night); wait median 25.5-26.0 s, p90 44.5 s. Snakehead bites per 18-min session p10/median/p90: 5/8/11-12 with 25 s between bites, 7/11/15 with 12 s. P-L2 asks >= 10 snakehead bites per player in 18 min: at 40 % most players will not reach it (see the script). Reproduce: cd services/server && go test -count=1 ./internal/fish -run TestPlaytestMix -v -data.fixture=snakehead-lake,snakehead-l -fish.playtest=reed -fish.playtest.minutes=18.",
+  "zones": {
+    "zones": {
+      "$byId": {
+        "freshwater_lake_01": {
+          "habitats": {
+            "regions": {
+              "$byId": {
+                "reed_edge": {
+                  "density": {
+                    "tilapia": 0.25,
+                    "common_carp": 0.5,
+                    "grass_carp": 3.5,
+                    "snakehead": 0.65
+                  },
+                  "densityAt": null
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -204,6 +204,11 @@ export class FakeFishing {
    * A held fight stage sits at its end values.
    */
   holdAt: string | null = null;
+  /**
+   * While holdAt is 'biting': the bite is held this many seconds after its start instead of in the
+   * middle of the strike window (a plunge held under water, or just after it came back up). Null: the middle.
+   */
+  biteHoldS: number | null = null;
   /** Seconds after a cast ended during which a new cast is refused as TOO_SOON. 0: the server build without that rule. */
   castCooldownS = 0;
   /** Test hook: casts get no answer at all, as from a server built before fishing existed. */
@@ -351,8 +356,9 @@ export class FakeFishing {
         }
         angler.phaseTicks++;
         if (this.holdAt === 'biting') {
-          // Hold just inside the strike window, so the float stays where the bite put it.
-          const holdTick = Number(angler.biteStartTick) + Math.round(((bite.windowStartS + bite.windowEndS) / 2) * tickRateHz);
+          // Hold just inside the strike window (or at biteHoldS), so the float stays where the bite put it.
+          const holdS = this.biteHoldS ?? (bite.windowStartS + bite.windowEndS) / 2;
+          const holdTick = Number(angler.biteStartTick) + Math.round(holdS * tickRateHz);
           if (Number(serverTick) >= holdTick) angler.biteStartTick += 1n;
           return out;
         }

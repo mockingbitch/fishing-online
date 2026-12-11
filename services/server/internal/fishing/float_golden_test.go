@@ -9,12 +9,14 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ufj/server/internal/gamedata"
+	"github.com/ufj/server/internal/gamedata/gamedatatest"
 )
 
 // TestFloatGolden is the M0 evidence of docs/design/phase-6-bottom-fishing.md
@@ -454,12 +456,37 @@ func (g *goldenRecorder) newCastNoWait() {
 	g.step()
 }
 
+// goldenPath is the golden file of the data the test runs on: the real data,
+// or the fixtures of -data.fixture (testdata/float-golden.<fixtures>.json,
+// docs/design/phase-6-snakehead.md section 3), each with its own trace.
+func goldenPath() string {
+	if f := gamedatatest.Fixtures(); f != "" {
+		return "testdata/float-golden." + strings.ReplaceAll(f, ",", "+") + ".json"
+	}
+	return floatGoldenPath
+}
+
+// goldenRegenerate is the command that regenerates goldenPath.
+func goldenRegenerate() string {
+	cmd := "cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/fishing -run TestFloatGolden"
+	if f := gamedatatest.Fixtures(); f != "" {
+		cmd += " -data.fixture=" + f
+	}
+	return cmd
+}
+
 func runFloatGolden(t *testing.T) floatGoldenFile {
 	cfg := testConfig(t)
+	comment := "Golden trace of float fishing at the Angler level (M0 of docs/design/phase-6-bottom-fishing.md). " +
+		"Recorded from the code before bottom fishing. Do not regenerate to make a failure go away: a mismatch means float fishing changed."
+	if f := gamedatatest.Fixtures(); f != "" {
+		comment = "Golden trace of float fishing at the Angler level on the game data with fixture(s) " + f + " applied " +
+			"(docs/design/phase-6-snakehead.md section 3: the second golden, recorded once the snakehead numbers were settled). " +
+			"Do not regenerate to make a failure go away: a mismatch means float fishing on this data changed."
+	}
 	out := floatGoldenFile{
-		Comment: "Golden trace of float fishing at the Angler level (M0 of docs/design/phase-6-bottom-fishing.md). " +
-			"Recorded from the code before bottom fishing. Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
-		Regenerate: "cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/fishing -run TestFloatGolden",
+		Comment:    comment,
+		Regenerate: goldenRegenerate(),
 		Seeds:      floatGoldenSeeds,
 		Samples:    map[string][]string{},
 	}
@@ -508,6 +535,13 @@ func TestFloatGolden(t *testing.T) {
 		}
 	}
 
+	// On a fixture whose lake has the snakehead, its plunge must be reached.
+	if gamedatatest.Fixtures() != "" && slices.Contains(loadData(t).Zones[testZone].Fishing.Species, "snakehead") {
+		if !slices.Contains(got.Coverage, "offer:snakehead") {
+			t.Errorf("the golden script never offered a snakehead on fixture %s (reached %v)", gamedatatest.Fixtures(), got.Coverage)
+		}
+	}
+
 	if os.Getenv("GEN_FLOAT_GOLDEN") == "1" {
 		raw, err := json.MarshalIndent(got, "", " ")
 		if err != nil {
@@ -516,25 +550,25 @@ func TestFloatGolden(t *testing.T) {
 		if err := os.MkdirAll("testdata", 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(floatGoldenPath, append(raw, '\n'), 0o644); err != nil {
+		if err := os.WriteFile(goldenPath(), append(raw, '\n'), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("wrote %s: total %s", floatGoldenPath, got.Total)
+		t.Logf("wrote %s: total %s", goldenPath(), got.Total)
 		return
 	}
 
-	raw, err := os.ReadFile(floatGoldenPath)
+	raw, err := os.ReadFile(goldenPath())
 	if err != nil {
-		t.Fatalf("read %s: %v (generate with GEN_FLOAT_GOLDEN=1)", floatGoldenPath, err)
+		t.Fatalf("read %s: %v (generate with %s)", goldenPath(), err, goldenRegenerate())
 	}
 	var want floatGoldenFile
 	if err := json.Unmarshal(raw, &want); err != nil {
-		t.Fatalf("parse %s: %v", floatGoldenPath, err)
+		t.Fatalf("parse %s: %v", goldenPath(), err)
 	}
 	if got.Total == want.Total && want.Seeds == floatGoldenSeeds {
 		return
 	}
-	t.Errorf("float fishing no longer matches the golden trace recorded before bottom fishing (%s)", floatGoldenPath)
+	t.Errorf("float fishing no longer matches the golden trace recorded before bottom fishing (%s)", goldenPath())
 	t.Errorf("total sha256 %s, golden %s", got.Total, want.Total)
 	bad := 0
 	for i := range got.PerSeed {

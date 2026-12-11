@@ -349,7 +349,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
     cleanup.push(listenViewToggle(window, () => camera.toggleView()));
     const fishingInput = new FishingInput(canvas, window);
     cleanup.push(() => fishingInput.dispose());
-    const gear = loadDefaultGear();
+    const gear = loadDefaultGear(zone.id);
 
     // The display name is the account's: the server takes it from the session cookie.
     const client = new GameClient({
@@ -628,6 +628,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
           movementLocked: session.movementLocked,
           lockedTicks: sim.lockedTicks,
           sent: { ...session.sent },
+          floatCues: { ...session.floatCueCounts },
           float: { x: frame.floatX, z: frame.floatZ, ...frame.floatPose },
           fight: {
             fishX: frame.fishX,
@@ -648,6 +649,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
             ? {
                 outcome: session.view.result.outcome,
                 speciesId: session.view.result.speciesId,
+                missedSpeciesId: session.view.result.missedSpeciesId,
                 weightG: session.view.result.weightG,
                 breakCause: session.view.result.breakCause,
               }

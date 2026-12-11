@@ -1,0 +1,70 @@
+{
+  "comment": "Shared cases of the fixture merge patch: RFC 7386 plus the \"$byId\" list patch (packages/game-data/fixtures.mjs). Run by validate.test.mjs (node --test) and by gamedatatest.TestMergePatchCases (Go). A case has either \"want\" or \"error\": true.",
+  "cases": [
+    { "name": "objects merge, null deletes, a list replaces", "target": { "a": 1, "b": { "c": 2, "d": 3 } }, "patch": { "b": { "c": null, "e": 4 }, "f": [1] }, "want": { "a": 1, "b": { "d": 3, "e": 4 }, "f": [1] } },
+    { "name": "a scalar patch replaces", "target": { "a": 1 }, "patch": 5, "want": 5 },
+    { "name": "an object patch on a scalar starts from an empty object", "target": 3, "patch": { "a": 1 }, "want": { "a": 1 } },
+    { "name": "a plain list patch replaces the list", "target": { "l": [{ "id": "a" }, { "id": "b" }] }, "patch": { "l": [{ "id": "c" }] }, "want": { "l": [{ "id": "c" }] } },
+    { "name": "deleting a key that is absent is a no-op", "target": { "a": 1 }, "patch": { "z": null }, "want": { "a": 1 } },
+    {
+      "name": "$byId merges an entry by id and keeps the order",
+      "target": { "l": [{ "id": "a", "x": 1, "y": { "p": 1 } }, { "id": "b", "x": 2 }] },
+      "patch": { "l": { "$byId": { "a": { "x": 10, "y": { "q": 2 } } } } },
+      "want": { "l": [{ "id": "a", "x": 10, "y": { "p": 1, "q": 2 } }, { "id": "b", "x": 2 }] }
+    },
+    {
+      "name": "$byId null removes an entry",
+      "target": [{ "id": "a" }, { "id": "b" }, { "id": "c" }],
+      "patch": { "$byId": { "b": null } },
+      "want": [{ "id": "a" }, { "id": "c" }]
+    },
+    {
+      "name": "$byId appends unknown ids in ascending id order, with the id",
+      "target": [{ "id": "m" }],
+      "patch": { "$byId": { "z": { "v": 1 }, "b": { "v": 2 } } },
+      "want": [{ "id": "m" }, { "id": "b", "v": 2 }, { "id": "z", "v": 1 }]
+    },
+    {
+      "name": "$byId on an absent key builds a new list",
+      "target": {},
+      "patch": { "l": { "$byId": { "a": { "v": 1 } } } },
+      "want": { "l": [{ "id": "a", "v": 1 }] }
+    },
+    {
+      "name": "$byId on a key that is null builds a new list, like an absent key",
+      "target": { "l": null },
+      "patch": { "l": { "$byId": { "a": { "v": 1 } } } },
+      "want": { "l": [{ "id": "a", "v": 1 }] }
+    },
+    {
+      "name": "$byId on a null root builds a new list",
+      "target": null,
+      "patch": { "$byId": { "a": { "v": 1 } } },
+      "want": [{ "id": "a", "v": 1 }]
+    },
+    {
+      "name": "$byId nests",
+      "target": { "zones": [{ "id": "z1", "regions": [{ "id": "r1", "d": { "a": 1 } }, { "id": "r2", "d": { "a": 2 } }] }] },
+      "patch": { "zones": { "$byId": { "z1": { "regions": { "$byId": { "r2": { "d": { "b": 3 } } } } } } } },
+      "want": { "zones": [{ "id": "z1", "regions": [{ "id": "r1", "d": { "a": 1 } }, { "id": "r2", "d": { "a": 2, "b": 3 } }] }] }
+    },
+    {
+      "name": "$byId with the same id inside the entry patch is allowed",
+      "target": [{ "id": "a", "v": 1 }],
+      "patch": { "$byId": { "a": { "id": "a", "v": 2 } } },
+      "want": [{ "id": "a", "v": 2 }]
+    },
+    {
+      "name": "$byId skips entries that are not objects with an id when matching",
+      "target": [1, { "name": "x" }, { "id": "a" }],
+      "patch": { "$byId": { "a": { "v": 1 } } },
+      "want": [1, { "name": "x" }, { "id": "a", "v": 1 }]
+    },
+    { "name": "$byId with another key is an error", "target": [], "patch": { "$byId": {}, "x": 1 }, "error": true },
+    { "name": "$byId on an object is an error", "target": { "a": 1 }, "patch": { "$byId": { "a": {} } }, "error": true },
+    { "name": "$byId with a non-object value is an error", "target": [], "patch": { "$byId": [] }, "error": true },
+    { "name": "$byId entry that is not an object or null is an error", "target": [{ "id": "a" }], "patch": { "$byId": { "a": 3 } }, "error": true },
+    { "name": "$byId may not change an id", "target": [{ "id": "a" }], "patch": { "$byId": { "a": { "id": "b" } } }, "error": true },
+    { "name": "$byId removing an absent id is an error", "target": [{ "id": "a" }], "patch": { "$byId": { "b": null } }, "error": true }
+  ]
+}

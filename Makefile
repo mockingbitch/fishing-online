@@ -20,7 +20,7 @@ export AUTH_REGISTER_ATTEMPTS_PER_HOUR ?= 10000
 export AUTH_IP_RATE_PER_SECOND ?= 1000
 export AUTH_IP_BURST ?= 10000
 
-.PHONY: help install db-up db-down server server-short-day web test lint build check smoke
+.PHONY: help install db-up db-down server server-short-day server-fixture web test lint build check smoke
 
 help:
 	@echo "make install   - install JS workspace dependencies"
@@ -28,6 +28,7 @@ help:
 	@echo "make db-down   - stop PostgreSQL"
 	@echo "make server    - run the Go server (needs db-up)"
 	@echo "make server-short-day - the Go server on the short-day fixture (120 s day, 40 s weather slots)"
+	@echo "make server-fixture FIXTURE=a[,b] - the Go server on game-data fixtures, on its own database ufj_fixture"
 	@echo "make web       - run the web client dev server"
 	@echo "make test      - run all tests (Go with -race, JS); needs db-up for the PostgreSQL tests"
 	@echo "make lint      - go vet + eslint + typecheck"
@@ -53,6 +54,23 @@ server:
 # Listens on SERVER_ADDR like make server.
 server-short-day:
 	@dir=$$(mktemp -d) && node packages/game-data/make-fixture.mjs short-day $$dir && cd $(SERVER_DIR) && GAME_DATA_DIR=$$dir go run ./cmd/server
+
+# The server on any fixtures of packages/game-data/fixtures, applied in order:
+#   make server-fixture FIXTURE=snakehead-lake
+#   SERVER_ADDR=127.0.0.1:18096 make server-fixture FIXTURE=snakehead-lake,ten-minute-day
+# It uses its own database, FIXTURE_DATABASE (ufj_fixture on the same PostgreSQL
+# as db-up, created if missing; the server migrates it on start), never the dev
+# database: a fixture can change what a catch means (the snakehead-lake fixture
+# puts a fourth species into the real lake id), and catches and stamps such as
+# first_snakehead are permanent. Not for -short-day (that one changes only the
+# clock, so it keeps the dev database).
+FIXTURE_DB_NAME ?= ufj_fixture
+FIXTURE_DATABASE ?= postgres://ufj:ufj_dev_password@127.0.0.1:5433/$(FIXTURE_DB_NAME)?sslmode=disable
+server-fixture:
+	@test -n "$(FIXTURE)" || { echo "usage: make server-fixture FIXTURE=<name>[,<name>...]"; exit 2; }
+	@docker compose exec -T db psql -U ufj -d ufj -tAc "SELECT 1 FROM pg_database WHERE datname = '$(FIXTURE_DB_NAME)'" | grep -q 1 \
+		|| docker compose exec -T db createdb -U ufj $(FIXTURE_DB_NAME)
+	@dir=$$(mktemp -d) && node packages/game-data/make-fixture.mjs $(FIXTURE) $$dir && cd $(SERVER_DIR) && DATABASE_URL='$(FIXTURE_DATABASE)' GAME_DATA_DIR=$$dir go run ./cmd/server
 
 web:
 	npm run dev:web

@@ -17,6 +17,19 @@ import (
 // P7 runs at every step: the worst case of the time of day.
 func BenchmarkPondStepEightBaits(b *testing.B) { benchmarkPond(b, 8, false) }
 
+// BenchmarkPondStepEightBaitsReedDusk is T36 where the snakehead lives
+// (docs/content/species/snakehead.md v2 section 8, L7): eight baits along
+// the reeds_southwest arc, 7-13 m out, the clock at the settled middle of
+// dusk. Run it with and without -data.fixture=snakehead-lake to compare.
+func BenchmarkPondStepEightBaitsReedDusk(b *testing.B) {
+	cfg := atPeriod(b, realConfig(b), "dusk")
+	var at []Point
+	for i := 0; i < 8; i++ {
+		at = append(at, pointAt(cfg, 202+2*float64(i), 7+float64(i%4)*2))
+	}
+	runPondBench(b, cfg, at, func(int) float64 { return testPhase(cfg) })
+}
+
 // BenchmarkPondStepTwentyFourBaits is the projection for a service pond.
 func BenchmarkPondStepTwentyFourBaits(b *testing.B) { benchmarkPond(b, 24, false) }
 
@@ -31,13 +44,21 @@ func benchmarkPond(b *testing.B, baits int, blend bool) {
 		window := int(cfg.blendS / cfg.dt)
 		phase = func(i int) float64 { return dusk + float64(i%window)*cfg.dt }
 	}
-	p := NewPond(cfg, seeded(1), phase(0))
-	viewers := make([]Point, baits)
+	var at []Point
 	for i := 0; i < baits; i++ {
-		deg := 360 * float64(i) / float64(baits)
-		x, z := cfg.zone.World.PointAt(deg, 12)
-		p.AddBait(uint32(i+1), x, z)
-		viewers[i] = pointAt(cfg, deg, -1)
+		at = append(at, pointAt(cfg, 360*float64(i)/float64(baits), 12))
+	}
+	runPondBench(b, cfg, at, phase)
+}
+
+// runPondBench steps a pond with a bait at each point, each watched from the
+// shore behind it, at the given phases.
+func runPondBench(b *testing.B, cfg *Config, at []Point, phase func(int) float64) {
+	p := NewPond(cfg, seeded(1), phase(0))
+	viewers := make([]Point, len(at))
+	for i, pt := range at {
+		p.AddBait(uint32(i+1), pt.X, pt.Z)
+		viewers[i] = pointAt(cfg, cfg.zone.World.AngleDeg(pt.X, pt.Z), -1)
 	}
 	for i := 0; i < 120; i++ { // a minute, to reach the steady state
 		bites, _ := p.Step(viewers, phase(i))

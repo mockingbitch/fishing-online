@@ -5,9 +5,10 @@ import type { GameSystem } from '../engine/GameLoop';
 import { fishingConfig } from './fishingConfig';
 import type { FishingIntents } from './fishingInput';
 import { BellTrack } from './bellTrack';
-import { crossedBelow, interpolateFloatPose, interpolateTipDy, snapshotAlpha } from './floatPose';
+import { FloatCueTrack } from './floatCueTrack';
+import { interpolateFloatPose, interpolateTipDy, snapshotAlpha } from './floatPose';
 import { createFishingFrame, isOnWater, type FishingFrame, type LocalCue } from './frame';
-import type { FishingGear } from './gear';
+import { loadFloatCueParams, type FishingGear } from './gear';
 import { methodFromWire, methodToWire, nextMethod, type MethodId } from './method';
 import { ReelSender } from './reelSender';
 import { ServerTickClock } from './serverClock';
@@ -57,6 +58,8 @@ export class FishingSession implements GameSystem {
   readonly view = new FishingViewState();
   /** Fishing requests sent since the game started, by kind. For diagnostics and tests. */
   readonly sent = { cast: 0, strike: 0, reel: 0, retrieve: 0 };
+  /** Float cues of the own float made since the game started (floatCues), with when the last of each came (performance.now() ms). For diagnostics and tests. */
+  readonly floatCueCounts = { plip: 0, plunge: 0, surface: 0, lastPlungeMs: 0, lastSurfaceMs: 0 };
   /** The own bite bell (bottom fishing), fed tick by tick from the server's states. */
   readonly bell: BellTrack;
 
@@ -98,7 +101,8 @@ export class FishingSession implements GameSystem {
   private resultAge = Number.POSITIVE_INFINITY;
   private shownNoticeSerial = 0;
   private noticeAge = Number.POSITIVE_INFINITY;
-  private lastFloatDy = 0;
+  /** The own float's cues, fed tick by tick from the server's states (FloatCueTrack). */
+  readonly floatCueTrack = new FloatCueTrack(loadFloatCueParams(), fishingConfig.float);
 
   constructor(options: FishingSessionOptions) {
     this.options = options;
@@ -200,6 +204,7 @@ export class FishingSession implements GameSystem {
     this.castYaw = null;
     this.heldCast = null;
     this.bell.reset();
+    this.floatCueTrack.reset();
     this.adoptServerMethod = true;
     this.idleSinceMs = Number.NEGATIVE_INFINITY;
     this.wasIdle = true;
@@ -412,13 +417,13 @@ export class FishingSession implements GameSystem {
       const earlier = view.previous && isOnWater(view.previous.phase) ? view.previous : null;
       interpolateFloatPose(earlier, current, earlier ? alpha : 1, f.floatPose);
       f.tipDy = interpolateTipDy(earlier, current, earlier ? alpha : 1);
-      if (crossedBelow(this.lastFloatDy, f.floatPose.dy, fishingConfig.float.plipDepthM)) f.cues.push('plip');
-      this.lastFloatDy = f.floatPose.dy;
     } else {
       f.floatPose.dy = f.floatPose.dx = f.floatPose.tilt = 0;
       f.tipDy = 0;
-      this.lastFloatDy = 0;
     }
+    // Float cues made from the server's ticks, handed out when the drawn float (one tick behind) reaches them.
+    this.floatCueTrack.drain(clock && clock.synced ? tickNow - 1 : Number.NaN, this.tickRateHz, f.cues);
+    for (let i = 0; i < f.cues.length; i++) this.countFloatCue(f.cues[i]);
     // Bell strokes rung from the server's ticks, timed against the drawing clock.
     f.bells.length = 0;
     this.bell.drain(clock && clock.synced ? tickNow : Number.NaN, this.tickRateHz, fishingConfig.bottom.bell, f.bells);
@@ -447,6 +452,18 @@ export class FishingSession implements GameSystem {
     this.reelSentThisFrame = false;
   }
 
+  private countFloatCue(cue: string | undefined): void {
+    const counts = this.floatCueCounts;
+    if (cue === 'plip') counts.plip++;
+    else if (cue === 'plunge') {
+      counts.plunge++;
+      counts.lastPlungeMs = performance.now();
+    } else if (cue === 'surface') {
+      counts.surface++;
+      counts.lastSurfaceMs = performance.now();
+    }
+  }
+
   private readonly receive = (event: FishingEvent): void => {
     this.inbox.push(event);
   };
@@ -465,6 +482,7 @@ export class FishingSession implements GameSystem {
         this.heldCast = null;
         this.castYaw = null;
         this.bell.reset();
+        this.floatCueTrack.reset();
         this.adoptServerMethod = true;
       }
       this.view.apply(event);
@@ -473,6 +491,8 @@ export class FishingSession implements GameSystem {
         const current = view.current && view.currentTick === event.serverTick ? view.current : null;
         // One server tick, one sample of the bell; anything but a bottom cast on the water ends its run.
         if (current || view.status !== 'cast-pending') this.bell.push(event.serverTick, this.tickRateHz, current);
+        // The float cues likewise: one tick, one sample of float_dy.
+        this.floatCueTrack.push(event.serverTick, this.tickRateHz, current);
         if (this.adoptServerMethod) {
           this.adoptServerMethod = false;
           const method = current ? methodFromWire(current.method) : null;

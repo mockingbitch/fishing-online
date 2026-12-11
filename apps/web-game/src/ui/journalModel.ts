@@ -1,6 +1,7 @@
+import progressionFile from '@ufj/game-data/progression';
 import zonesFile from '@ufj/game-data/zones';
 import { speciesName } from '../game/fishing/gear';
-import { stampList, weightClass, weightClassList, type WeightClassInfo } from '../game/journal/progression';
+import { stamp, weightClass, weightClassList, type StampInfo, type WeightClassInfo } from '../game/journal/progression';
 import { MVP_ZONE_ID } from '../game/world/zone';
 import type { JournalView } from '../net/auth';
 
@@ -51,13 +52,34 @@ export function zoneHints(zoneId: string = MVP_ZONE_ID): JournalHint[] {
 }
 
 /**
+ * The stamps of game-data that can be earned in a zone, in game-data's order: those whose every
+ * species (`when.species`, `when.speciesAll`) is one of the zone's species (zones.json `species`).
+ * A stamp naming a species that does not live there (the snakehead's, while it reaches the lake only
+ * through a fixture) is left out. An unknown zone has no stamps.
+ */
+export function zoneStamps(zoneId: string = MVP_ZONE_ID): StampInfo[] {
+  const zone = zonesFile.zones.find((z) => z.id === zoneId);
+  if (!zone) return [];
+  const here = new Set<string>(zone.species);
+  const out: StampInfo[] = [];
+  for (const s of progressionFile.stamps) {
+    const when = s.when as { species?: unknown; speciesAll?: unknown };
+    const named = [...(typeof when.species === 'string' ? [when.species] : []), ...(Array.isArray(when.speciesAll) ? when.speciesAll : [])];
+    if (!named.every((id) => typeof id === 'string' && here.has(id))) continue;
+    const info = stamp(s.id);
+    if (info) out.push(info);
+  }
+  return out;
+}
+
+/**
  * What the journal shows, from the server's journal and game-data. One cell per species
  * of the zone (empty until caught; the server lists caught species only), the stamps of
- * game-data earned or not, and the totals. Nothing is worked out here that the server
+ * game-data that can be earned in the zone (zoneStamps), earned or not, and the totals. Nothing is worked out here that the server
  * did not say: classes and stamps are the server's ids, only turned into names. A species
  * or stamp the server lists that this build does not know is left out.
  */
-export function buildJournalModel(view: JournalView, hints: readonly JournalHint[] = zoneHints()): JournalModel {
+export function buildJournalModel(view: JournalView, hints: readonly JournalHint[] = zoneHints(), stamps: readonly StampInfo[] = zoneStamps()): JournalModel {
   const caught = new Map(view.species.map((s) => [s.id, s]));
   const cells: JournalCell[] = hints.map((hint) => {
     const s = caught.get(hint.speciesId);
@@ -76,10 +98,9 @@ export function buildJournalModel(view: JournalView, hints: readonly JournalHint
     };
   });
   const earned = new Map(view.stamps.map((s) => [s.id, s.at]));
-  const stamps = stampList.map((s) => ({ id: s.id, name: s.nameEn, earned: earned.has(s.id), at: earned.get(s.id) ?? null }));
   return {
     cells,
-    stamps,
+    stamps: stamps.map((s) => ({ id: s.id, name: s.nameEn, earned: earned.has(s.id), at: earned.get(s.id) ?? null })),
     stats: {
       totalCatches: view.stats.totalCatches,
       totalG: view.stats.totalG,

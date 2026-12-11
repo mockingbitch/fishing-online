@@ -36,7 +36,16 @@ const (
 	BiteNibble BiteKind = "nibble"
 	BiteLift   BiteKind = "lift"
 	BiteDrift  BiteKind = "drift"
+	// BitePlunge: the float is dragged under, stays under for a drawn time,
+	// comes back up and only then runs (Phase 6,
+	// docs/design/phase-6-snakehead.md section 4).
+	BitePlunge BiteKind = "plunge"
 )
+
+// PlungeMinUnderS is the shortest a plunge may stay under, seconds
+// (validate.mjs PLUNGE_MIN_UNDER_S, assumed): long enough that "do not
+// strike yet" is a decision a player can make.
+const PlungeMinUnderS = 0.6
 
 // Method is a fishing method a zone may offer (zones.json methods,
 // fishing.json methods).
@@ -187,8 +196,46 @@ func (b *Bite) WindowS() float64 {
 		return b.LiftS + b.HoldS + b.RunS - b.WindowDelayS
 	case BiteDrift:
 		return b.DriftS - b.WindowDelayS
+	case BitePlunge:
+		return b.RunS
 	}
 	return math.NaN()
+}
+
+// Segments returns the durations of a float signal that must each last
+// BottomMinSegmentTicks ticks, by name. Only the plunge has the rule: the
+// three older signals were tuned before it and are covered by their own
+// shape tests.
+func (b *Bite) Segments() []NamedValue {
+	if b.Kind != BitePlunge {
+		return nil
+	}
+	return []NamedValue{{"plungeS", b.PlungeS}, {"underS[0]", b.UnderS[0]}, {"riseS", b.RiseS}, {"runS", b.RunS}}
+}
+
+// CheckFloatTicks verifies at the real tick rate that every segment of
+// Segments, and the settle time when there is any segment, lasts at least
+// BottomMinSegmentTicks ticks, so the tick sampling cannot cut a part of
+// the plunge away (docs/design/phase-6-snakehead.md section 2).
+func (b *Bite) CheckFloatTicks(tickRateHz int, settleS float64) error {
+	if tickRateHz < 1 {
+		return fmt.Errorf("bite: tick rate %d must be >= 1", tickRateHz)
+	}
+	segments := b.Segments()
+	if len(segments) == 0 {
+		return nil
+	}
+	var errs []error
+	check := func(name string, seconds float64) {
+		if !(seconds*float64(tickRateHz) >= BottomMinSegmentTicks-1e-9) {
+			errs = append(errs, fmt.Errorf("%s: %g s is shorter than %d ticks at %d Hz", name, seconds, BottomMinSegmentTicks, tickRateHz))
+		}
+	}
+	for _, seg := range segments {
+		check("bite."+seg.Name, seg.Value)
+	}
+	check("fishing.bite.settleS", settleS)
+	return errors.Join(errs...)
 }
 
 // NamedValue is a number with the data key it came from, for messages.
@@ -287,6 +334,16 @@ type Bite struct {
 
 	// lift and drift
 	WindowDelayS float64
+
+	// plunge. RunS, RunDistM, RunDepthM and RunTilt are shared with lift.
+	// PlungeS takes the float to PlungeDepthM and shifts it UnderDriftM to
+	// the side; it stays there, still, for a time drawn from UnderS; RiseS
+	// brings it back to the surface, where the window opens.
+	PlungeS      float64
+	PlungeDepthM float64
+	UnderS       [2]float64
+	UnderDriftM  float64
+	RiseS        float64
 }
 
 // Gear is one loadout flattened into the constants the fight model reads.
@@ -573,7 +630,7 @@ func readBehaviors(o *object, key string, min int) []Behavior {
 }
 
 func readBite(o *object) Bite {
-	kind := BiteKind(o.oneOf("kind", string(BiteNibble), string(BiteLift), string(BiteDrift)))
+	kind := BiteKind(o.oneOf("kind", string(BiteNibble), string(BiteLift), string(BiteDrift), string(BitePlunge)))
 	bite := Bite{Kind: kind}
 	switch kind {
 	case BiteNibble:
@@ -625,6 +682,24 @@ func readBite(o *object) Bite {
 		}
 		if bite.SinkStartS > 0 && bite.DriftS > 0 && bite.SinkStartS >= bite.DriftS {
 			o.fail("sinkStartS", "must be before the end of the drift")
+		}
+	case BitePlunge:
+		bite.PlungeS = o.num("plungeS", positive)
+		bite.PlungeDepthM = o.num("plungeDepthM", positive)
+		bite.UnderS = o.positiveSpan("underS")
+		bite.UnderDriftM = o.num("underDriftM", nonNegative)
+		bite.RiseS = o.num("riseS", positive)
+		bite.RunS = o.num("runS", positive)
+		bite.RunDistM = o.num("runDistM", positive)
+		bite.RunDepthM = o.num("runDepthM", positive)
+		bite.RunTilt = o.num("runTilt", unit)
+		if bite.UnderS[0] > 0 && bite.UnderS[0] < PlungeMinUnderS-1e-9 {
+			o.fail("underS", fmt.Sprintf("must start at %g s or later", PlungeMinUnderS))
+		}
+		// The window opens when the float is back at the surface, so the
+		// run must not go as deep as the plunge.
+		if bite.RunDepthM > 0 && bite.PlungeDepthM > 0 && bite.RunDepthM >= bite.PlungeDepthM {
+			o.fail("runDepthM", "must be above plungeDepthM")
 		}
 	default:
 		// The kind is unknown, so the remaining keys cannot be judged.
@@ -779,6 +854,10 @@ func readMethods(o *object) map[Method]MethodInfo {
 	} else {
 		f := o.child(string(MethodFloat))
 		info := MethodInfo{NameVi: f.str("nameVi")}
+		// The thresholds of the plunge and surface cues are read by the
+		// client only (docs/design/phase-6-snakehead.md section 2);
+		// validate.mjs checks them.
+		f.ignore("plungeCueDepthM", "surfaceCueM")
 		f.done()
 		out[MethodFloat] = info
 	}

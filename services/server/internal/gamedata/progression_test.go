@@ -43,8 +43,9 @@ func TestLoadRealProgression(t *testing.T) {
 	if p.WeightClasses[1].Highlight {
 		t.Error("good must not be highlighted")
 	}
-	if len(p.Stamps) != 7 {
-		t.Fatalf("stamps = %d, want 7", len(p.Stamps))
+	// Seven of the three-species lake, three of the snakehead (Phase 6).
+	if len(p.Stamps) != 10 {
+		t.Fatalf("stamps = %d, want 10", len(p.Stamps))
 	}
 	byID := map[string]Stamp{}
 	for _, s := range p.Stamps {
@@ -61,6 +62,12 @@ func TestLoadRealProgression(t *testing.T) {
 	}
 	if r := byID["trophy_grass_carp"].When; r.Species != "grass_carp" || r.MinClass != "trophy" || r.MinCount != 1 {
 		t.Errorf("trophy_grass_carp = %+v", r)
+	}
+	if r := byID["journal_complete_snakehead"].When; strings.Join(r.SpeciesAll, ",") != "tilapia,common_carp,grass_carp,snakehead" || r.MinClass != "normal" {
+		t.Errorf("journal_complete_snakehead = %+v", r)
+	}
+	if r := byID["trophy_snakehead"].When; r.Species != "snakehead" || r.MinClass != "trophy" {
+		t.Errorf("trophy_snakehead = %+v", r)
 	}
 }
 

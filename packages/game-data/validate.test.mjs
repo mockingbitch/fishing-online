@@ -33,9 +33,11 @@ test('the shipped data files are valid', () => {
   assert.deepEqual(validateAll(data()), []);
 });
 
-test('scope is what PLAN.md says: three species and one eight-player lake with float and, from Phase 6, bottom fishing', () => {
+test('scope is what PLAN.md says: three species in one eight-player lake with float and, from Phase 6, bottom fishing; the snakehead is data but in no zone yet', () => {
   const { species, zones } = data();
-  assert.deepEqual(species.species.map((s) => s.id).sort(), ['common_carp', 'grass_carp', 'tilapia']);
+  // PLAN.md 16 "Cá lóc (Phase 6)", branch (a): the fourth species is in species.json but reaches the lake only through a fixture.
+  assert.deepEqual(species.species.map((s) => s.id).sort(), ['common_carp', 'grass_carp', 'snakehead', 'tilapia']);
+  assert.deepEqual(zones.zones.flatMap((z) => z.species).sort(), ['common_carp', 'grass_carp', 'tilapia']);
   assert.equal(zones.zones.length, 1);
   assert.equal(zones.zones[0].inMvp, true);
   assert.equal(zones.zones[0].maxPlayers, 8);
@@ -113,6 +115,14 @@ rejects('tap shorter than three ticks', (d) => (sp(d, 'tilapia').bottomBite.tapD
 rejects('knock half shorter than three ticks', (d) => (sp(d, 'common_carp').bottomBite.knockS = 0.15), 'knockS/2');
 rejects('pause shorter than three ticks', (d) => (sp(d, 'grass_carp').bottomBite.pauseS = [0.05, 1.0]), 'pauseS[0]');
 rejects('settle shorter than three ticks', (d) => (d.fishing.bite.settleS = 0.05), 'settleS: 0.05 s is shorter than 3 ticks');
+// Go's Bite.CheckFloatTicks checks settleS for a plunge species; the JS rule holds with one present.
+test('a plunge species with a settle of 2.7 ticks is rejected, 3 ticks accepted (as Go CheckFloatTicks)', () => {
+  const plunge = (d) => d.species.species.filter((s) => s.bite?.kind === 'plunge');
+  assert.ok(plunge(data()).length > 0, 'the real data has a plunge species');
+  const short = problemsAfter((d) => (d.fishing.bite.settleS = 0.09));
+  assert.ok(short.some((p) => p.includes('fishing.bite.settleS: 0.09 s is shorter than 3 ticks at 30 Hz')), short.join('\n'));
+  assert.deepEqual(problemsAfter((d) => (d.fishing.bite.settleS = 0.1)), []);
+});
 rejects('tip deflection beyond the bound', (d) => (sp(d, 'common_carp').bottomBite.runDepthM = 0.35), 'runDepthM: 0.35 m exceeds');
 rejects('tip kick beyond the bound', (d) => (sp(d, 'grass_carp').bottomBite.riseM = 0.31), 'riseM: 0.31 m exceeds');
 rejects('bottom window longer than the float window', (d) => (sp(d, 'tilapia').bottomBite.takeHoldS = 0.6), 'they must match within 0.05 s');
@@ -499,8 +509,9 @@ const cls = (d, id) => d.progression.weightClasses.find((c) => c.id === id);
 test('progression holds the classes and stamps of the design', () => {
   const { progression } = data();
   assert.deepEqual(progression.weightClasses.map((c) => [c.id, c.fromFrac, c.highlight]), [['normal', 0, false], ['good', 0.73, false], ['trophy', 0.929, true]]);
-  assert.deepEqual(progression.stamps.map((s) => s.id), ['first_tilapia', 'first_common_carp', 'first_grass_carp', 'journal_complete', 'trophy_tilapia', 'trophy_common_carp', 'trophy_grass_carp']);
+  assert.deepEqual(progression.stamps.map((s) => s.id), ['first_tilapia', 'first_common_carp', 'first_grass_carp', 'journal_complete', 'trophy_tilapia', 'trophy_common_carp', 'trophy_grass_carp', 'first_snakehead', 'trophy_snakehead', 'journal_complete_snakehead']);
   assert.deepEqual(stamp({ progression }, 'journal_complete').when.speciesAll, ['tilapia', 'common_carp', 'grass_carp']);
+  assert.deepEqual(stamp({ progression }, 'journal_complete_snakehead').when.speciesAll, ['tilapia', 'common_carp', 'grass_carp', 'snakehead']);
 });
 
 rejects('missing progression file', (d) => delete d.progression, 'progression');
@@ -820,3 +831,98 @@ test('short-day fixture is valid and only shortens the clock and the weather', a
   assert.deepEqual(mergePatch({ a: 1, b: { c: 2, d: 3 } }, { b: { c: null, e: 4 }, f: [1] }), { a: 1, b: { d: 3, e: 4 }, f: [1] });
   assert.throws(() => applyFixture(real, { zonez: {} }), /unknown data file/);
 });
+
+test('merge patch: the shared cases (Go runs the same file)', async () => {
+  const { mergePatch } = await import('./fixtures.mjs');
+  const { cases } = JSON.parse(readFileSync(new URL('./testdata/merge-patch-cases.json', import.meta.url), 'utf8'));
+  assert.ok(cases.length >= 10);
+  for (const c of cases) {
+    const before = structuredClone(c.target);
+    if (c.error) {
+      assert.throws(() => mergePatch(c.target, c.patch), Error, c.name);
+    } else {
+      assert.deepEqual(mergePatch(c.target, c.patch), c.want, c.name);
+      assert.deepEqual(c.target, before, `${c.name}: the target is not changed`);
+    }
+  }
+});
+
+test('snakehead-lake fixture is valid and only adds the snakehead to the lake, at the densities of the proposal', async () => {
+  const { applyFixture, applyFixtures, loadData } = await import('./fixtures.mjs');
+  const real = loadData();
+  const lake = applyFixture(real, 'snakehead-lake');
+  assert.deepEqual(validateAll(lake), []);
+  const z = lake.zones.zones[0];
+  assert.deepEqual(z.species, ['tilapia', 'common_carp', 'grass_carp', 'snakehead']);
+  const region = (id) => z.habitats.regions.find((r) => r.id === id);
+  assert.deepEqual(z.habitats.regions.map((r) => r.id), real.zones.zones[0].habitats.regions.map((r) => r.id), 'region order kept');
+  for (const r of z.habitats.regions) {
+    const want = r.id === 'reed_edge' ? { base: 0.015, twilight: 0.24, night: 0.12 } : { base: 0, twilight: 0, night: 0 };
+    for (const [set, v] of Object.entries(want)) assert.equal(densityIn(r, set, 'snakehead'), v, `${r.id} ${set}`);
+    // The three species keep every density they had.
+    const old = real.zones.zones[0].habitats.regions.find((o) => o.id === r.id);
+    for (const id of ['tilapia', 'common_carp', 'grass_carp']) {
+      for (const set of ['base', 'twilight', 'night']) assert.equal(densityIn(r, set, id), densityIn(old, set, id), `${r.id} ${set} ${id}`);
+    }
+  }
+  assert.equal(densityIn(region('reed_edge'), 'night', 'grass_carp'), 2.4);
+  const hint = z.journalHints.snakehead;
+  for (const key of ['hintVi', 'hintEn', 'periodHintVi', 'earlyMissVi', 'earlyMissEn']) assert.equal(typeof hint[key], 'string', key);
+  assert.equal(hint.region, 'reed_edge');
+  assert.deepEqual(lake.species, real.species);
+  assert.deepEqual(lake.fishing, real.fishing);
+  // Composes with the ten-minute day.
+  const both = applyFixtures(real, 'snakehead-lake,ten-minute-day');
+  assert.deepEqual(validateAll(both), []);
+  assert.equal(both.fishing.worldClock.dayLengthS, 600);
+  assert.deepEqual(both.zones, lake.zones);
+  const dusk = both.fishing.worldClock.periods.find((p) => p.id === 'dusk');
+  const night = both.fishing.worldClock.periods.find((p) => p.id === 'night');
+  assert.ok(Math.abs((night.startFrac - dusk.startFrac) * 600 - 90) < 1e-9, 'dusk lasts 90 s');
+  assert.throws(() => applyFixtures(real, 'snakehead-lake,'), /empty name/);
+});
+
+// ---- snakehead (docs/design/phase-6-snakehead.md section 2)
+const lakeWithSnakehead = (d) => {
+  const z = zoneOf(d);
+  z.species.push('snakehead');
+  for (const r of z.habitats.regions) r.density.snakehead = r.id === 'reed_edge' ? 0.015 : 0;
+  z.journalHints.snakehead = { hintVi: 'x', hintEn: 'x', region: 'reed_edge' };
+};
+test('the snakehead float window is runS (1.4 s) and matches its bottom window', () => {
+  const d = data();
+  assert.equal(floatWindowS(sp(d, 'snakehead').bite), 1.4);
+  assert.ok(Math.abs(bottomWindowS(sp(d, 'snakehead').bottomBite) - 1.4) < 1e-9);
+});
+accepts('the snakehead in the lake (as the fixture does)', lakeWithSnakehead);
+rejects('a plunge segment shorter than three ticks', (d) => (sp(d, 'snakehead').bite.riseS = 0.09), 'snakehead.bite.riseS', '3 ticks');
+rejects('a plunge that stays under less than 0.6 s', (d) => (sp(d, 'snakehead').bite.underS = [0.5, 1.3]), 'snakehead.bite.underS', '0.6');
+accepts('a plunge that stays under exactly 0.6 s', (d) => (sp(d, 'snakehead').bite.underS = [0.6, 1.3]));
+rejects('a plunge too shallow for the cue', (d) => (sp(d, 'snakehead').bite.plungeDepthM = 0.39), 'snakehead.bite.plungeDepthM', 'plungeCueDepthM');
+rejects('a plunge whose run crosses the cue again', (d) => (sp(d, 'snakehead').bite.runDepthM = 0.3), 'snakehead.bite.runDepthM');
+rejects('a plunge without underS', (d) => delete sp(d, 'snakehead').bite.underS, 'snakehead.bite.underS');
+rejects('unknown plunge key', (d) => (sp(d, 'snakehead').bite.windowDelayS = 0.2), 'snakehead.bite: unknown key "windowDelayS"');
+rejects('a drift that sinks to the cue', (d) => (sp(d, 'grass_carp').bite.sinkDepthM = 0.3), 'grass_carp.bite: goes 0.3 m down');
+rejects('a nibble take that sinks past the cue', (d) => (sp(d, 'tilapia').bite.takeDepthM = 0.31), 'tilapia.bite: goes 0.31 m down');
+rejects('a lift run that sinks past the cue', (d) => (sp(d, 'common_carp').bite.runDepthM = 0.35), 'common_carp.bite: goes 0.35 m down');
+rejects('a lift touch that sinks past the cue', (d) => (sp(d, 'common_carp').bite.touchDepthM = 0.3), 'common_carp.bite: goes 0.3 m down');
+rejects('missing plungeCueDepthM', (d) => delete d.fishing.methods.float.plungeCueDepthM, 'fishing.methods.float.plungeCueDepthM');
+rejects('missing surfaceCueM', (d) => delete d.fishing.methods.float.surfaceCueM, 'fishing.methods.float.surfaceCueM');
+rejects('surfaceCueM at the plunge cue', (d) => (d.fishing.methods.float.surfaceCueM = 0.3), 'surfaceCueM: must be below plungeCueDepthM');
+rejects('sign kind none with ambient signs', (d) => (sp(d, 'snakehead').ai.signs.ambientPerFishPerMin = 0.1), 'snakehead.ai.signs.ambientPerFishPerMin', 'none');
+rejects('sign kind none with an approach sign', (d) => (sp(d, 'snakehead').ai.signs.approach = { mode: 'trail', everyS: [2, 4] }), 'snakehead.ai.signs.approach.mode');
+accepts('two species with sign kind none share a zone (rule 9 skips none)', (d) => {
+  lakeWithSnakehead(d);
+  const ai = sp(d, 'grass_carp').ai;
+  ai.signs = { kind: 'none', ambientPerFishPerMin: 0, approach: { mode: 'none' } };
+  ai.spook.splashRadiusM = Math.min(ai.spook.splashRadiusM, 2.5);
+});
+rejects('earlyMissVi without earlyMissEn', (d) => {
+  lakeWithSnakehead(d);
+  zoneOf(d).journalHints.snakehead.earlyMissVi = 'Giật sớm';
+}, 'journalHints.snakehead', 'earlyMissVi and earlyMissEn');
+rejects('empty earlyMissEn', (d) => {
+  lakeWithSnakehead(d);
+  Object.assign(zoneOf(d).journalHints.snakehead, { earlyMissVi: 'x', earlyMissEn: ' ' });
+}, 'journalHints.snakehead.earlyMissEn');
+accepts('earlyMiss hints on an old species', (d) => Object.assign(zoneOf(d).journalHints.tilapia, { earlyMissVi: 'x', earlyMissEn: 'y' }));

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ufj/server/internal/gamedata"
+	"github.com/ufj/server/internal/gamedata/gamedatatest"
 )
 
 const (
@@ -17,7 +18,8 @@ const (
 
 func loadData(t testing.TB) *gamedata.Data {
 	t.Helper()
-	data, err := gamedata.Load(gameDataDir)
+	// -data.fixture applies fixtures to the real data (gamedatatest.DataDir).
+	data, err := gamedata.Load(gamedatatest.DataDir(t, gameDataDir))
 	if err != nil {
 		t.Fatalf("load game data: %v", err)
 	}

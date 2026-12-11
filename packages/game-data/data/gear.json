@@ -53,7 +53,8 @@
       "attraction": {
         "tilapia": 1,
         "common_carp": 1,
-        "grass_carp": 1
+        "grass_carp": 1,
+        "snakehead": 1
       }
     }
   ],

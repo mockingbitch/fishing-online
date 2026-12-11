@@ -106,6 +106,8 @@ cd services/server && go test -count=1 ./internal/session -run TestJourneyMeasur
 cd services/server && go test -count=1 ./internal/fish -run 'TestPeriodTrack|TestRecastAroundPeriodChange' -v   # Phase 6: D4/D5 chuyển buổi (không nằm trong make test, ~3 phút)
 cd services/server && go test -count=1 -timeout 30m -run TestJourneyD3 ./internal/session -v -journey.d3seeds=100   # Phase 6 D3: buổi câu 60 phút ở mọi giờ chênh ≤ 10 % (cần ≥ 80 lượt, ~5 phút)
 SERVER_ADDR=127.0.0.1:18089 make server-short-day   # server với ngày 2 phút (fixture), để thử ngày/đêm nhanh
+SERVER_ADDR=127.0.0.1:18096 make server-fixture FIXTURE=snakehead-lake[,ten-minute-day]   # server với fixture ghép được (database riêng ufj_fixture); cá lóc chỉ có trong hồ qua fixture cho tới sau playtest ba loài
+cd services/server && go test -count=1 ./internal/fish -run TestMeasurements -v -data.fixture=snakehead-lake   # bài đo trên fixture; flag -data.fixture chỉ có ở các gói fishing, fish, session (không dùng với ./...)
 WS_ALLOWED_ORIGINS=http://localhost:5199,http://127.0.0.1:5199 SERVER_ADDR=127.0.0.1:18089 make server-short-day   # như trên, cho client tạm ở :5199 (thiếu biến này thì đăng nhập bị 403 origin_not_allowed)
 cd apps/web-game && UFJ_SERVER=http://127.0.0.1:18089 UFJ_PORT=5199 npx vite --config scripts/vite-alt.config.mjs   # Vite thứ hai trỏ vào server ngày ngắn, cache riêng
 cd apps/web-game && node scripts/smoke.mjs http://localhost:5199/ --day-cycle   # smoke chu kỳ ngày với server ngày ngắn

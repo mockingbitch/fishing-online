@@ -119,10 +119,13 @@ const bites = vectors.bites.map((b) => {
   return { ...b, samples, events: bellEvents(samples, P) };
 });
 
-test('the vectors cover 500 bites of each species', () => {
+test('the vectors cover 500 bites of each species with a rod tip signal', () => {
   const per = {};
   for (const b of bites) per[b.species] = (per[b.species] ?? 0) + 1;
-  assert.deepEqual(per, { tilapia: 500, common_carp: 500, grass_carp: 500 });
+  // Every species with a bottomBite, the snakehead included (in species.json, in a zone only
+  // through fixtures until the three-species playtest: PLAN.md 16, "Cá lóc (Phase 6)").
+  assert.deepEqual(per, Object.fromEntries(species.filter((s) => s.bottomBite).map((s) => [s.id, 500])));
+  assert.deepEqual(Object.keys(per).sort(), ['common_carp', 'grass_carp', 'snakehead', 'tilapia']);
   assert.equal(vectors.tickRateHz, fishing.tickRateHz ?? vectors.tickRateHz);
   assert.equal(vectors.leadInS, fishing.bite.leadInS);
   assert.equal(vectors.settleS, fishing.bite.settleS);
@@ -150,8 +153,8 @@ test('M1 rule 4: no stroke during leadInS, every species', () => {
   });
 });
 
-test('M1 rule 1: tilapia and common carp, no heavy before windowStart - 0.2 s, a heavy in the first 0.3 s', () => {
-  everyBite((b) => b.species === 'tilapia' || b.species === 'common_carp', (b) => {
+test('M1 rule 1: tilapia and every pull (common carp, snakehead), no heavy before windowStart - 0.2 s, a heavy in the first 0.3 s', () => {
+  everyBite((b) => b.species === 'tilapia' || bottomOf[b.species].kind === 'pull', (b) => {
     // One tick of tolerance at every boundary: a 30 Hz sample cuts across the segment edges, so an
     // interpolated stroke can fall up to one tick early.
     const early = b.events.find((e) => e.kind === 'heavy' && e.t < b.windowStartS - 0.2 - TICK);
@@ -200,10 +203,15 @@ test('M1 rule 3: common carp run >= 30 strokes/s, all heavy', () => {
   });
 });
 
+// A listener hears the first heavy stroke "at once" when nothing rang longer than this before it
+// (assumed: the snakehead's pull rings about 3 light strokes in the 0.07 s before its first heavy).
+const AT_ONCE_S = 0.15;
+
 /**
  * A listener's classifier: decides at the first heavy stroke + 0.3 s, from what it has heard so far.
  * Clunk before the first heavy: grass carp (the slack bite). Else a continuous burst (gaps <= 0.1 s)
- * lasting >= 0.5 s: common carp (the slow pull). Else tilapia (short taps).
+ * lasting >= 0.5 s: common carp (the slow pull). Else the bell was silent until AT_ONCE_S before
+ * the first heavy: snakehead (no knock, a sudden pull). Else tilapia (short taps).
  */
 function classify(events) {
   const firstHeavy = events.find((e) => e.kind === 'heavy');
@@ -216,10 +224,11 @@ function classify(events) {
     if (heard[i].t - heard[i - 1].t > 0.1) start = heard[i].t;
     longest = Math.max(longest, heard[i].t - start);
   }
-  return longest >= 0.5 ? 'common_carp' : 'tilapia';
+  if (longest >= 0.5) return 'common_carp';
+  return firstHeavy.t - heard[0].t <= AT_ONCE_S ? 'snakehead' : 'tilapia';
 }
 
-test('M2: a simple classifier names the species from the bell in >= 95 % of 1 500 bites', (t) => {
+test('M2 (L4): a simple classifier names the species from the bell in >= 95 % of 2 000 bites, four species', (t) => {
   const confusion = {};
   let right = 0;
   for (const b of bites) {
@@ -228,7 +237,12 @@ test('M2: a simple classifier names the species from the bell in >= 95 % of 1 50
     if (got === b.species) right++;
   }
   const rate = right / bites.length;
-  assert.equal(bites.length, 1500);
+  assert.equal(bites.length, 2000);
+  for (const id of ['tilapia', 'common_carp', 'grass_carp', 'snakehead']) {
+    const n = bites.filter((b) => b.species === id).length;
+    const ok = confusion[`${id}->${id}`] ?? 0;
+    assert.ok(ok >= 0.95 * n, `${id}: ${ok}/${n} right: ${JSON.stringify(confusion)}`);
+  }
   assert.ok(rate >= 0.95, `classifier ${(rate * 100).toFixed(1)} %: ${JSON.stringify(confusion)}`);
   t.diagnostic(`classifier ${(rate * 100).toFixed(1)} % right: ${JSON.stringify(confusion)}`);
 });
@@ -314,18 +328,18 @@ test('reflex budget: from the stroke that calls the strike to the end of the win
     const lag = DRAW_LAG_TICKS * TICK + ASSUMED_RTT_S;
     t.diagnostic(`${id}: budget (server time) min ${st.min.toFixed(3)} s, mean ${(st.sum / st.n).toFixed(3)} s, max ${st.max.toFixed(3)} s over ${st.n} bites; call at windowStart ${st.lead >= 0 ? '+' : ''}${st.lead.toFixed(3)} s at the earliest; after ${DRAW_LAG_TICKS} tick of drawing lag and an assumed RTT of ${ASSUMED_RTT_S} s: min ${(st.min - lag).toFixed(3)} s, mean ${(st.sum / st.n - lag).toFixed(3)} s`);
   }
-  assert.deepEqual(Object.keys(stats).sort(), ['common_carp', 'grass_carp', 'tilapia']);
+  assert.deepEqual(Object.keys(stats).sort(), ['common_carp', 'grass_carp', 'snakehead', 'tilapia']);
   assert.equal(failures.length, 0, `${failures.length} bites fail:\n${failures.slice(0, 8).join('\n')}`);
 });
 
 test('reflex budget: the call never comes before the window opens by more than one tick', () => {
   // A strike before windowStart is early (a miss), so the stroke that calls the strike must not lead
-  // the window. The common carp's heavy bell leads by design (windowStart - 0.2 s .. windowStart,
-  // pullHeavyProblem); the others ring at or after the opening.
+  // the window. The heavy bell of a pull (common carp, snakehead) leads by design (windowStart - 0.2 s
+  // .. windowStart, pullHeavyProblem); the others ring at or after the opening.
   everyBite(() => true, (b) => {
     const at = actionTickS(b);
     if (at === undefined) return 'no call';
-    const lead = b.species === 'common_carp' ? 0.2 + TICK : TICK;
+    const lead = bottomOf[b.species].kind === 'pull' ? 0.2 + TICK : TICK;
     return at < b.windowStartS - lead - 1e-9 ? `call at ${at.toFixed(3)} s, window opens at ${b.windowStartS.toFixed(3)} s` : '';
   });
 });

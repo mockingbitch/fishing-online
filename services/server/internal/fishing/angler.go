@@ -102,13 +102,22 @@ func (o Outcome) String() string {
 	return "NONE"
 }
 
-// Result is the end of one cast. Fields are filled only when the rules allow
-// them to be public, so a Result can be broadcast as it is.
+// Result is the end of one cast. Every field except MissedSpeciesID may be
+// public. MissedSpeciesID may go only to the owner of the cast: the session
+// sends it in the owner's copy of FishingResult and leaves it out of the copy
+// everyone else gets (session.resultFrames), so a Result must not be
+// broadcast as it is.
 type Result struct {
 	Outcome Outcome
 	// SpeciesID is set only when a fish was hooked (landed, line break, hook
 	// lost, abandoned).
 	SpeciesID string
+	// MissedSpeciesID is set only for OutcomeMissEarly and OutcomeMissLate:
+	// the species that let go of the bait (docs/design/phase-6-snakehead.md
+	// section 1). Only the owner of the float may learn it; the fish has
+	// already left the bait in the tick that reports it. On the wire as
+	// FishingResult.missed_species_id, in the owner's copy only.
+	MissedSpeciesID string
 	// WeightG is set only for OutcomeLanded, grams.
 	WeightG uint32
 	// BreakCause is set only for OutcomeLineBreak.
@@ -239,6 +248,11 @@ func NewConfig(data *gamedata.Data, zoneID string, tickRateHz int) (*Config, err
 		return nil, fmt.Errorf("fishing: zone %q lists no fishing method", zoneID)
 	}
 	cfg.methods = append([]gamedata.Method(nil), zone.Methods...)
+	for _, sp := range cfg.species {
+		if err := sp.Bite.CheckFloatTicks(tickRateHz, data.Fishing.SettleS); err != nil {
+			return nil, fmt.Errorf("fishing: species %q: %w", sp.ID, err)
+		}
+	}
 	if cfg.Allows(gamedata.MethodBottom) {
 		for _, sp := range cfg.species {
 			if sp.BottomBite == nil {
@@ -624,9 +638,9 @@ func (a *Angler) judgeStrike() Event {
 	}
 	switch verdict {
 	case StrikeEarly:
-		return a.finish(Result{Outcome: OutcomeMissEarly})
+		return a.finish(Result{Outcome: OutcomeMissEarly, MissedSpeciesID: a.species.ID})
 	case StrikeLate:
-		return a.finish(Result{Outcome: OutcomeMissLate})
+		return a.finish(Result{Outcome: OutcomeMissLate, MissedSpeciesID: a.species.ID})
 	}
 	a.fight = NewFight(a.params(), a.weightKg, a.distanceM, a.rng)
 	a.fight.DragN = a.dragN

@@ -1,6 +1,6 @@
 {
   "balanceStatus": "assumed",
-  "source": "docs/content/progression/phase-5-journal-and-hooks.md v2; docs/design/phase-5-journal.md section 2",
+  "source": "docs/content/progression/phase-5-journal-and-hooks.md v2; docs/design/phase-5-journal.md section 2. The three snakehead stamps: docs/content/species/snakehead.md v2 section 4 (2026-12-09); the snakehead is in a zone only through fixtures/snakehead-lake.patch.json until the three-species playtest",
   "note": "fromFrac is the share of a species' weightKg range, (w - min) / (max - min), from which a fish takes the class. On the uniform weight draw, good is about 27 % and trophy about 7 % of hooked fish. Stamp conditions may only be loosened: see progression.lock.json.",
   "weightClasses": [
     { "id": "normal", "nameVi": "Thường", "nameEn": "Regular", "fromFrac": 0, "highlight": false },
@@ -14,6 +14,9 @@
     { "id": "journal_complete", "nameVi": "Đủ mặt cá trong hồ", "nameEn": "Every Fish in the Lake", "when": { "speciesAll": ["tilapia", "common_carp", "grass_carp"], "minCount": 1 } },
     { "id": "trophy_tilapia", "nameVi": "Rô phi cỡ Cúp", "nameEn": "Trophy Tilapia", "when": { "species": "tilapia", "minClass": "trophy" } },
     { "id": "trophy_common_carp", "nameVi": "Chép cỡ Cúp", "nameEn": "Trophy Common Carp", "when": { "species": "common_carp", "minClass": "trophy" } },
-    { "id": "trophy_grass_carp", "nameVi": "Trắm cỏ cỡ Cúp", "nameEn": "Trophy Grass Carp", "when": { "species": "grass_carp", "minClass": "trophy" } }
+    { "id": "trophy_grass_carp", "nameVi": "Trắm cỏ cỡ Cúp", "nameEn": "Trophy Grass Carp", "when": { "species": "grass_carp", "minClass": "trophy" } },
+    { "id": "first_snakehead", "nameVi": "Con cá lóc đầu tiên", "nameEn": "First Snakehead", "when": { "species": "snakehead", "minCount": 1 } },
+    { "id": "trophy_snakehead", "nameVi": "Cá lóc cỡ Cúp", "nameEn": "Trophy Snakehead", "when": { "species": "snakehead", "minClass": "trophy" } },
+    { "id": "journal_complete_snakehead", "nameVi": "Đủ mặt bốn loài", "nameEn": "All Four Species", "when": { "speciesAll": ["tilapia", "common_carp", "grass_carp", "snakehead"], "minCount": 1 } }
   ]
 }

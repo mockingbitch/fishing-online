@@ -1,10 +1,20 @@
 // Phase 6 contrast measurement (design docs/design/phase-6-readability.md section 3,
 // docs/design/phase-6-day-night-weather.md section 9; spec docs/content/world/day-night-weather.md section 7, v2.2).
 //
-//   node scripts/contrast-shots.mjs <output-dir> [--quality=low,high] [--base=http://localhost:5173/] [--objects=float,bite,dimples,bubbles,swirl,shadow,tip,tipbite]
+//   node scripts/contrast-shots.mjs <output-dir> [--quality=low,high] [--base=http://localhost:5173/] [--objects=float,bite,dimples,bubbles,swirl,shadow,tip,tipbite,plunge,surface]
 //        [--conditions=day/clear,night/rain]   only these calibration conditions (day/clear is always kept)
 //        [--dayfracs=0.05,0.12] [--weathers=clear,overcast,rain:0.4]   these times and weathers instead of the calibration set
 //        [--seed=N]   held-out set drawn from seed N (8 times of day, 2 weathers; see heldOutSet below)
+//
+// Objects plunge and surface (Phase 6, R1 of the snakehead, docs/content/species/snakehead.md v2
+// section 8; not in the default set, gated like the other objects): the fake server plays a plunge
+// bite built from the first `plunge` species of species.json. plunge: the float dragged under (held
+// there) with the boiling rings, 0.25 s after the client's 'plunge' cue; surface: the float back up
+// with its ring, 0.25 s after the 'surface' cue. Each is compared with the SAME instant and pose with
+// the water rings hidden, so what is measured is the cue on the water, not the float having moved
+// (review 2026-12-09: against the float at rest the surface row measured the 0.17 m the float had
+// drifted). Noise pair: the ring-less frame rendered twice. In the inset and the main view. A new
+// cast per condition (each cue fires once per dive).
 //
 // Calibration set (default): 8 times (middle of each period and of each blend window) x clear, overcast, rain 0.7.
 // Runs against the in-page fake server (dev server, ?fake), 1280x720, with the water's clocks,
@@ -58,6 +68,7 @@ import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { findChrome } from './lib/chrome.mjs';
 import { loginIfAsked } from './lib/account.mjs';
+import speciesData from '@ufj/game-data/species' with { type: 'json' };
 
 const BG_FLOOR = 0.016;
 const BG_FLOOR_REASON =
@@ -70,7 +81,7 @@ const PIXELS_MIN = 20;
 /** p95 of |dL*| in the ROI: the v2.3 gate, now reported only. */
 const P95_REPORT = 3;
 /** Object/view pairs gated at every time and weather; the fish's shadow is gated except in the dark (shadowExempt). */
-const GATED = new Set(['float/inset', 'bite/inset', 'bite/main', 'dimples/main', 'bubbles/main', 'swirl/main']);
+const GATED = new Set(['float/inset', 'bite/inset', 'bite/main', 'dimples/main', 'bubbles/main', 'swirl/main', 'plunge/main', 'plunge/inset', 'surface/main', 'surface/inset']);
 /** Gated rows with fewer changed pixels than this are flagged near the floor (run-to-run spread, review 2026-12-08). */
 const NEAR_FLOOR = 40;
 /** noiseC above this share of C makes a row UNVERIFIED (design phase-6-readability.md section 2.8). */
@@ -293,6 +304,9 @@ function installHelper() {
       const mesh = this.scene.getMeshByName('fishing-fish-shadow');
       const p = mesh.getAbsolutePosition();
       return { x: p.x, y: p.y, z: p.z, visible: mesh.isVisible, visibility: mesh.visibility };
+    },
+    meshNames(pattern) {
+      return this.scene.meshes.filter((m) => pattern.test(m.name)).map((m) => m.name);
     },
     setVisible(names, visible) {
       for (const name of names) {
@@ -740,7 +754,7 @@ try {
     }
 
     // ---- Float at 25 m (and its bite), then the fish's shadow in the fight. ---------------------
-    const needFishing = ['float', 'bite', 'shadow'].some((o) => objectsWanted.has(o));
+    const needFishing = ['float', 'bite', 'shadow', 'plunge', 'surface'].some((o) => objectsWanted.has(o));
     if (needFishing) {
       await setSky(conditions.find((c) => c.id === refId));
       const castFull = async () => {
@@ -882,6 +896,113 @@ try {
               pairing: 'float (and line) as the bite holds it vs the float at rest (earlier pass, same condition, water clocks stopped throughout); backgroundDriftC compares the two passes with float and line hidden',
             });
           }
+        }
+      }
+      // ---- R1 (snakehead): the float dragged under, and back up, each with its rings. ----------
+      const plungeObjects = ['plunge', 'surface'].filter((o) => objectsWanted.has(o));
+      if (plungeObjects.length > 0) {
+        const plunger = speciesData.species.find((sp) => sp.bite.kind === 'plunge');
+        if (!plunger) throw new Error('species.json has no plunge species: nothing to show for plunge/surface');
+        const b = plunger.bite;
+        const underS = (b.underS[0] + b.underS[1]) / 2;
+        const t0 = 0.3;
+        const pe = t0 + b.plungeS;
+        const ue = pe + underS;
+        const riseEnd = ue + b.riseS;
+        const runEnd = riseEnd + b.runS;
+        const side = 1;
+        const bite = {
+          leadTicks: 3,
+          keys: [
+            { t: 0, dy: 0, dx: 0, tilt: 0 },
+            { t: t0, dy: 0, dx: 0, tilt: 0 },
+            { t: pe, dy: -b.plungeDepthM, dx: b.underDriftM * side, tilt: 0 },
+            { t: ue, dy: -b.plungeDepthM, dx: b.underDriftM * side, tilt: 0 },
+            { t: riseEnd, dy: 0, dx: b.underDriftM * side, tilt: 0 },
+            { t: runEnd, dy: -b.runDepthM, dx: b.runDistM * side, tilt: b.runTilt },
+            { t: runEnd + 0.25, dy: 0, dx: b.runDistM * side, tilt: 0 },
+          ],
+          windowStartS: riseEnd,
+          windowEndS: runEnd,
+          endS: runEnd + 0.25,
+        };
+        console.log(`[${quality}] plunge bite of ${plunger.id}: under ${underS.toFixed(2)} s at ${b.plungeDepthM} m, back up at ${riseEnd.toFixed(2)} s`);
+        // From the float's bottom (and the plunge depth) to the halo's top; wide enough for the largest ring (2.2: radius 1.18 m).
+        const ringHalf = 1.2;
+        const plungeBox = await page.evaluate((r, h, t, d) => window.__cs.box(r.x, r.z, h, r.y - 0.14 - d, r.y + t), rest, ringHalf, top, b.plungeDepthM);
+        const plungeRois = await page.evaluate((pb) => [{ id: 'plunge-main', ...window.__cs.rect('thirdPerson', pb) }, { id: 'plunge-inset', ...window.__cs.rect('float-zoom', pb) }], plungeBox);
+        const retrieve = async () => {
+          await page.evaluate(() => window.__ufjDebug.fake.holdAt(null));
+          await page.keyboard.press('KeyR');
+          await page.waitForFunction(() => window.__ufjDebug.game().fishing.phase === 0, { timeout: 30000, polling: 100 });
+          await sleep(4000);
+        };
+        const waitCue = async (kind, before) => {
+          await page.waitForFunction((k, n) => window.__ufjDebug.game().fishing.floatCues[k] > n, { timeout: 30000, polling: 10 }, kind, before);
+          await sleep(250);
+        };
+        await retrieve();
+        await page.evaluate((bt) => window.__ufjDebug.fake.setBite(bt), bite);
+        for (const condition of conditions) {
+          const sky = await setSky(condition);
+          await page.evaluate(() => window.__ufjDebug.fake.setBiteHoldS(null));
+          await castFull();
+          const here = await page.evaluate(() => window.__cs.floatRoot());
+          if (Math.hypot(here.x - rest.x, here.z - rest.z) > 0.05) throw new Error(`plunge cast landed elsewhere: ${JSON.stringify([rest, here])}`);
+          const tag = (o) => `${quality}-${o}-${condition.id.replace(/[/>]/g, '_')}`;
+          const counts = await page.evaluate(() => window.__ufjDebug.game().fishing.floatCues);
+          // The cue, then the same instant with the rings hidden (the reference), then again (the noise pair).
+          const grabCue = async (object) => {
+            await pause();
+            const shot = await grab(`${object}|${condition.id}`, plungeRois, true, true);
+            const state = await page.evaluate(() => ({ root: window.__cs.floatRoot(), pose: window.__ufjDebug.game().fishing.float, rig: window.__ufjDebug.game().fishing.drawn }));
+            const rings = await page.evaluate(() => window.__cs.meshNames(/^fishing-ripple-\d+$/));
+            await page.evaluate((names) => window.__cs.setVisible(names, false), rings);
+            const without = await grab(`${object}0|${condition.id}`, plungeRois, true);
+            await grab(`${object}0s|${condition.id}`, plungeRois, false);
+            await page.evaluate((names) => window.__cs.setVisible(names, true), rings);
+            await resume();
+            return { shot, without, state };
+          };
+          // Under: hold half way through the time under water.
+          await page.evaluate((hs) => {
+            window.__ufjDebug.fake.setBiteHoldS(hs);
+            window.__ufjDebug.fake.holdAt('biting');
+          }, (pe + ue) / 2);
+          await waitCue('plunge', counts.plunge);
+          const under = await grabCue('plunge');
+          // Back up: let the bite run on to just after the float surfaced, and hold it there.
+          const counts2 = await page.evaluate(() => window.__ufjDebug.game().fishing.floatCues);
+          await page.evaluate((hs) => window.__ufjDebug.fake.setBiteHoldS(hs), riseEnd + 1 / 30);
+          await waitCue('surface', counts2.surface);
+          const up = await grabCue('surface');
+          console.log(`[${quality}] ${condition.id}: under ${JSON.stringify(under.state.pose)} rings ${under.state.rig.ripplesVisible}; surfaced ${JSON.stringify(up.state.pose)} rings ${up.state.rig.ripplesVisible}`);
+          for (const [object, cue] of [['plunge', under], ['surface', up]]) {
+            if (!objectsWanted.has(object)) continue;
+            saveFull(`${tag(object)}-full`, cue.shot.full);
+            for (const view of ['main', 'inset']) {
+              const id = `plunge-${view}`;
+              const metric = await compare(`${object}|${condition.id}`, `${object}0|${condition.id}`, id);
+              const noise = await compare(`${object}0s|${condition.id}`, `${object}0|${condition.id}`, id);
+              record(object, view, condition, sky, metric, noise, { with: saveCrop(`${tag(object)}-${view}-with`, cue.shot.crops[id]), without: saveCrop(`${tag(object)}-${view}-without`, cue.without.crops[id]) }, {
+                roi: plungeRois.find((r) => r.id === id),
+                floatRoot: cue.state.root,
+                pose: cue.state.pose,
+                ringsVisible: cue.state.rig.ripplesVisible,
+                pairing: `${object === 'plunge' ? 'float held under water' : 'float just back up'}, 0.25 s after the client's '${object}' cue: the same instant with the water rings shown vs hidden (what is measured is the rings); noise: the ring-less frame rendered twice`,
+              });
+            }
+          }
+          await retrieve();
+        }
+        await page.evaluate(() => {
+          window.__ufjDebug.fake.resetScript();
+          for (const key of ['plunge', 'surface']) window.__cs.drop(key);
+        });
+        if (objectsWanted.has('shadow')) {
+          // The shadow pass below strikes inside a held bite of the demo script.
+          await castFull();
+          await holdBite();
         }
       }
       await page.evaluate(() => window.__cs.drop('float'));

@@ -1,3 +1,5 @@
+import { fishingConfig } from './fishingConfig';
+
 /** Offset of the float from where it rests. Filled in place. */
 export interface FloatPose {
   /** Metres, negative is down. */
@@ -62,6 +64,26 @@ export function crossedBelow(previousDy: number, dy: number, depthM: number): bo
 }
 
 /**
+ * The moments the drawn float makes (docs/design/phase-6-snakehead.md section 5), worked out tick
+ * by tick from the server's float_dy (FloatCueTrack):
+ * - 'plip': it dipped under `plipDepthM`;
+ * - 'plunge': it was dragged under `plungeCueDepthM` (game-data fishing.json methods.float), the
+ *   deep "bloop" that only a plunge bite reaches (validate.mjs forbids every other bite to go there).
+ *   A plip of the same dive is dropped: the plunge stands for it;
+ * - 'surface': after a plunge, it came back above `surfaceCueM`: the cue to strike.
+ */
+export type FloatCue = 'plip' | 'plunge' | 'surface';
+
+/** Thresholds of the float cues, positive depths in metres. */
+export interface FloatCueParams {
+  plipDepthM: number;
+  /** fishing.json methods.float.plungeCueDepthM. */
+  plungeCueDepthM: number;
+  /** fishing.json methods.float.surfaceCueM; below plungeCueDepthM. */
+  surfaceCueM: number;
+}
+
+/**
  * The rod tip deflection between two server states (bottom fishing, tip_dy), on the same
  * clock as the float. With no earlier state the newest is drawn as it is. Never beyond what
  * the server sent.
@@ -69,4 +91,29 @@ export function crossedBelow(previousDy: number, dy: number, depthM: number): bo
 export function interpolateTipDy(previous: { tipDy: number } | null, current: { tipDy: number }, alpha: number): number {
   const from = previous ?? current;
   return from.tipDy + (current.tipDy - from.tipDy) * alpha;
+}
+
+/**
+ * Height of the top of the drawn float above the water when it rests, metres: the ball's top, or
+ * by night the glow stick's top (fishingConfig.float, fishingConfig.night).
+ */
+export function floatTopM(withGlowStick: boolean): number {
+  const f = fishingConfig.float;
+  const ballTop = f.tipCentreM + f.tipDiameterM / 2;
+  return withGlowStick ? ballTop + fishingConfig.night.stickHeightM : ballTop;
+}
+
+/** The rings a float cue makes on the water at the float, [size m, life s] each (fishingConfig.float.rings). */
+export function ringsFor(cue: FloatCue): ReadonlyArray<readonly [number, number]> {
+  return fishingConfig.float.rings[cue];
+}
+
+/**
+ * Whether the night glow stick's halo shows: while any of the stick is above the water, judged by
+ * the top of the stick (floatTopM(true)), not its centre. A plunge drags the whole stick under and
+ * the halo with it.
+ * @param floatY height of the float's rest point (the drawn waterline of the float), world metres
+ */
+export function haloVisible(floatY: number, waterLevel: number): boolean {
+  return floatY + floatTopM(true) > waterLevel;
 }

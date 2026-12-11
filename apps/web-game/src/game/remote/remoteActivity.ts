@@ -173,7 +173,7 @@ export class RemoteActivity implements NoticeBoard {
   private track(playerId: number): RemoteFishingTrack {
     let track = this.fishing.get(playerId);
     if (!track) {
-      track = new RemoteFishingTrack();
+      track = new RemoteFishingTrack(this.tickRateHz || undefined);
       this.fishing.set(playerId, track);
     }
     return track;

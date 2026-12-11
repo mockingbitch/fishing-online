@@ -9,8 +9,13 @@ package gamedatatest
 
 import (
 	"encoding/json"
+	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/ufj/server/internal/gamedata"
@@ -112,32 +117,60 @@ func ShortDayDir(tb testing.TB, realDir string) string {
 	return FixtureDir(tb, realDir, "short-day")
 }
 
-// FixtureDir applies packages/game-data/fixtures/<name>.patch.json, a JSON
-// merge patch (RFC 7386) keyed by data file name without .json, to the data
-// in realDir and writes every data file into a temporary directory. The top
-// level "note" of the patch is documentation and is not applied.
-func FixtureDir(tb testing.TB, realDir, name string) string {
+// fixtureFlag names the fixtures DataDir applies, comma-separated, in order.
+// It is registered in every test binary that imports this package. Use it
+// only together with -run on the measurement and golden tests: many unit
+// tests assume the three species of the real lake
+// (docs/design/phase-6-snakehead.md section 6).
+var fixtureFlag = flag.String("data.fixture", "", "apply these packages/game-data/fixtures (comma-separated, in order) to the game data of the tests that read it through gamedatatest.DataDir")
+
+// Fixtures returns the value of the -data.fixture flag: the fixtures DataDir
+// applies, comma-separated, or "" for the real data. A golden test keys its
+// file on it, so a trace recorded on a fixture never overwrites the real one.
+func Fixtures() string { return *fixtureFlag }
+
+// DataDir returns realDir, or, when the -data.fixture flag names fixtures,
+// a temporary directory with the data of realDir and those fixtures
+// applied in order.
+func DataDir(tb testing.TB, realDir string) string {
 	tb.Helper()
-	raw, err := os.ReadFile(filepath.Join(realDir, "..", "fixtures", name+".patch.json"))
+	if *fixtureFlag == "" {
+		return realDir
+	}
+	names, err := FixtureNames(*fixtureFlag)
 	if err != nil {
-		tb.Fatalf("read fixture %s: %v", name, err)
+		tb.Fatalf("-data.fixture: %v", err)
 	}
-	var patch map[string]any
-	if err := json.Unmarshal(raw, &patch); err != nil {
-		tb.Fatalf("decode fixture %s: %v", name, err)
-	}
-	files := []string{"species", "gear", "zones", "fishing", "progression"}
-	known := map[string]bool{"note": true}
-	for _, f := range files {
-		known[f] = true
-	}
-	for key := range patch {
-		if !known[key] {
-			tb.Fatalf("fixture %s patches unknown data file %q", name, key)
+	return FixtureDir(tb, realDir, names...)
+}
+
+// FixtureNames splits a comma-separated list of fixture names.
+func FixtureNames(list string) ([]string, error) {
+	parts := strings.Split(list, ",")
+	for i, p := range parts {
+		parts[i] = strings.TrimSpace(p)
+		if parts[i] == "" {
+			return nil, fmt.Errorf("fixture list %q has an empty name", list)
 		}
 	}
-	dir := tb.TempDir()
+	return parts, nil
+}
+
+var fixtureName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// FixtureDir applies packages/game-data/fixtures/<name>.patch.json for each
+// name in order, each a JSON merge patch (RFC 7386, with the "$byId" list
+// extension of MergePatch) keyed by data file name without .json, to the
+// data in realDir and writes every data file into a temporary directory.
+// The top level "note" of a patch is documentation and is not applied.
+// packages/game-data/fixtures.mjs applies the same files the same way.
+func FixtureDir(tb testing.TB, realDir string, names ...string) string {
+	tb.Helper()
+	files := []string{"species", "gear", "zones", "fishing", "progression"}
+	known := map[string]bool{"note": true}
+	docs := map[string]any{}
 	for _, f := range files {
+		known[f] = true
 		raw, err := os.ReadFile(filepath.Join(realDir, f+".json"))
 		if err != nil {
 			tb.Fatalf("read %s.json: %v", f, err)
@@ -146,10 +179,38 @@ func FixtureDir(tb testing.TB, realDir, name string) string {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			tb.Fatalf("decode %s.json: %v", f, err)
 		}
-		if p, ok := patch[f]; ok {
-			doc = MergePatch(doc, p)
+		docs[f] = doc
+	}
+	for _, name := range names {
+		if !fixtureName.MatchString(name) {
+			tb.Fatalf("fixture name %q is not kebab-case", name)
 		}
-		out, err := json.MarshalIndent(doc, "", "  ")
+		raw, err := os.ReadFile(filepath.Join(realDir, "..", "fixtures", name+".patch.json"))
+		if err != nil {
+			tb.Fatalf("read fixture %s: %v", name, err)
+		}
+		var patch map[string]any
+		if err := json.Unmarshal(raw, &patch); err != nil {
+			tb.Fatalf("decode fixture %s: %v", name, err)
+		}
+		for key := range patch {
+			if !known[key] {
+				tb.Fatalf("fixture %s patches unknown data file %q", name, key)
+			}
+		}
+		for _, f := range files {
+			if p, ok := patch[f]; ok {
+				doc, err := MergePatch(docs[f], p)
+				if err != nil {
+					tb.Fatalf("fixture %s, %s: %v", name, f, err)
+				}
+				docs[f] = doc
+			}
+		}
+	}
+	dir := tb.TempDir()
+	for _, f := range files {
+		out, err := json.MarshalIndent(docs[f], "", "  ")
 		if err != nil {
 			tb.Fatal(err)
 		}
@@ -160,13 +221,31 @@ func FixtureDir(tb testing.TB, realDir, name string) string {
 	return dir
 }
 
-// MergePatch applies an RFC 7386 merge patch to target and returns the
-// result: objects merge key by key, null deletes a key, anything else
-// replaces. target may be changed in place.
-func MergePatch(target, patch any) any {
+// ByID is the key of the list patch: {"$byId": {"<id>": <patch>, ...}}
+// applied to a list of objects with an "id" patches entries by id. An entry
+// with that id is merge-patched (the patch may not change its id); null
+// removes it (an absent id is an error); an absent id is appended as
+// {"id": "<id>", ...patch}, new entries in ascending id order. "$byId" must
+// be the only key of its object, its target a list, absent or null, and each
+// value an object or null. The list keeps its order.
+const ByID = "$byId"
+
+// MergePatch applies an RFC 7386 merge patch, with the ByID list
+// extension, to target and returns the result: objects merge key by key,
+// null deletes a key, anything else replaces. target may be changed in
+// place. It mirrors mergePatch of packages/game-data/fixtures.mjs; the
+// shared cases are packages/game-data/testdata/merge-patch-cases.json.
+func MergePatch(target, patch any) (any, error) {
+	return mergePatch(target, patch, "")
+}
+
+func mergePatch(target, patch any, where string) (any, error) {
 	p, isObj := patch.(map[string]any)
 	if !isObj {
-		return patch
+		return patch, nil
+	}
+	if _, byID := p[ByID]; byID {
+		return patchByID(target, p, where)
 	}
 	t, isObj := target.(map[string]any)
 	if !isObj {
@@ -177,7 +256,90 @@ func MergePatch(target, patch any) any {
 			delete(t, key)
 			continue
 		}
-		t[key] = MergePatch(t[key], value)
+		v, err := mergePatch(t[key], value, where+"."+key)
+		if err != nil {
+			return nil, err
+		}
+		t[key] = v
 	}
-	return t
+	return t, nil
+}
+
+func patchByID(target any, p map[string]any, where string) (any, error) {
+	at := where
+	if at == "" {
+		at = "(root)"
+	}
+	if len(p) != 1 {
+		return nil, fmt.Errorf("merge patch %s: %q must be the only key of its object", at, ByID)
+	}
+	byID, ok := p[ByID].(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("merge patch %s.%s: must be an object of id to patch", at, ByID)
+	}
+	var out []any
+	switch t := target.(type) {
+	case nil:
+	case []any:
+		out = t
+	default:
+		return nil, fmt.Errorf("merge patch %s: %q needs a list to patch", at, ByID)
+	}
+	indexOf := func(id string) int {
+		for i, e := range out {
+			if m, ok := e.(map[string]any); ok && m["id"] == id {
+				return i
+			}
+		}
+		return -1
+	}
+	ids := make([]string, 0, len(byID))
+	for id := range byID {
+		ids = append(ids, id)
+	}
+	// Applied in ascending id order: the result cannot depend on the order
+	// of the keys (a Go map has none). Distinct ids touch distinct entries,
+	// so the order only matters for the appended ones, which the rule puts
+	// in ascending id order on both sides.
+	sort.Strings(ids)
+	var added []string
+	for _, id := range ids {
+		ew := at + "." + ByID + "." + id
+		entry := byID[id]
+		m, isObj := entry.(map[string]any)
+		if entry != nil && !isObj {
+			return nil, fmt.Errorf("merge patch %s: must be an object or null", ew)
+		}
+		if isObj {
+			if own, has := m["id"]; has && own != id {
+				return nil, fmt.Errorf("merge patch %s: may not change the id", ew)
+			}
+		}
+		i := indexOf(id)
+		switch {
+		case entry == nil && i < 0:
+			return nil, fmt.Errorf("merge patch %s: no entry with this id to remove", ew)
+		case entry == nil:
+			out = append(out[:i:i], out[i+1:]...)
+		case i >= 0:
+			v, err := mergePatch(out[i], m, ew)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = v
+		default:
+			added = append(added, id)
+		}
+	}
+	for _, id := range added {
+		v, err := mergePatch(map[string]any{"id": id}, byID[id], at+"."+ByID+"."+id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	if out == nil {
+		out = []any{}
+	}
+	return out, nil
 }

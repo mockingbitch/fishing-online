@@ -18,7 +18,10 @@ type Rand interface {
 type SignKind uint8
 
 const (
-	SignDimples SignKind = iota + 1
+	// SignNone is the kind of a species that shows no sign of its own
+	// (gamedata.SignNone). addSign drops a sign of this kind.
+	SignNone    SignKind = 0
+	SignDimples SignKind = iota
 	SignBubbles
 	SignSwirl
 )
@@ -136,6 +139,10 @@ func NewConfig(data *gamedata.Data, zoneID string) (*Config, error) {
 			kind = SignBubbles
 		case gamedata.SignSwirl:
 			kind = SignSwirl
+		case gamedata.SignNone:
+			// The loader allows no ambient or approach sign for this kind,
+			// so G2 to G4 never emit it; addSign drops it all the same.
+			kind = SignNone
 		default:
 			return nil, fmt.Errorf("fish: species %q has unknown sign kind %q", id, sp.AI.Signs.Kind)
 		}
@@ -459,6 +466,12 @@ func (p *Pond) compact() {
 }
 
 func (p *Pond) addSign(s Sign) {
+	// A species without a sign of its own has nothing to show; the caller
+	// has drawn its random numbers already, so dropping it here keeps every
+	// stream unchanged.
+	if s.Kind == SignNone {
+		return
+	}
 	if len(p.signs) >= maxSignsPerStep {
 		p.Counters.SignsCut++
 		return

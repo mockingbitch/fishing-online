@@ -514,7 +514,8 @@ func TestStrikeTiming(t *testing.T) {
 			a, _ := toBite(t, cfg, seed)
 			seen[a.species.Bite.Kind] = true
 			script := a.script
-			where := fmt.Sprintf("seed %d (%s) %s", seed, a.species.ID, c.name)
+			speciesID := a.species.ID
+			where := fmt.Sprintf("seed %d (%s) %s", seed, speciesID, c.name)
 			if script.Duration <= script.WindowEnd+grace+tick {
 				t.Fatalf("%s: script ends inside the grace; the late case cannot be tested", where)
 			}
@@ -539,9 +540,10 @@ func TestStrikeTiming(t *testing.T) {
 				}
 				continue
 			}
-			want := Event{Kind: EventResult, Result: Result{Outcome: c.want, Method: gamedata.MethodFloat}}
+			// A miss names the fish that let go, to its owner, and nothing else.
+			want := Event{Kind: EventResult, Result: Result{Outcome: c.want, MissedSpeciesID: speciesID, Method: gamedata.MethodFloat}}
 			if !reflect.DeepEqual(ev, want) || a.phase != PhaseIdle {
-				t.Errorf("%s: strike at %.3f s (window %.3f..%.3f) gave %+v, want a bare %v", where, at, script.WindowStart, script.WindowEnd, ev, c.want)
+				t.Errorf("%s: strike at %.3f s (window %.3f..%.3f) gave %+v, want a bare %v naming %s", where, at, script.WindowStart, script.WindowEnd, ev, c.want, speciesID)
 			}
 		}
 	}
@@ -805,9 +807,9 @@ func TestViewAndEventHideServerKnowledge(t *testing.T) {
 	check(reflect.TypeOf(View{}))
 	check(reflect.TypeOf(Keyframe{}))
 	check(reflect.TypeOf(Event{}))
-	// A Result names the species and the weight, under the rules tested in
-	// TestOutcomesOverManyCasts.
-	check(reflect.TypeOf(Result{}), "speciesid", "weightg")
+	// A Result names the species and the weight, and a missed strike the
+	// fish that let go, under the rules of checkResultVisibility.
+	check(reflect.TypeOf(Result{}), "speciesid", "weightg", "missedspeciesid")
 
 	// Two different fish behind the same cast look the same until the bite:
 	// the view before the bite does not depend on what will bite.
@@ -960,6 +962,15 @@ func checkResultVisibility(t *testing.T, where string, r Result, sp *gamedata.Sp
 		t.Errorf("%s: %v names species %q", where, r.Outcome, r.SpeciesID)
 	case !hooked && r.SpeciesID != "":
 		t.Errorf("%s: %v leaks species %q", where, r.Outcome, r.SpeciesID)
+	}
+	// Only a strike that missed names the fish that let go, and only that
+	// fish (docs/design/phase-6-snakehead.md section 1).
+	missed := r.Outcome == OutcomeMissEarly || r.Outcome == OutcomeMissLate
+	switch {
+	case missed && (sp == nil || r.MissedSpeciesID != sp.ID):
+		t.Errorf("%s: %v names missed species %q", where, r.Outcome, r.MissedSpeciesID)
+	case !missed && r.MissedSpeciesID != "":
+		t.Errorf("%s: %v leaks missed species %q", where, r.Outcome, r.MissedSpeciesID)
 	}
 	if r.Outcome == OutcomeLanded {
 		if want := uint32(math.Round(weightKg * 1000)); r.WeightG != want || want == 0 {

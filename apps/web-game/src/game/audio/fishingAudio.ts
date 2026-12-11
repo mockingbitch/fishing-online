@@ -1,3 +1,4 @@
+import { fishingConfig } from '../fishing/fishingConfig';
 import type { FrameCue } from '../fishing/frame';
 import type { JournalSound } from '../journal/personalNews';
 import { audioConfig, createSynthTargets, journalAudio, scheduleJournal, synthTargets, type AudioFrame } from './audioParams';
@@ -46,6 +47,8 @@ export class FishingAudio {
   /** Context time until which journal sounds are scheduled. */
   private journalBusyUntil = 0;
   private readonly journalStarts: number[] = [];
+  /** The last plip, so that the plunge of the same dive can cut it (fishingConfig.float.plipSuppressS). */
+  private plipVoice: { osc: OscillatorNode; gain: GainNode; at: number } | null = null;
 
   constructor(options: FishingAudioOptions) {
     this.options = options;
@@ -120,7 +123,13 @@ export class FishingAudio {
           this.splash(1);
           break;
         case 'plip':
-          this.tone(720, 300, 0.09, 0.1, 'sine');
+          this.plip();
+          break;
+        case 'plunge':
+          this.plunge();
+          break;
+        case 'surface':
+          this.surface();
           break;
         case 'cast-swing':
           this.whoosh();
@@ -252,6 +261,7 @@ export class FishingAudio {
     this.strainOsc = null;
     this.strainGain = null;
     this.grindGain = null;
+    this.plipVoice = null;
     // close() rejects on a context that is already closed; nothing to do about it.
     void ctx?.close().catch(() => {});
   }
@@ -379,6 +389,60 @@ export class FishingAudio {
     });
   }
 
+  private plip(): void {
+    const ctx = this.ctx;
+    const voice = this.tone(720, 300, 0.09, 0.1, 'sine');
+    if (ctx && voice) this.plipVoice = { ...voice, at: ctx.currentTime };
+  }
+
+  /**
+   * "Bụp": the float dragged deep under at once. A low, hollow thump (a falling sine and a dull
+   * knock of filtered noise) and a few deep bubbles after it. A plip of the same dive that is still
+   * sounding is cut: the plunge stands for it. Synthesised, `assumed`; nobody has listened to it yet.
+   */
+  private plunge(): void {
+    const { ctx, master, noise } = this;
+    if (!ctx || !master || !noise) return;
+    const now = ctx.currentTime;
+    const plip = this.plipVoice;
+    if (plip && now - plip.at <= fishingConfig.float.plipSuppressS) {
+      plip.gain.gain.cancelScheduledValues(now);
+      plip.gain.gain.setTargetAtTime(0.0001, now, 0.004);
+      try {
+        plip.osc.stop(now + 0.02);
+      } catch {
+        // Already stopped.
+      }
+    }
+    this.plipVoice = null;
+    this.tone(190, 52, 0.32, 0.34, 'sine');
+    this.tone(95, 40, 0.22, 0.2, 'triangle');
+    const source = ctx.createBufferSource();
+    source.buffer = noise;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(700, now);
+    filter.frequency.exponentialRampToValueAtTime(120, now + 0.3);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(0.4, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.32);
+    source.connect(filter).connect(gain).connect(master);
+    source.start(now, Math.random());
+    source.stop(now + 0.36);
+    // Bubbles rising from where it went down: low, soft, spread over half a second.
+    for (let i = 0; i < 5; i++) {
+      const from = 220 + Math.random() * 160;
+      this.tone(from, from * 1.8, 0.06, 0.05, 'sine', 0.12 + i * 0.09 + Math.random() * 0.05);
+    }
+  }
+
+  /** "Lóc": the float pops back up. Small and quick, a rising cork pop. Synthesised, `assumed`. */
+  private surface(): void {
+    this.tone(420, 1050, 0.07, 0.13, 'sine');
+    this.tone(1300, 900, 0.035, 0.04, 'triangle', 0.012);
+  }
+
   private burst(frequency: number, gainValue: number, seconds: number, q: number): void {
     const { ctx, master, noise } = this;
     if (!ctx || !master || !noise) return;
@@ -397,9 +461,9 @@ export class FishingAudio {
     source.stop(now + seconds + 0.01);
   }
 
-  private tone(from: number, to: number, seconds: number, gainValue: number, type: OscillatorType, delayS = 0): void {
+  private tone(from: number, to: number, seconds: number, gainValue: number, type: OscillatorType, delayS = 0): { osc: OscillatorNode; gain: GainNode } | null {
     const { ctx, master } = this;
-    if (!ctx || !master) return;
+    if (!ctx || !master) return null;
     const now = ctx.currentTime + delayS;
     const osc = ctx.createOscillator();
     osc.type = type;
@@ -411,5 +475,6 @@ export class FishingAudio {
     osc.connect(gain).connect(master);
     osc.start(now);
     osc.stop(now + seconds + 0.01);
+    return { osc, gain };
   }
 }

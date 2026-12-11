@@ -3,7 +3,7 @@ import { CastRejected_Reason, FishingPhase, FishingResult_BreakCause, FishingRes
 import { fishingConfig } from './fishingConfig';
 import { isOnWater, type FishingFrame } from './frame';
 import { weightClass } from '../journal/progression';
-import { speciesName, type FishingGear } from './gear';
+import { earlyMissNote, speciesName, type FishingGear } from './gear';
 import { weightText } from './weightText';
 import type { CastNotice } from './viewState';
 
@@ -120,7 +120,8 @@ export function fightHint(frame: FishingFrame, gear: FishingGear): HintId | null
   return null;
 }
 
-export function resultText(result: FishingResult, tickSeconds: number): string {
+/** @param zoneId the zone being fished (FishingGear.zoneId): its notes name the fish of a missed strike. */
+export function resultText(result: FishingResult, tickSeconds: number, zoneId: string | null = null): string {
   const name = speciesName(result.speciesId);
   const fish = name ?? 'fish';
   const The = name ? `The ${name}` : 'The fish';
@@ -143,10 +144,18 @@ export function resultText(result: FishingResult, tickSeconds: number): string {
     }
     case FishingResult_Outcome.HOOK_LOST:
       return `${The} came off: the line was slack for too long.`;
-    case FishingResult_Outcome.MISS_EARLY:
-      return 'Too early: the fish had not taken the bait.';
-    case FishingResult_Outcome.MISS_LATE:
-      return 'Too late: the fish let go of the bait.';
+    // missed_species_id: the fish that just left the bait, only in the owner's own copy of the result
+    // (docs/design/phase-6-snakehead.md section 1). The species is named only when the zone being
+    // fished has an earlyMiss note for it (zones.json journalHints; today only the snakehead, only on
+    // the snakehead-lake fixture): a lake without such a note reads exactly as before.
+    case FishingResult_Outcome.MISS_EARLY: {
+      const note = result.missedSpeciesId ? earlyMissNote(result.missedSpeciesId, zoneId) : null;
+      return note ?? 'Too early: the fish had not taken the bait.';
+    }
+    case FishingResult_Outcome.MISS_LATE: {
+      const noted = result.missedSpeciesId && earlyMissNote(result.missedSpeciesId, zoneId) !== null ? speciesName(result.missedSpeciesId) : null;
+      return noted ? `Too late: the ${noted} let go of the bait.` : 'Too late: the fish let go of the bait.';
+    }
     case FishingResult_Outcome.BAIT_STOLEN:
       return 'The fish stole the bait.';
     case FishingResult_Outcome.RETRIEVED:
@@ -225,7 +234,7 @@ export function fillHudModel(out: HudModel, frame: FishingFrame, gear: FishingGe
 
   const result = frame.result;
   out.resultKey = result ? `${frame.resultSerial}` : '';
-  out.resultText = result ? resultText(result, frame.tickSeconds) : '';
+  out.resultText = result ? resultText(result, frame.tickSeconds, gear.zoneId) : '';
   out.resultTone = result ? resultTone(result.outcome) : 'neutral';
   out.resultHighlight = !!result && result.outcome === FishingResult_Outcome.LANDED && (weightClass(result.weightClass)?.highlight ?? false);
   out.noticeText = frame.notice ? noticeText(frame.notice) : '';

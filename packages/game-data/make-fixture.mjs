@@ -3,23 +3,26 @@
  * Writes the shipped game data with a fixture applied into a directory, for a real server:
  *
  *   node packages/game-data/make-fixture.mjs short-day <out-dir>
+ *   node packages/game-data/make-fixture.mjs snakehead-lake,ten-minute-day <out-dir>
  *   GAME_DATA_DIR=<out-dir> go run ./cmd/server
+ *
+ * Several fixtures, comma-separated, are applied in order.
  *
  * Refuses (exit 1, nothing written) when the patched data does not validate.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { applyFixture, DATA_FILES, loadData } from './fixtures.mjs';
+import { applyFixtures, DATA_FILES, loadData } from './fixtures.mjs';
 import { validateAll } from './validate.mjs';
 
 const [name, outDir] = process.argv.slice(2);
 if (!name || !outDir) {
-  console.error('usage: node make-fixture.mjs <fixture-name> <out-dir>');
+  console.error('usage: node make-fixture.mjs <fixture-name>[,<fixture-name>...] <out-dir>');
   process.exit(2);
 }
 let data;
 try {
-  data = applyFixture(loadData(), name);
+  data = applyFixtures(loadData(), name);
 } catch (error) {
   console.error(`make-fixture: ${error.message}`);
   process.exit(1);
