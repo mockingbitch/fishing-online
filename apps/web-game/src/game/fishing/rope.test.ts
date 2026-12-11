@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { createRng } from '../world/rng';
 import { groundHeight, WATER_LEVEL } from '../world/terrain';
-import { loadZone, MVP_ZONE_ID } from '../world/zone';
+import { loadZone, DEFAULT_ZONE_ID } from '../world/zone';
 import { fishingConfig } from './fishingConfig';
 import { loadDefaultGear } from './gear';
 import { fillRodPath, rodBend, tipFlexWeight } from './rodShape';
 import { fightSlack, RopeSolver, tautness, type Point3 } from './rope';
 
-const zone = loadZone(MVP_ZONE_ID);
+const zone = loadZone(DEFAULT_ZONE_ID);
 const cfg = fishingConfig.line;
 const ground = (x: number, z: number) => groundHeight(zone.world, x, z);
 const spawn = zone.world.spawnPoints[3]!;

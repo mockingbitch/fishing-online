@@ -199,7 +199,7 @@ vi.mock('./player/playerView', () => ({
 }));
 
 import { FPS_STOPPED_TEXT, liveGameList, startGame } from './startGame';
-import { MVP_ZONE_ID } from './world/zone';
+import { DEFAULT_ZONE_ID } from './world/zone';
 
 /** Minimal host and window: track attached canvases and key listeners. */
 function fakeDom() {
@@ -298,8 +298,22 @@ describe('startGame', () => {
     const { host } = fakeDom();
     const { transport } = countingTransport();
     const game = startGame(host, { transport });
-    expect(fakes.gearZones).toEqual([MVP_ZONE_ID]);
+    expect(fakes.gearZones).toEqual([DEFAULT_ZONE_ID]);
     game.dispose();
+  });
+
+  it('opens the zone it is given, and refuses one game-data does not have, leaving nothing behind', () => {
+    const { host } = fakeDom();
+    const { counts, transport } = countingTransport();
+    const game = startGame(host, { transport, zoneId: DEFAULT_ZONE_ID });
+    expect(game.zoneId).toBe(DEFAULT_ZONE_ID);
+    game.dispose();
+    const before = fakes.engines.length;
+    expect(() => startGame(host, { transport, zoneId: 'nowhere' })).toThrow(/no zone "nowhere"/);
+    expect(fakes.engines.length - before).toBe(1);
+    expect(fakes.engines.at(-1)?.disposed).toBe(true);
+    expect(liveGameList()).toEqual([]);
+    expect(counts.opened).toBe(0);
   });
 
   it('opens no connection and starts no download when it is disposed in the task that started it', () => {

@@ -4,7 +4,7 @@ import { browserStore, readSetting, writeSetting, type KeyValueStore } from './s
 const STORAGE_KEY = 'ufj.controlsHintDone.2';
 
 /** The controls, as shown once to a new player. */
-export const CONTROL_HINTS: readonly { keys: string; action: string }[] = [
+const CONTROL_LINES: readonly { keys: string; action: string }[] = [
   { keys: 'W A S D / arrows', action: 'move' },
   { keys: 'Shift', action: 'run' },
   { keys: 'Drag', action: 'look around' },
@@ -15,9 +15,19 @@ export const CONTROL_HINTS: readonly { keys: string; action: string }[] = [
   { keys: 'Q / E', action: 'loosen / tighten the drag' },
   { keys: 'R', action: 'reel in' },
   { keys: 'Z', action: 'float zoom on / off' },
-  // The only help with reading the water: what each sign means. Where they are is for the player to see.
-  { keys: 'Reading the water', action: 'bubbles: carp · tiny rings: tilapia · a slow swirl by the reeds: grass carp' },
 ];
+
+/**
+ * The controls, then the only help with reading the water: what each sign means. Where they are
+ * is for the player to see, so "by the reeds" is said only where the zone has reed beds.
+ */
+export function controlHints(hasReeds: boolean): readonly { keys: string; action: string }[] {
+  const swirl = hasReeds ? 'a slow swirl by the reeds: grass carp' : 'a slow swirl: grass carp';
+  return [...CONTROL_LINES, { keys: 'Reading the water', action: `bubbles: carp · tiny rings: tilapia · ${swirl}` }];
+}
+
+/** The controls at the lake (reed beds). */
+export const CONTROL_HINTS = controlHints(true);
 
 /** Whether the hint was already used up or dismissed on this browser. */
 export function isControlsHintDone(store: KeyValueStore | null = browserStore()): boolean {

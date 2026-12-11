@@ -3,7 +3,7 @@ import { speciesName } from '../game/fishing/gear';
 import { weightText } from '../game/fishing/weightText';
 import type { Readable } from '../game/startGame';
 import { authErrorText, type AuthResult, type CatchEntry, type JournalView } from '../net/auth';
-import { buildJournalModel, type JournalCell } from './journalModel';
+import { buildJournalModel, zoneHints, zoneStamps, type JournalCell } from './journalModel';
 
 /** Where the journal comes from: the account endpoints, or the fake server's stand-in in development. */
 export interface JournalSource {
@@ -16,6 +16,8 @@ interface JournalPanelProps {
   /** Moves when the player lands a fish or gets journal news; the panel fetches again. */
   changes: Readable<number> | null;
   onClose: () => void;
+  /** The zone the player is in: its species and stamps are the journal's cells. */
+  zoneId: string;
 }
 
 const zero = () => 0;
@@ -83,12 +85,12 @@ function Cell({ cell }: { cell: JournalCell }) {
 }
 
 /**
- * The player's journal (phase-5 design, section 7): one cell per species of the lake,
+ * The player's journal (phase-5 design, section 7): one cell per species of the zone the player is in,
  * the stamps, totals, and the most recent catches. Static React: it fetches when opened
  * and again after each fish the player lands or each piece of journal news, never per frame.
  * Everything in it is the server's; the client only turns ids into names.
  */
-export function JournalPanel({ source, changes, onClose }: JournalPanelProps) {
+export function JournalPanel({ source, changes, onClose, zoneId }: JournalPanelProps) {
   const [journal, setJournal] = useState<JournalView | null>(null);
   const [recent, setRecent] = useState<CatchEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -112,7 +114,8 @@ export function JournalPanel({ source, changes, onClose }: JournalPanelProps) {
     };
   }, [source, changed]);
 
-  const model = useMemo(() => (journal ? buildJournalModel(journal) : null), [journal]);
+  // The cells and stamps are those of the zone the player stands in; the totals are the account's.
+  const model = useMemo(() => (journal ? buildJournalModel(journal, zoneHints(zoneId), zoneStamps(zoneId)) : null), [journal, zoneId]);
 
   return (
     <section className="journal-panel" aria-label="Journal" data-testid="journal-panel">

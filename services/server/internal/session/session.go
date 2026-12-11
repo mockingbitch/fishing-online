@@ -12,6 +12,7 @@ import (
 	"github.com/ufj/server/internal/gamedata"
 	"github.com/ufj/server/internal/progress"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
+	"github.com/ufj/server/internal/uuid"
 )
 
 // ErrClosed is returned when a session has stopped (server shutdown).
@@ -28,6 +29,12 @@ const (
 	// cmdJournal carries a journal loader's result. It is not tied to a
 	// connection and skips the generation check.
 	cmdJournal
+	// cmdEvict takes an account out of the room because it joined another
+	// zone (Manager.Join). Like cmdJournal it is not tied to a connection.
+	cmdEvict
+	// cmdRun runs a function on the session goroutine. Tests use it to read
+	// room state without a race.
+	cmdRun
 )
 
 // command is one message from a connection to the session goroutine.
@@ -46,6 +53,11 @@ type command struct {
 	peer         *Peer         // cmdJoin
 	reply        chan joinOut  // cmdJoin, buffered so the session never waits
 	journal      journalResult // cmdJournal
+	evictUser    uuid.UUID     // cmdEvict
+	noTakeover   bool          // cmdEvict
+	evictReply   chan bool     // cmdEvict, buffered; true when refused
+	run          func(*room)   // cmdRun
+	ran          chan struct{} // cmdRun, closed after run returns
 }
 
 type joinOut struct {
@@ -138,8 +150,16 @@ func (s *Session) run(ctx context.Context) {
 }
 
 func (s *Session) handle(cmd command) {
-	if cmd.kind == cmdJournal {
+	switch cmd.kind {
+	case cmdJournal:
 		s.room.applyJournal(cmd.journal)
+		return
+	case cmdEvict:
+		cmd.evictReply <- s.room.evict(cmd.evictUser, cmd.noTakeover)
+		return
+	case cmdRun:
+		cmd.run(s.room)
+		close(cmd.ran)
 		return
 	}
 	if cmd.kind != cmdJoin && !s.room.current(cmd.playerID, cmd.gen) {
@@ -195,6 +215,40 @@ func (s *Session) join(ctx context.Context, req JoinRequest, peer *Peer) (*Membe
 		return &Member{session: s, id: out.playerID, gen: out.gen}, 0, nil
 	case <-s.done:
 		return nil, 0, ErrClosed
+	}
+}
+
+// evict asks the session to take the account out because it joined another
+// zone; refused is true when noTakeover kept an actively played seat (see
+// room.evict). It returns once the room has acted, so the seat book is
+// already updated, or ErrClosed if the session stopped first.
+func (s *Session) evict(ctx context.Context, user uuid.UUID, noTakeover bool) (refused bool, err error) {
+	reply := make(chan bool, 1)
+	if err := s.submit(ctx, command{kind: cmdEvict, evictUser: user, noTakeover: noTakeover, evictReply: reply}); err != nil {
+		return false, err
+	}
+	select {
+	case refused := <-reply:
+		return refused, nil
+	case <-s.done:
+		return false, ErrClosed
+	}
+}
+
+// runOnRoom runs fn on the session goroutine and waits for it to return.
+// It is for tests: fn may read anything in the room.
+func (s *Session) runOnRoom(ctx context.Context, fn func(*room)) error {
+	ran := make(chan struct{})
+	if err := s.submit(ctx, command{kind: cmdRun, run: fn, ran: ran}); err != nil {
+		return err
+	}
+	select {
+	case <-ran:
+		return nil
+	case <-s.done:
+		return ErrClosed
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

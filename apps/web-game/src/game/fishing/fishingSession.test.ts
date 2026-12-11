@@ -9,7 +9,7 @@ import { engineConfig } from '../engine/config';
 import { GameLoop } from '../engine/GameLoop';
 import { noKeys } from '../player/inputMapping';
 import { PlayerSimulation } from '../player/playerSimulation';
-import { loadZone, MVP_ZONE_ID } from '../world/zone';
+import { loadZone, DEFAULT_ZONE_ID } from '../world/zone';
 import { Reconnector } from '../../net/reconnect';
 import { sessionTiming } from '../../net/sessionTiming';
 import { reelTurning } from '../remote/remoteFishing';
@@ -19,7 +19,7 @@ import { createIntents } from './fishingInput';
 import { FishingSession } from './fishingSession';
 import { loadDefaultGear } from './gear';
 
-const zone = loadZone(MVP_ZONE_ID);
+const zone = loadZone(DEFAULT_ZONE_ID);
 const gear = loadDefaultGear();
 const STEP_MS = engineConfig.fixedStepSeconds * 1000;
 const P = FishingPhase;

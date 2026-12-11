@@ -5,6 +5,14 @@ import type { TransportFactory } from '../transport';
 import { FakeBot } from './fakeBot';
 import { demoScript, type FakeBite } from './fakeFishing';
 import { FakeServer, type FakeConnection, type FakeZone } from './fakeServer';
+import { worldBounds } from '@ufj/game-data/geometry';
+import type { ZoneWorld } from '@ufj/game-data/movement';
+
+/** The middle of the water's bounding box: where the bots cast towards, in a lake or a channel. */
+function waterCentre(world: ZoneWorld): { x: number; z: number } {
+  const { minX, minZ, sizeX, sizeZ } = worldBounds(world);
+  return { x: minX + sizeX / 2, z: minZ + sizeZ / 2 };
+}
 
 export interface FakeLinkOptions {
   zone: FakeZone;
@@ -47,7 +55,7 @@ export function createFakeLink(options: FakeLinkOptions) {
       new FakeBot({
         server,
         zoneId: options.zone.id,
-        lake: options.zone.world.lake,
+        aim: waterCentre(options.zone.world),
         userId: `dev-bot-${i + 1}`,
         displayName: BOT_NAMES[i] ?? `Bot ${i + 1}`,
         tickRateHz,

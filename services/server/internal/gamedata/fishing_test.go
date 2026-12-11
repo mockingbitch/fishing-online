@@ -95,7 +95,7 @@ func TestSubSteps(t *testing.T) {
 }
 
 func TestInWater(t *testing.T) {
-	w := World{Lake: Lake{CenterX: 5, CenterZ: -3, RadiusX: 20, RadiusZ: 10}, ShoreBandM: 4}
+	w := World{Lake: &Lake{CenterX: 5, CenterZ: -3, RadiusX: 20, RadiusZ: 10}, ShoreBandM: 4}
 	nan := math.NaN()
 	cases := []struct {
 		name string

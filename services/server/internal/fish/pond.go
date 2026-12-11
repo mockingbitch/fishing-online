@@ -66,7 +66,7 @@ type Config struct {
 	dt       float64
 	radius   float64
 	discArea float64
-	// Bounding rectangle of the lake, for ambient signs.
+	// Box around the water (World.Bounds), for ambient signs.
 	rectX, rectZ, rectW, rectH float64
 }
 
@@ -96,11 +96,9 @@ func NewConfig(data *gamedata.Data, zoneID string) (*Config, error) {
 		dt:       1 / float64(tune.StepHz),
 		radius:   tune.ActiveRadiusM,
 		discArea: math.Pi * tune.ActiveRadiusM * tune.ActiveRadiusM,
-		rectX:    zone.World.Lake.CenterX - zone.World.Lake.RadiusX,
-		rectZ:    zone.World.Lake.CenterZ - zone.World.Lake.RadiusZ,
-		rectW:    2 * zone.World.Lake.RadiusX,
-		rectH:    2 * zone.World.Lake.RadiusZ,
 	}
+	// G2 draws ambient signs in the box around the water.
+	c.rectX, c.rectZ, c.rectW, c.rectH = zone.World.Bounds()
 	clock := data.Fishing.WorldClock
 	if clock.DayLengthS <= 0 || len(clock.Periods) == 0 {
 		return nil, fmt.Errorf("fish: the world clock has no day")

@@ -1,14 +1,14 @@
 import { fromBinary } from '@bufbuild/protobuf';
 import { CastRejected_Reason, ClientMessageSchema, FishingMethod, FishingPhase, FishingResult_Outcome, JoinRejected_Reason, ProtocolVersion, WeatherKind } from '@ufj/game-protocol';
 import { describe, expect, it, vi } from 'vitest';
-import { loadZone, MVP_ZONE_ID } from '../game/world/zone';
+import { loadZone, DEFAULT_ZONE_ID } from '../game/world/zone';
 import { connectionText } from '../ui/connectionText';
 import { GameClient, RTT_SAMPLES, type ConnectionState, type FishingEvent, type GameClientOptions } from './gameClient';
 import { encode, FakeServer } from './testing/fakeServer';
 import { SimNetwork } from './testing/simNetwork';
 import type { Transport, TransportHandlers } from './transport';
 
-const zone = loadZone(MVP_ZONE_ID);
+const zone = loadZone(DEFAULT_ZONE_ID);
 
 function fakeServer(maxPlayers = 8) {
   return new FakeServer({ zone, tickRateHz: 30, maxPlayers });

@@ -38,6 +38,36 @@ export const worldConfig = {
   /** Spacing of rings inside the band, and offsets of the rings beyond it. */
   terrainBandRingStepM: 0.5,
   terrainRingsBeyondBandM: [0.75, 1.5, 2.5, 4, 6, 8, 11, 14, 18, 23, 29, 36, 44, 53, 64, 76, 92, 110],
+  /**
+   * Graybox terrain of a channel zone (docs/design/phase-6-river-step0.md section 5): where the
+   * water and the walkable bank are comes from the zone's `world` in game-data; these numbers only
+   * shape what is drawn around them. All `assumed`, none playtested; the river gets its own look later.
+   */
+  channel: {
+    /** Depth of the channel bed below the water surface. */
+    depthM: 2.2,
+    /** Horizontal distance from the water's edge over which the bed drops to full depth. */
+    bedSlopeM: 4,
+    /** Rise of the bank above the shore lip (terrain.shoreLipM), reached over `bankEdgeM` (smoothstep). */
+    bankRiseM: 0.45,
+    bankEdgeM: 1.2,
+    /** Flat far bank beyond the water before the hills start. */
+    farBankFlatM: 6,
+    /** Hills beyond the walkable band, the far bank and the two ends of the reach. */
+    hillHeightM: 9,
+    hillLengthM: 36,
+    /** How far the terrain mesh continues beyond all that. */
+    skirtM: 90,
+    mesh: {
+      /** Grid spacing over the bank and the water, outside it, and near the water's edges and ends. */
+      stepM: 1,
+      outerStepM: 4,
+      edgeStepM: 0.25,
+      edgeHalfM: 2.5,
+    },
+    /** Graybox solids (a groyne): how far they stand above the water. */
+    solidTopM: 0.5,
+  },
   water: {
     /** Side length of one repeat of the ripple normal map. */
     rippleTileM: 7,

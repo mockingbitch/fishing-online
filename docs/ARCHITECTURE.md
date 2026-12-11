@@ -104,7 +104,7 @@ Phần thế thân, chưa phải asset cuối: nhân vật là hình nộm dựn
 
 ### `packages/game-data`
 
-File JSON cho loài cá, thiết bị và khu vực, kèm `validate.mjs` (gồm `isWalkable`, định nghĩa chuẩn của vùng đi được) và `movement.mjs` (luật di chuyển tham chiếu). Mọi giá trị đang ở trạng thái `assumed`, lấy từ prototype Phase −1. Sức chứa người chơi là trường `maxPlayers` của từng khu vực.
+File JSON cho loài cá, thiết bị và khu vực, kèm `validate.mjs`, `geometry.mjs` (`isWalkable`, `inWater`, `worldBounds`: định nghĩa chuẩn của vùng đi được và vùng nước cho hồ và kênh, Phase 6; `validate.mjs` export lại) và `movement.mjs` (luật di chuyển tham chiếu). Mọi giá trị đang ở trạng thái `assumed`, lấy từ prototype Phase −1. Sức chứa người chơi là trường `maxPlayers` của từng khu vực.
 
 ### `packages/game-protocol`
 
@@ -225,6 +225,23 @@ Thiết kế: `docs/design/phase-6-bottom-fishing.md`. Đề xuất: `docs/conte
   - Vector đầu cần do Go sinh, `bell.test.mjs` chạy luật chuông và bộ phân loại trên đó.
   - Luật nhịp chuông trong `validate.mjs`.
 
+## Nhiều khu vực (Phase 6, Bước 0 của sông)
+
+Thiết kế: `docs/design/phase-6-river-step0.md`.
+
+- **Hình học dùng chung.** Go `gamedata/geometry.go` và JS `packages/game-data/geometry.mjs`:
+  - `World` là union của hồ (ellipse, chuyển nguyên văn, giữ từng bit) và kênh thẳng (hệ `(s, n)`, `walkNM`, khối rắn);
+  - các hàm `Walkable`, `InWater`, `Bounds`;
+  - vùng habitat `strip`/`rect` cho kênh.
+- **Mỗi tài khoản một chỗ trên toàn server** (`session/seats.go`):
+  - sổ chỗ ngồi trong `Manager` và cổng theo tài khoản;
+  - phòng cũ đuổi người chơi (`cmdEvict`, mã 4004) trước khi phòng mới nhận;
+  - `room.remove` nhả chỗ theo token.
+- **Client:**
+  - chọn khu vực qua `?zone=` và tải lại trang (`world/zone.ts`, `ui/ZonePicker.tsx`; nút chỉ hiện khi có từ hai khu vực);
+  - cảnh kênh graybox trong `terrain.ts` và `lakeScene.ts`.
+- **Dữ liệu thật vẫn chỉ có hồ.** Kênh có ở fixture `flat-channel`.
+
 ## Giới hạn đã biết
 
 - Vào lại sau khi hết thời gian giữ chỗ là xuất hiện ở điểm spawn; server khởi động lại thì mất mọi chỗ và trận đang dở.
@@ -237,6 +254,10 @@ Thiết kế: `docs/design/phase-6-bottom-fishing.md`. Đề xuất: `docs/conte
 - Chưa đo FPS trên GPU thật; chưa ai nghe âm thanh.
 - Mọi con số của Fish AI là giả định, chỉ được đo bằng mô phỏng; chưa có người thật nào chơi thử. Người đang câu nhận khoảng 8–12 dấu hiệu mỗi phút, chưa biết như vậy có quá dày không.
 - Ảnh chụp trên trình duyệt headless cho thấy gợn lăn tăn ở xa khó thấy; xoáy thì rõ.
+- Khu vực kênh (fixture):
+  - Cá đang bơi tới mồi hoặc đang fight có thể đi xuyên qua kè, vì steering không kiểm `InWater`. Chỉ ảnh hưởng hình, không đổi kết quả; để Bước 1.
+  - Đổi chỗ câu khi đang fight thì mất con cá. Picker có cảnh báo nhưng không hỏi xác nhận.
+  - Vào khu vực đầy sau khi đã bị đuổi khỏi khu vực cũ thì chỗ cũ mất.
 - Câu đáy:
   - Chưa ai nghe tiếng chuông (headless tắt tiếng).
   - Chưa playtest; độ khó so với câu phao chỉ đo bằng bot proxy.

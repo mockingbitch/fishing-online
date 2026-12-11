@@ -3,9 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { arcShoreLengthM, arcSpanDeg, distanceToNearestSpawn, footprintClearOfBand, lakeAngleDeg, placeProps, placeReeds, placeTrees, type PropSource } from './placement';
 import { groundHeight, shoreRadiusAt, WATER_LEVEL } from './terrain';
 import { worldConfig } from './worldConfig';
-import { loadZone, MVP_ZONE_ID } from './zone';
+import { loadZone, DEFAULT_ZONE_ID } from './zone';
+import { lakeWorldOf } from './testing/zones';
 
-const { world } = loadZone(MVP_ZONE_ID);
+const world = lakeWorldOf();
 
 // Sizes of the published assets (apps/web-game/public/assets/index.json).
 const sources: PropSource[] = [
@@ -118,7 +119,7 @@ describe('placeTrees', () => {
 });
 
 describe('placeReeds', () => {
-  const { reedArcs } = loadZone(MVP_ZONE_ID);
+  const { reedArcs } = loadZone(DEFAULT_ZONE_ID);
   const reeds = placeReeds(world, reedArcs, worldConfig.seed);
   const angleOf = (reed: { x: number; z: number }) => lakeAngleDeg(world, reed.x, reed.z);
   /** Metres along the shoreline from the arc's start to the reed. */

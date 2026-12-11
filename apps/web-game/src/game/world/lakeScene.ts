@@ -15,11 +15,13 @@ import { Mesh } from '@babylonjs/core/Meshes/mesh';
 import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import type { DefaultRenderingPipeline } from '@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/defaultRenderingPipeline';
 import { Scene } from '@babylonjs/core/scene';
-import type { LakeWorld } from '@ufj/game-data/movement';
+import { isLakeWorld, worldBounds } from '@ufj/game-data/geometry';
+import type { ChannelWorld, ZoneWorld } from '@ufj/game-data/movement';
+import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
 import { QUALITY_PRESETS, type QualityLevel } from '../quality';
 import { placeReeds, placeTrees } from './placement';
 import { loadProps, type PropSet } from './props';
-import { buildTerrainGeometry, WATER_LEVEL } from './terrain';
+import { buildChannelTerrainGeometry, buildTerrainGeometry, WATER_LEVEL } from './terrain';
 import { buildVegetation, TREE_VARIANTS, type Vegetation } from './vegetation';
 import type { RainParticles } from './rain/rainParticles';
 import { RainRipplesPlugin } from './rain/rainRipples';
@@ -47,6 +49,10 @@ const HORIZON = new Color3(0.5, 0.6, 0.68);
  * The lake as the player sees it: terrain, water, sky, light, trees, reeds and props,
  * all derived from the zone's `world` in game-data. Presentation only.
  *
+ * A channel zone (Phase 6 river infrastructure) is drawn as a graybox: its own terrain
+ * (terrain.ts), a water rectangle over the channel, a grey box per solid, the same sky and
+ * light, and no trees, reeds or props (their placement only knows a lake).
+ *
  * Geometry that needs no download is built in the constructor and is drawn at once.
  * The sky is procedural (SkyDome) and so is its light (SkyLighting): sun or moon by the
  * time of day the server announced, and image-based light from a probe of that sky,
@@ -67,7 +73,7 @@ const HORIZON = new Color3(0.5, 0.6, 0.68);
  */
 export class LakeScene {
   private readonly scene: Scene;
-  private readonly world: LakeWorld;
+  private readonly world: ZoneWorld;
   /** Called whenever the status changes. */
   onStatus: ((status: WorldStatus) => void) | null = null;
 
@@ -79,7 +85,10 @@ export class LakeScene {
   private readonly terrain: Mesh;
   private readonly water: Mesh;
   private readonly waterMaterial: PBRMaterial;
-  private readonly vegetation: Vegetation;
+  /** Null in a channel: trees and reeds are placed around a lake only. */
+  private readonly vegetation: Vegetation | null;
+  /** Grey boxes of a channel's solids; empty for a lake. */
+  private readonly solids: Mesh[] = [];
   /** Where every reed clump stands, in drawing order. For diagnostics. */
   readonly reedPlacements: readonly { x: number; z: number }[];
   private readonly characterCasters: AbstractMesh[] = [];
@@ -114,7 +123,7 @@ export class LakeScene {
   /**
    * @param reedArcs where the zone's data says reed beds are; they are drawn there and nowhere else
    */
-  constructor(scene: Scene, world: LakeWorld, level: QualityLevel, reedArcs: readonly { fromDeg: number; toDeg: number }[] = []) {
+  constructor(scene: Scene, world: ZoneWorld, level: QualityLevel, reedArcs: readonly { fromDeg: number; toDeg: number }[] = []) {
     this.scene = scene;
     this.world = world;
     this.level = level;
@@ -158,10 +167,16 @@ export class LakeScene {
     // Drawn noon, clear, until the server says otherwise.
     this.sky.update(0);
 
-    const trees = placeTrees(world, TREE_VARIANTS, worldConfig.seed + 1);
-    const reeds = placeReeds(world, reedArcs, worldConfig.seed + 2);
-    this.reedPlacements = reeds;
-    this.vegetation = buildVegetation(scene, trees, reeds);
+    if (isLakeWorld(world)) {
+      const trees = placeTrees(world, TREE_VARIANTS, worldConfig.seed + 1);
+      const reeds = placeReeds(world, reedArcs, worldConfig.seed + 2);
+      this.reedPlacements = reeds;
+      this.vegetation = buildVegetation(scene, trees, reeds);
+    } else {
+      this.reedPlacements = [];
+      this.vegetation = null;
+      this.buildSolids(world);
+    }
 
     this.applyQuality();
   }
@@ -196,6 +211,7 @@ export class LakeScene {
 
   /** How many of the placed reed clumps the current quality preset draws. For diagnostics. */
   get reedsDrawn(): number {
+    if (this.reedPlacements.length === 0) return 0;
     return Math.max(1, Math.round(this.reedPlacements.length * QUALITY_PRESETS[this.level].vegetationShare));
   }
 
@@ -398,6 +414,11 @@ export class LakeScene {
     this.shadows = null;
     this.ripples?.dispose();
     this.ripples = null;
+    for (const solid of this.solids) {
+      solid.material?.dispose();
+      solid.dispose();
+    }
+    this.solids.length = 0;
     this.dropRainParticles();
     this.sky.dispose();
     this.dome.dispose();
@@ -421,7 +442,7 @@ export class LakeScene {
   }
 
   private buildTerrain(): Mesh {
-    const geometry = buildTerrainGeometry(this.world, TERRAIN_SEGMENTS);
+    const geometry = isLakeWorld(this.world) ? buildTerrainGeometry(this.world, TERRAIN_SEGMENTS) : buildChannelTerrainGeometry(this.world);
     const normals = new Float32Array(geometry.positions.length);
     VertexData.ComputeNormals(geometry.positions, geometry.indices, normals);
     const data = new VertexData();
@@ -447,11 +468,19 @@ export class LakeScene {
   }
 
   private buildWater(): Mesh {
-    const { centerX, centerZ, radiusX, radiusZ } = this.world.lake;
-    // The shoreline lip is above the water level, so a rectangle around the lake is enough:
-    // everything outside the lake is hidden under the terrain.
-    const water = CreateGround('water', { width: (radiusX + 2) * 2, height: (radiusZ + 2) * 2, subdivisions: 1 }, this.scene);
-    water.position.set(centerX, WATER_LEVEL, centerZ);
+    let water: Mesh;
+    if (isLakeWorld(this.world)) {
+      const { centerX, centerZ, radiusX, radiusZ } = this.world.lake;
+      // The shoreline lip is above the water level, so a rectangle around the lake is enough:
+      // everything outside the lake is hidden under the terrain.
+      water = CreateGround('water', { width: (radiusX + 2) * 2, height: (radiusZ + 2) * 2, subdivisions: 1 }, this.scene);
+      water.position.set(centerX, WATER_LEVEL, centerZ);
+    } else {
+      // The channel's rectangle and 2 m around it; the banks and the hills at the ends are above the water.
+      const { minX, minZ, sizeX, sizeZ } = worldBounds(this.world);
+      water = CreateGround('water', { width: sizeX + 4, height: sizeZ + 4, subdivisions: 1 }, this.scene);
+      water.position.set(minX + sizeX / 2, WATER_LEVEL, minZ + sizeZ / 2);
+    }
     water.isPickable = false;
     water.freezeWorldMatrix();
     // Dark, smooth and opaque: the water is murky by design, fish are not visible from above.
@@ -470,7 +499,7 @@ export class LakeScene {
     const deviceRatio = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
     engine.setHardwareScalingLevel(1 / Math.min(deviceRatio, preset.maxDeviceRatio));
 
-    this.vegetation.setShare(preset.vegetationShare);
+    this.vegetation?.setShare(preset.vegetationShare);
     this.applyRipples(preset.waterNormalSize, preset.waterAnisotropy);
     this.applyShadows(preset.shadows, preset.shadowMapSize);
     this.applyPostProcessing();
@@ -516,7 +545,8 @@ export class LakeScene {
     shadows.bias = 0.002;
     shadows.normalBias = 0.02;
     shadows.darkness = 0.1;
-    for (const mesh of this.vegetation.shadowCasters) shadows.addShadowCaster(mesh);
+    for (const mesh of this.vegetation?.shadowCasters ?? []) shadows.addShadowCaster(mesh);
+    for (const mesh of this.solids) shadows.addShadowCaster(mesh);
     for (const mesh of this.characterCasters) shadows.addShadowCaster(mesh);
     for (const mesh of this.props?.meshes ?? []) shadows.addShadowCaster(mesh);
     this.shadows = shadows;
@@ -550,14 +580,46 @@ export class LakeScene {
     );
   }
 
+  /**
+   * A grey box per solid of a channel (a groyne): from the bed to `solidTopM` above the water,
+   * over the solid's closed rectangle in (s, n). It is where a cast is refused, so it is drawn
+   * exactly there. Released in dispose().
+   */
+  private buildSolids(world: ChannelWorld): void {
+    const { originX, originZ } = world.channel;
+    const top = WATER_LEVEL + worldConfig.channel.solidTopM;
+    const bottom = WATER_LEVEL - worldConfig.channel.depthM - 0.2;
+    for (const solid of world.solids ?? []) {
+      const [s0, s1] = solid.rect.sM;
+      const [n0, n1] = solid.rect.nM;
+      const box = CreateBox(`solid-${solid.id}`, { width: s1 - s0, height: top - bottom, depth: n1 - n0 }, this.scene);
+      box.position.set(originX + (s0 + s1) / 2, (top + bottom) / 2, originZ + (n0 + n1) / 2);
+      const material = new PBRMaterial(`solid-${solid.id}`, this.scene);
+      material.albedoColor = new Color3(0.42, 0.42, 0.4);
+      material.metallic = 0;
+      material.roughness = 0.95;
+      box.material = material;
+      box.receiveShadows = true;
+      box.isPickable = false;
+      box.freezeWorldMatrix();
+      this.solids.push(box);
+    }
+  }
+
   private reloadProps(): void {
+    if (!isLakeWorld(this.world)) {
+      // Props are placed around a lake only (placement.ts); a channel has none to wait for.
+      this.propsSettled = true;
+      return;
+    }
+    const world = this.world;
     const request = ++this.propsRequest;
     const cancelled = () => this.disposed || request !== this.propsRequest;
     this.propsSettled = false;
     const settled = () => {
       if (request === this.propsRequest) this.propsSettled = true;
     };
-    loadProps(this.scene, this.world, QUALITY_PRESETS[this.level].propLod, cancelled).then(
+    loadProps(this.scene, world, QUALITY_PRESETS[this.level].propLod, cancelled).then(
       (set) => {
         settled();
         if (!set) return;

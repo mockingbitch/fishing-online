@@ -1,26 +1,34 @@
 import { stepMovement, type MoveInput, type MoveState } from '@ufj/game-data/movement';
 import { describe, expect, it } from 'vitest';
-import { loadZone, MVP_ZONE_ID } from '../world/zone';
+import { inWater, isLakeWorld, isWalkable } from '@ufj/game-data/geometry';
+import { loadZone, DEFAULT_ZONE_ID, type ZoneDef } from '../world/zone';
+import { flatChannelZone } from '../world/testing/zones';
 import { CorrectionSmoother, MovementPredictor } from './prediction';
 
-const zone = loadZone(MVP_ZONE_ID);
 const DT = 1 / 30;
-const start: MoveState = { x: 0, z: 0, yaw: 0, moving: false, running: false };
 const walk: MoveInput = { dirX: 1, dirZ: 0, run: false, yaw: 0 };
 const idle: MoveInput = { dirX: 0, dirZ: 0, run: false, yaw: 0 };
 
-/** The authoritative side: applies inputs one by one. */
-function serverAfter(inputs: MoveInput[], from: MoveState = start): MoveState {
-  return inputs.reduce((state, input) => stepMovement(state, input, zone, DT), from);
-}
+// The same rules on both kinds of world (docs/design/phase-6-river-step0.md section 5): the lake
+// as shipped, and the flat channel of the flat-channel fixture. The lake starts where it always did;
+// the channel on the bank, ten metres from the water.
+const channel = await flatChannelZone();
+const WORLDS: Array<{ name: string; zone: ZoneDef; start: MoveState }> = [
+  { name: 'lake', zone: loadZone(DEFAULT_ZONE_ID), start: { x: 0, z: 0, yaw: 0, moving: false, running: false } },
+  { name: 'channel', zone: channel, start: { x: channel.world.channel.originX + 100, z: channel.world.channel.originZ - 10, yaw: 0, moving: false, running: false } },
+];
 
-describe('MovementPredictor', () => {
+describe.each(WORLDS)('MovementPredictor ($name)', ({ name, zone, start }) => {
+  /** The authoritative side: applies inputs one by one. */
+  function serverAfter(inputs: MoveInput[], from: MoveState = start): MoveState {
+    return inputs.reduce((state, input) => stepMovement(state, input, zone, DT), from);
+  }
   it('applies an input immediately and numbers inputs from 1', () => {
     const predictor = new MovementPredictor(zone, DT, 10, start);
     expect(predictor.applyInput(walk)).toBe(1);
     expect(predictor.applyInput(walk)).toBe(2);
-    expect(predictor.current.x).toBeCloseTo(2 * zone.movement.walkSpeedMs * DT, 12);
-    expect(predictor.previous.x).toBeCloseTo(zone.movement.walkSpeedMs * DT, 12);
+    expect(predictor.current.x - start.x).toBeCloseTo(2 * zone.movement.walkSpeedMs * DT, 12);
+    expect(predictor.previous.x - start.x).toBeCloseTo(zone.movement.walkSpeedMs * DT, 12);
     expect(predictor.pendingCount).toBe(2);
   });
 
@@ -109,11 +117,46 @@ describe('MovementPredictor', () => {
     const spawn = zone.world.spawnPoints[0]!;
     const predictor = new MovementPredictor(zone, DT, 600, { ...start, x: spawn.x, z: spawn.z });
     const intoLake: MoveInput = { dirX: 0, dirZ: 1, run: true, yaw: 0 };
-    for (let i = 0; i < 300; i++) predictor.applyInput(intoLake);
+    const inputs: MoveInput[] = [];
+    for (let i = 0; i < 300; i++) {
+      predictor.applyInput(intoLake);
+      inputs.push(intoLake);
+    }
     const { x, z } = predictor.current;
-    const { centerX, centerZ, radiusX, radiusZ } = zone.world.lake;
-    expect(((x - centerX) / radiusX) ** 2 + ((z - centerZ) / radiusZ) ** 2).toBeGreaterThanOrEqual(1);
-    expect(z).toBeGreaterThan(spawn.z + 3);
+    expect(isWalkable(zone.world, x, z)).toBe(true);
+    expect(inWater(zone.world, x, z)).toBe(false);
+    expect(predictor.current).toEqual(serverAfter(inputs, { ...start, x: spawn.x, z: spawn.z }));
+    if (isLakeWorld(zone.world)) {
+      const { centerX, centerZ, radiusX, radiusZ } = zone.world.lake;
+      expect(((x - centerX) / radiusX) ** 2 + ((z - centerZ) / radiusZ) ** 2).toBeGreaterThanOrEqual(1);
+      expect(z).toBeGreaterThan(spawn.z + 3);
+    } else {
+      // The fixture's spawn points stand 1.5 m from the near edge of the walkable band (walkNM[1]).
+      const n = z - zone.world.channel.originZ;
+      expect(n).toBeLessThanOrEqual(zone.world.walkNM[1]);
+      expect(n).toBeGreaterThan(zone.world.walkNM[1] - 0.2);
+    }
+  });
+
+  it.runIf(name === 'channel')('stops at both ends of the reach like the reference rule', () => {
+    if (isLakeWorld(zone.world)) return;
+    const { originX, lengthM } = zone.world.channel;
+    for (const dirX of [-1, 1]) {
+      const predictor = new MovementPredictor(zone, DT, 4000, start);
+      const along: MoveInput = { dirX, dirZ: 0, run: true, yaw: 0 };
+      const inputs: MoveInput[] = [];
+      for (let i = 0; i < 2000; i++) {
+        predictor.applyInput(along);
+        inputs.push(along);
+      }
+      const { x, z } = predictor.current;
+      expect(isWalkable(zone.world, x, z)).toBe(true);
+      expect(predictor.current).toEqual(serverAfter(inputs));
+      const s = x - originX;
+      // 2000 run steps cover far more than the reach: the player ends at its end.
+      if (dirX < 0) expect(s).toBeLessThan(0.2);
+      else expect(s).toBeGreaterThan(lengthM - 0.2);
+    }
   });
 
   it('rebases onto a confirmed state: pending inputs are abandoned and the difference is reported', () => {

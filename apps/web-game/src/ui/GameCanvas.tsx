@@ -17,6 +17,8 @@ export interface HudRefs {
 
 interface GameCanvasProps {
   hud: HudRefs;
+  /** The zone to open (zones.json id). Fixed for the life of the page: another zone is another page load. */
+  zoneId: string;
   quality: QualityLevel;
   muted: boolean;
   /** Replaces the WebSocket to /ws. Only the development fake server uses it. */
@@ -36,7 +38,7 @@ type GameError = { phase: 'start' | 'run'; message: string };
  * it never takes part in a frame. The game creates and removes its own canvas, so
  * StrictMode's mount -> unmount -> mount leaves exactly one engine and one context.
  */
-export function GameCanvas({ hud, quality, muted, transport, onGame, authCheck = null, onLoggedOut }: GameCanvasProps) {
+export function GameCanvas({ hud, zoneId, quality, muted, transport, onGame, authCheck = null, onLoggedOut }: GameCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<GameHandle | null>(null);
   // The game starts with the quality current at mount; later changes are applied below without a restart.
@@ -50,6 +52,7 @@ export function GameCanvas({ hud, quality, muted, transport, onGame, authCheck =
     let mounted = true;
     try {
       const game = startGame(host, {
+        zoneId,
         fpsTarget: hud.fps.current,
         debugTargets: {
           position: hud.position.current,
@@ -79,7 +82,7 @@ export function GameCanvas({ hud, quality, muted, transport, onGame, authCheck =
       // eslint-disable-next-line react-hooks/set-state-in-effect -- one-off failure report, not per-frame state
       setError({ phase: 'start', message: cause instanceof Error ? cause.message : String(cause) });
     }
-  }, [hud, onGame, transport, authCheck, onLoggedOut]);
+  }, [hud, zoneId, onGame, transport, authCheck, onLoggedOut]);
 
   useEffect(() => {
     initialQuality.current = quality;

@@ -7,12 +7,12 @@ import { SimNetwork } from '../../net/testing/simNetwork';
 import { engineConfig } from '../engine/config';
 import { GameLoop } from '../engine/GameLoop';
 import { createRng } from '../world/rng';
-import { loadZone, MVP_ZONE_ID } from '../world/zone';
+import { loadZone, DEFAULT_ZONE_ID } from '../world/zone';
 import { noKeys } from './inputMapping';
 import { playerConfig } from './playerConfig';
 import { PlayerSimulation } from './playerSimulation';
 
-const zone = loadZone(MVP_ZONE_ID);
+const zone = loadZone(DEFAULT_ZONE_ID);
 const STEP_MS = engineConfig.fixedStepSeconds * 1000;
 
 /**

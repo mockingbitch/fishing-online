@@ -42,7 +42,8 @@ import { NOON_FRAC, PERIODS } from './world/sky/skyLighting';
 import { SkyClock } from './world/sky/skyClock';
 import { periodAt, weatherMix, type WeatherId, type WeatherMix } from './world/sky/worldTime';
 import { groundHeight, WATER_LEVEL } from './world/terrain';
-import { loadZone, MVP_ZONE_ID } from './world/zone';
+import { DEFAULT_ZONE_ID, loadZone } from './world/zone';
+import { isLakeWorld } from '@ufj/game-data/geometry';
 import { FishingPhase } from '@ufj/game-protocol';
 
 /** Height of the mannequin, for the diagnostics rectangle only. */
@@ -238,6 +239,13 @@ export interface GameHandle {
   readonly notices: NoticeBoard;
   /** Moves when the local player lands a fish or gets new CatchNews, so the journal can fetch again. */
   readonly journalChanges: Readable<number>;
+  /** The zone this game opened (game-data id); the server's Welcome must name the same one. */
+  readonly zoneId: string;
+  /**
+   * Leaves the session for good (LeaveSession, then the socket closes) and stops reconnecting,
+   * before the page goes to another zone. The scene keeps drawing until dispose().
+   */
+  leaveSession(): void;
   /** Lines only the local player sees: new personal best, journal stamps. Changes on events only. */
   readonly personalNotices: Readable<readonly PersonalNotice[]>;
   setQuality(level: QualityLevel): void;
@@ -248,6 +256,8 @@ export interface GameHandle {
 }
 
 export interface GameOptions {
+  /** The zone to open (zones.json id); DEFAULT_ZONE_ID when absent. */
+  zoneId?: string;
   /** DOM node that receives the FPS number, written directly every refresh window. */
   fpsTarget?: TextTarget | null;
   /** DOM nodes of the movement debug readout. */
@@ -326,7 +336,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
     });
     cleanup.push(() => engine.dispose());
 
-    const zone = loadZone(MVP_ZONE_ID);
+    const zone = loadZone(options.zoneId ?? DEFAULT_ZONE_ID);
     const heightAt = (x: number, z: number) => groundHeight(zone.world, x, z);
     const surfaceAt = (x: number, z: number) => Math.max(heightAt(x, z), WATER_LEVEL);
 
@@ -595,6 +605,8 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
       },
       notices: remotes.activity,
       journalChanges,
+      zoneId: zone.id,
+      leaveSession: () => stopNetworking(),
       personalNotices: personalNews,
       world,
       controlsUsed,
@@ -683,7 +695,9 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
         },
         reeds: () => {
           const placed = lake.reedPlacements;
-          const arcOf = (reed: { x: number; z: number }) => zone.reedArcs.find((arc) => arcContains(arc, lakeAngleDeg(zone.world, reed.x, reed.z))) ?? null;
+          const lakeWorld = isLakeWorld(zone.world) ? zone.world : null;
+          // A channel has no reed arcs and no reeds.
+          const arcOf = (reed: { x: number; z: number }) => (lakeWorld ? (zone.reedArcs.find((arc) => arcContains(arc, lakeAngleDeg(lakeWorld, reed.x, reed.z))) ?? null) : null);
           const at = view.position;
           let nearest: { x: number; z: number; distanceM: number; arcId: string | null } | null = null;
           for (const reed of placed) {

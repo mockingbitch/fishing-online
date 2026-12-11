@@ -37,8 +37,8 @@ export function ConnectionBanner({ net }: { net: GameNet | null }) {
   if (reconnect.kind === 'elsewhere') {
     return (
       <div className="connection-banner" role="status" data-testid="connection-banner" data-state="elsewhere">
-        <strong>You are playing in another tab or on another device.</strong>
-        <span>Only one place at the lake per account. Play here to move your seat to this tab.</span>
+        <strong>You are playing in another tab, on another device or at another fishing spot.</strong>
+        <span>Only one place per account. Play here to move your seat to this tab.</span>
         <button type="button" data-testid="play-here" onClick={net.playHere}>
           Play here
         </button>
@@ -53,7 +53,7 @@ export function ConnectionBanner({ net }: { net: GameNet | null }) {
         <span>
           {reconnect.kind === 'paused'
             ? 'Waiting for this tab to be shown again.'
-            : 'Your place at the lake is held for a little while; a fight in progress waits for you.'}
+            : 'Your place at this fishing spot is held for a little while; a fight in progress waits for you.'}
         </span>
         {view.state.kind === 'disconnected' && view.state.detail !== '' && <small>{view.state.detail}</small>}
       </div>

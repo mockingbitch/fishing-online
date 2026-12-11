@@ -1,4 +1,5 @@
-import type { LakeWorld } from '@ufj/game-data/movement';
+import type { ChannelWorld, LakeWorld, ZoneWorld } from '@ufj/game-data/movement';
+import { isLakeWorld } from '@ufj/game-data/geometry';
 import { valueNoise } from './rng';
 import { worldConfig } from './worldConfig';
 
@@ -62,7 +63,11 @@ const scratch: ShorePosition = { fromShore: 0, bandWidth: 0 };
  * the water at the shoreline, a beach that rises and flattens across the walkable band,
  * then low hills beyond the band.
  */
-export function groundHeight(world: LakeWorld, x: number, z: number): number {
+export function groundHeight(world: ZoneWorld, x: number, z: number): number {
+  return isLakeWorld(world) ? lakeGroundHeight(world, x, z) : channelGroundHeight(world, x, z);
+}
+
+function lakeGroundHeight(world: LakeWorld, x: number, z: number): number {
   const t = worldConfig.terrain;
   const { fromShore: d, bandWidth } = shorePosition(world, x, z, scratch);
 
@@ -189,6 +194,129 @@ export function buildTerrainGeometry(world: LakeWorld, segments: number): Terrai
       indices[n++] = b;
       indices[n++] = c;
       indices[n++] = d;
+    }
+  }
+  return { positions, uvs, colors, indices };
+}
+
+/** max(a - x, 0, x - b): how far x lies outside [a, b]. */
+function outside(x: number, a: number, b: number): number {
+  return Math.max(a - x, 0, x - b);
+}
+
+/**
+ * Terrain height of a channel (graybox, docs/design/phase-6-river-step0.md section 5).
+ * In (s, n) of the channel: the bed under the water rectangle drops from the lip at its
+ * edges to `depthM`; outside it the bank rises from the lip by `bankRiseM` over a smoothstep
+ * edge and is flat after that; beyond the area a player can see into (the walkable band, the
+ * water and a strip of far bank) hills rise and close the two ends of the reach. No noise:
+ * the bank is flat by design until the river has its own look.
+ */
+function channelGroundHeight(world: ChannelWorld, x: number, z: number): number {
+  const c = worldConfig.channel;
+  const lip = worldConfig.terrain.shoreLipM;
+  const { lengthM: L, widthM: W } = world.channel;
+  const s = x - world.channel.originX;
+  const n = z - world.channel.originZ;
+  const ds = outside(s, 0, L);
+  const dn = outside(n, 0, W);
+  if (ds === 0 && dn === 0) {
+    const inside = Math.min(s, L - s, n, W - n);
+    return lip - (c.depthM + lip) * smoothstep(0, c.bedSlopeM, inside);
+  }
+  const fromWater = Math.sqrt(ds * ds + dn * dn);
+  const ps = outside(s, 0, L);
+  const pn = outside(n, world.walkNM[0], W + c.farBankFlatM);
+  const beyond = Math.sqrt(ps * ps + pn * pn);
+  return lip + c.bankRiseM * smoothstep(0, c.bankEdgeM, fromWater) + c.hillHeightM * smoothstep(0, c.hillLengthM, beyond);
+}
+
+/**
+ * Grid lines along one axis: every `step` metres across [from, to], every `outerStep` outside
+ * [inFrom, inTo], and every `edgeStep` within `edgeHalfM` of each edge, sorted and without duplicates.
+ */
+export function channelAxisLines(from: number, to: number, inFrom: number, inTo: number, edges: readonly number[]): number[] {
+  const m = worldConfig.channel.mesh;
+  const lines: number[] = [from, to];
+  const fill = (a: number, b: number, step: number) => {
+    const count = Math.max(1, Math.ceil((b - a) / step));
+    for (let i = 0; i <= count; i++) lines.push(a + ((b - a) * i) / count);
+  };
+  fill(from, inFrom, m.outerStepM);
+  fill(inFrom, inTo, m.stepM);
+  fill(inTo, to, m.outerStepM);
+  for (const edge of edges) fill(Math.max(from, edge - m.edgeHalfM), Math.min(to, edge + m.edgeHalfM), m.edgeStepM);
+  lines.sort((a, b) => a - b);
+  const out: number[] = [];
+  for (const line of lines) if (out.length === 0 || line - (out[out.length - 1] ?? 0) > 1e-6) out.push(line);
+  return out;
+}
+
+/**
+ * Terrain of a channel as a rectilinear grid (x along the flow, z across it), dense at the
+ * water's edges and at the ends, so the mesh matches groundHeight() closely where it matters.
+ */
+export function buildChannelTerrainGeometry(world: ChannelWorld): TerrainGeometry {
+  const c = worldConfig.channel;
+  const { originX, originZ, lengthM: L, widthM: W } = world.channel;
+  const [n0, n1] = world.walkNM;
+  const xs = channelAxisLines(originX - c.skirtM, originX + L + c.skirtM, originX, originX + L, [originX, originX + L]);
+  const zs = channelAxisLines(originZ + n0 - c.skirtM, originZ + W + c.farBankFlatM + c.skirtM, originZ + n0, originZ + W + c.farBankFlatM, [originZ, originZ + W, originZ + n1]);
+  const nx = xs.length;
+  const nz = zs.length;
+  const positions = new Float32Array(nx * nz * 3);
+  const uvs = new Float32Array(nx * nz * 2);
+  const colors = new Float32Array(nx * nz * 4);
+  const tile = worldConfig.terrain.textureTileM;
+  for (let j = 0; j < nz; j++) {
+    const z = zs[j] ?? 0;
+    const n = z - originZ;
+    for (let i = 0; i < nx; i++) {
+      const x = xs[i] ?? 0;
+      const s = x - originX;
+      const index = j * nx + i;
+      positions[index * 3] = x;
+      positions[index * 3 + 1] = groundHeight(world, x, z);
+      positions[index * 3 + 2] = z;
+      uvs[index * 2] = x / tile;
+      uvs[index * 2 + 1] = z / tile;
+      let other: readonly [number, number, number] = BAND_TINT;
+      let mix = 0;
+      const wet = Math.min(s, L - s, n, W - n);
+      if (wet > 0) {
+        other = WET_TINT;
+        mix = smoothstep(0, 0.5, wet);
+      } else {
+        const ws = outside(s, 0, L);
+        const wn = outside(n, n0, n1);
+        const offWalk = Math.sqrt(ws * ws + wn * wn);
+        if (offWalk > 0) {
+          other = BEYOND_TINT;
+          mix = smoothstep(0, 1.5, offWalk);
+        }
+      }
+      for (let k = 0; k < 3; k++) {
+        const base = BAND_TINT[k] ?? 1;
+        colors[index * 4 + k] = base + ((other[k] ?? 1) - base) * mix;
+      }
+      colors[index * 4 + 3] = 1;
+    }
+  }
+  const indices = new Uint32Array((nx - 1) * (nz - 1) * 6);
+  let k = 0;
+  for (let j = 0; j < nz - 1; j++) {
+    for (let i = 0; i < nx - 1; i++) {
+      // Same winding as the lake's grid: (origin, +x, +z) faces up for Babylon.
+      const a = j * nx + i;
+      const b = (j + 1) * nx + i; // +z
+      const cc = j * nx + i + 1; // +x
+      const d = (j + 1) * nx + i + 1;
+      indices[k++] = a;
+      indices[k++] = cc;
+      indices[k++] = b;
+      indices[k++] = b;
+      indices[k++] = cc;
+      indices[k++] = d;
     }
   }
   return { positions, uvs, colors, indices };

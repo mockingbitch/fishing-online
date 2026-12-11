@@ -158,7 +158,7 @@ const CLOSE_CODES: Record<number, { reason: DisconnectReason; detail: string }> 
   1007: { reason: 'refused-by-server', detail: 'the server could not read a message from this client' },
   1008: { reason: 'refused-by-server', detail: 'this client sent messages too fast' },
   1009: { reason: 'refused-by-server', detail: 'this client sent a message that is too large' },
-  4004: { reason: 'replaced', detail: 'this account joined the lake from another tab or device' },
+  4004: { reason: 'replaced', detail: 'this account joined from another tab, device or fishing spot' },
   4005: { reason: 'logged-out', detail: 'this account logged out' },
   4006: { reason: 'seat-released', detail: 'the seat was given up after the player was away for too long' },
   4000: { reason: 'connect-failed', detail: 'the server closed the connection without saying why it refused the join' },

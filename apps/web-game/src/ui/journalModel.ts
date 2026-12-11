@@ -2,7 +2,7 @@ import progressionFile from '@ufj/game-data/progression';
 import zonesFile from '@ufj/game-data/zones';
 import { speciesName } from '../game/fishing/gear';
 import { stamp, weightClass, weightClassList, type StampInfo, type WeightClassInfo } from '../game/journal/progression';
-import { MVP_ZONE_ID } from '../game/world/zone';
+import { DEFAULT_ZONE_ID } from '../game/world/zone';
 import type { JournalView } from '../net/auth';
 
 /** A species' hint for the journal, from the zone's journalHints in game-data. */
@@ -39,7 +39,7 @@ export interface JournalModel {
 }
 
 /** The hints of a zone, in the zone's species order. */
-export function zoneHints(zoneId: string = MVP_ZONE_ID): JournalHint[] {
+export function zoneHints(zoneId: string = DEFAULT_ZONE_ID): JournalHint[] {
   const zone = zonesFile.zones.find((z) => z.id === zoneId);
   if (!zone) return [];
   const hints = zone.journalHints as Record<string, { hintEn: string; region: string; periodHintVi?: string } | undefined>;
@@ -57,7 +57,7 @@ export function zoneHints(zoneId: string = MVP_ZONE_ID): JournalHint[] {
  * A stamp naming a species that does not live there (the snakehead's, while it reaches the lake only
  * through a fixture) is left out. An unknown zone has no stamps.
  */
-export function zoneStamps(zoneId: string = MVP_ZONE_ID): StampInfo[] {
+export function zoneStamps(zoneId: string = DEFAULT_ZONE_ID): StampInfo[] {
   const zone = zonesFile.zones.find((z) => z.id === zoneId);
   if (!zone) return [];
   const here = new Set<string>(zone.species);

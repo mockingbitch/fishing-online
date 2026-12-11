@@ -1,11 +1,13 @@
 import { isWalkable } from '@ufj/game-data/validate';
 import { describe, expect, it } from 'vitest';
 import { createRng } from './rng';
-import { buildTerrainGeometry, groundHeight, shorePosition, shoreRadiusAt, terrainRingOffsets, WATER_LEVEL } from './terrain';
+import { buildChannelTerrainGeometry, buildTerrainGeometry, groundHeight, shorePosition, shoreRadiusAt, terrainRingOffsets, WATER_LEVEL } from './terrain';
 import { worldConfig } from './worldConfig';
-import { loadZone, MVP_ZONE_ID } from './zone';
+import { flatChannelZone, lakeWorldOf } from './testing/zones';
+import { inWater } from '@ufj/game-data/geometry';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 
-const { world } = loadZone(MVP_ZONE_ID);
+const world = lakeWorldOf();
 const { centerX, centerZ, radiusX, radiusZ } = world.lake;
 
 /** Point `fromShore` metres from the shoreline along the ray at `angle`. */
@@ -161,6 +163,86 @@ describe('buildTerrainGeometry', () => {
           const mz = (p.z + q.z) / 2;
           worst = Math.max(worst, Math.abs((p.y + q.y) / 2 - groundHeight(world, mx, mz)));
         }
+      }
+    }
+    expect(worst).toBeLessThan(0.03);
+  });
+});
+
+describe('channel terrain (flat-channel fixture)', async () => {
+  const { world } = await flatChannelZone();
+  const { originX, originZ, lengthM, widthM } = world.channel;
+  const [n0, n1] = world.walkNM;
+  const at = (s: number, n: number) => groundHeight(world, originX + s, originZ + n);
+
+  it('keeps the whole walkable band above the water and every water point that is not near an edge below it', () => {
+    const rng = createRng(7);
+    for (let i = 0; i < 4000; i++) {
+      const s = rng() * lengthM;
+      const n = n0 + rng() * (n1 - n0);
+      expect(isWalkable(world, originX + s, originZ + n)).toBe(true);
+      expect(at(s, n)).toBeGreaterThan(WATER_LEVEL + worldConfig.terrain.shoreLipM - 1e-9);
+    }
+    for (let i = 0; i < 4000; i++) {
+      const s = 0.6 + rng() * (lengthM - 1.2);
+      const n = 0.6 + rng() * (widthM - 1.2);
+      expect(at(s, n)).toBeLessThan(WATER_LEVEL);
+    }
+    // Full depth in the middle of the channel.
+    expect(at(lengthM / 2, widthM / 2)).toBeCloseTo(-worldConfig.channel.depthM, 6);
+  });
+
+  it('is flat across the bank after its edge, and rises into hills past the ends and behind the band', () => {
+    const c = worldConfig.channel;
+    const bank = worldConfig.terrain.shoreLipM + c.bankRiseM;
+    expect(at(lengthM / 2, -3)).toBeCloseTo(bank, 9);
+    expect(at(lengthM / 2, -10)).toBeCloseTo(bank, 9);
+    expect(at(lengthM / 2, n0)).toBeCloseTo(bank, 9);
+    // The edge of the bank is a smoothstep from the lip up.
+    expect(at(lengthM / 2, -c.bankEdgeM / 2)).toBeCloseTo(worldConfig.terrain.shoreLipM + c.bankRiseM / 2, 9);
+    expect(at(lengthM / 2, n0 - c.hillLengthM)).toBeCloseTo(bank + c.hillHeightM, 9);
+    expect(at(-c.hillLengthM, widthM / 2)).toBeGreaterThan(bank + c.hillHeightM * 0.9);
+    expect(at(lengthM + c.hillLengthM, widthM / 2)).toBeGreaterThan(bank + c.hillHeightM * 0.9);
+    // Just past an end the ground is above the water: the water plane (2 m beyond) hides under it.
+    expect(at(-0.5, widthM / 2)).toBeGreaterThan(WATER_LEVEL);
+    expect(at(lengthM + 0.5, widthM / 2)).toBeGreaterThan(WATER_LEVEL);
+  });
+
+  it('agrees with game-data about the water: wherever inWater holds away from the edges, the ground is under the water', () => {
+    // inWater also excludes the groyne; the terrain does not draw it (the grey box does), so only the open water is checked.
+    const rng = createRng(11);
+    for (let i = 0; i < 2000; i++) {
+      const x = originX - 20 + rng() * (lengthM + 40);
+      const z = originZ + n0 - 5 + rng() * (widthM - n0 + 10);
+      if (groundHeight(world, x, z) >= WATER_LEVEL) {
+        const s = x - originX;
+        const n = z - originZ;
+        const nearEdge = Math.min(Math.abs(s), Math.abs(lengthM - s), Math.abs(n), Math.abs(widthM - n)) < 0.6;
+        expect(inWater(world, x, z) && !nearEdge, `dry ground in the water at s ${s}, n ${n}`).toBe(false);
+      }
+    }
+  });
+
+  it('builds a mesh that faces up, has valid indices, and matches groundHeight within 3 cm between vertices on the band', () => {
+    const geometry = buildChannelTerrainGeometry(world);
+    const vertexCount = geometry.positions.length / 3;
+    expect(vertexCount).toBeLessThan(65000);
+    for (const index of geometry.indices) expect(index).toBeLessThan(vertexCount);
+    const normals = new Float32Array(geometry.positions.length);
+    VertexData.ComputeNormals(geometry.positions, geometry.indices, normals);
+    let down = 0;
+    for (let v = 0; v < vertexCount; v++) if (normals[v * 3 + 1]! <= 0) down++;
+    expect(down).toBe(0);
+    let worst = 0;
+    const { indices, positions } = geometry;
+    for (let t = 0; t < indices.length; t += 3) {
+      for (let e = 0; e < 3; e++) {
+        const a = indices[t + e]! * 3;
+        const b = indices[t + ((e + 1) % 3)]! * 3;
+        const mx = (positions[a]! + positions[b]!) / 2;
+        const mz = (positions[a + 2]! + positions[b + 2]!) / 2;
+        if (!isWalkable(world, mx, mz)) continue;
+        worst = Math.max(worst, Math.abs((positions[a + 1]! + positions[b + 1]!) / 2 - groundHeight(world, mx, mz)));
       }
     }
     expect(worst).toBeLessThan(0.03);

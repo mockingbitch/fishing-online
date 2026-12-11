@@ -88,19 +88,6 @@ type ZoneFishing struct {
 	CastDistanceM [2]float64
 }
 
-// World is the walkable geometry of a zone.
-type World struct {
-	Lake        Lake
-	ShoreBandM  float64
-	SpawnPoints []SpawnPoint
-}
-
-// Lake is an axis-aligned ellipse on the ground plane, in metres.
-type Lake struct {
-	CenterX, CenterZ float64
-	RadiusX, RadiusZ float64
-}
-
 // SpawnPoint is a starting position and facing angle.
 type SpawnPoint struct {
 	X, Z, Yaw float64
@@ -112,39 +99,6 @@ type Movement struct {
 	RunSpeedMs  float64
 }
 
-// Walkable reports whether a player may stand at (x, z): on or outside the
-// shoreline and on or inside the outer edge of the shore band.
-//
-// It mirrors isWalkable in packages/game-data/validate.mjs operation for
-// operation. The float64 conversions around the products are load-bearing:
-// they forbid the compiler from fusing a multiply and an add into one FMA
-// instruction (it does on arm64), which would round differently from the
-// JavaScript reference at the boundary.
-func (w World) Walkable(x, z float64) bool {
-	dx := x - w.Lake.CenterX
-	dz := z - w.Lake.CenterZ
-	sx := dx / w.Lake.RadiusX
-	sz := dz / w.Lake.RadiusZ
-	shore := float64(sx*sx) + float64(sz*sz)
-	ox := dx / (w.Lake.RadiusX + w.ShoreBandM)
-	oz := dz / (w.Lake.RadiusZ + w.ShoreBandM)
-	outer := float64(ox*ox) + float64(oz*oz)
-	return shore >= 1 && outer <= 1
-}
-
-// InWater reports whether (x, z) lies strictly inside the shoreline, which is
-// where a float may land. It is the complement of the first half of Walkable:
-// a point exactly on the shoreline is ground, not water. Non-finite input is
-// not water.
-func (w World) InWater(x, z float64) bool {
-	dx := x - w.Lake.CenterX
-	dz := z - w.Lake.CenterZ
-	sx := dx / w.Lake.RadiusX
-	sz := dz / w.Lake.RadiusZ
-	shore := float64(sx*sx) + float64(sz*sz)
-	return shore < 1
-}
-
 // CheckTickRate verifies that one tick of movement at run speed is tiny
 // compared with the zone's geometry, so that a single step can never land
 // across the water or across the whole shore band. It depends on the tick
@@ -154,6 +108,9 @@ func (z *Zone) CheckTickRate(tickRateHz int) error {
 		return fmt.Errorf("zones.%s: tick rate %d must be >= 1", z.ID, tickRateHz)
 	}
 	step := z.Movement.RunSpeedMs / float64(tickRateHz)
+	if z.World.Lake == nil {
+		return z.checkChannelTickRate(tickRateHz, step)
+	}
 	smallerDiameter := 2 * min(z.World.Lake.RadiusX, z.World.Lake.RadiusZ)
 	if limit := maxStepFraction * z.World.ShoreBandM; step > limit {
 		return fmt.Errorf("zones.%s: one tick at run speed covers %.3f m (runSpeedMs %g at %d Hz), more than %g of shoreBandM (%g m); lower the speed, raise the tick rate or widen the band",
@@ -162,6 +119,22 @@ func (z *Zone) CheckTickRate(tickRateHz int) error {
 	if limit := maxStepFraction * smallerDiameter; step > limit {
 		return fmt.Errorf("zones.%s: one tick at run speed covers %.3f m (runSpeedMs %g at %d Hz), more than %g of the lake's smaller diameter (%g m)",
 			z.ID, step, z.Movement.RunSpeedMs, tickRateHz, maxStepFraction, smallerDiameter)
+	}
+	return nil
+}
+
+// checkChannelTickRate is CheckTickRate for a channel: one tick at run speed
+// must be tiny compared with the walkable band across the channel and with
+// the channel's width, so a step can never end across the water.
+func (z *Zone) checkChannelTickRate(tickRateHz int, step float64) error {
+	band := z.World.WalkNM[1] - z.World.WalkNM[0]
+	if limit := maxStepFraction * band; step > limit {
+		return fmt.Errorf("zones.%s: one tick at run speed covers %.3f m (runSpeedMs %g at %d Hz), more than %g of the walkable band (walkNM, %g m); lower the speed, raise the tick rate or widen the band",
+			z.ID, step, z.Movement.RunSpeedMs, tickRateHz, maxStepFraction, band)
+	}
+	if limit := maxStepFraction * z.World.Channel.WidthM; step > limit {
+		return fmt.Errorf("zones.%s: one tick at run speed covers %.3f m (runSpeedMs %g at %d Hz), more than %g of the channel's width (%g m)",
+			z.ID, step, z.Movement.RunSpeedMs, tickRateHz, maxStepFraction, z.World.Channel.WidthM)
 	}
 	return nil
 }
@@ -404,12 +377,28 @@ type rawWorld struct {
 		RadiusX *float64 `json:"radiusX"`
 		RadiusZ *float64 `json:"radiusZ"`
 	} `json:"lake"`
-	ShoreBandM  *float64 `json:"shoreBandM"`
+	Channel *struct {
+		OriginX *float64 `json:"originX"`
+		OriginZ *float64 `json:"originZ"`
+		LengthM *float64 `json:"lengthM"`
+		WidthM  *float64 `json:"widthM"`
+	} `json:"channel"`
+	ShoreBandM  *float64    `json:"shoreBandM"`
+	WalkNM      *[]*float64 `json:"walkNM"`
+	Solids      *[]rawSolid `json:"solids"`
 	SpawnPoints []struct {
 		X   *float64 `json:"x"`
 		Z   *float64 `json:"z"`
 		Yaw *float64 `json:"yaw"`
 	} `json:"spawnPoints"`
+}
+
+type rawSolid struct {
+	ID   string `json:"id"`
+	Rect *struct {
+		SM *[]*float64 `json:"sM"`
+		NM *[]*float64 `json:"nM"`
+	} `json:"rect"`
 }
 
 type rawMovement struct {
@@ -513,17 +502,7 @@ func buildZone(rz rawZone, where string) (*Zone, []error) {
 		fail(".world: is required")
 		return nil, errs
 	}
-	if rz.World.Lake == nil {
-		fail(".world.lake: is required")
-	} else {
-		zone.World.Lake = Lake{
-			CenterX: number(rz.World.Lake.CenterX, "world.lake.centerX"),
-			CenterZ: number(rz.World.Lake.CenterZ, "world.lake.centerZ"),
-			RadiusX: positive(rz.World.Lake.RadiusX, "world.lake.radiusX"),
-			RadiusZ: positive(rz.World.Lake.RadiusZ, "world.lake.radiusZ"),
-		}
-	}
-	zone.World.ShoreBandM = positive(rz.World.ShoreBandM, "world.shoreBandM")
+	buildWorld(rz.World, &zone.World, fail, positive, number)
 	geometryOK := len(errs) == 0
 
 	if rz.Features != nil || rz.Habitats != nil {

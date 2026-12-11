@@ -3,12 +3,12 @@ import { GameClient } from '../../net/gameClient';
 import { FakeServer } from '../../net/testing/fakeServer';
 import { SimNetwork } from '../../net/testing/simNetwork';
 import { sessionTiming } from '../../net/sessionTiming';
-import { loadZone, MVP_ZONE_ID } from '../world/zone';
+import { loadZone, DEFAULT_ZONE_ID } from '../world/zone';
 import { RemoteActivity } from './remoteActivity';
 import { nameplateAlpha, remoteConfig } from './remoteConfig';
 import { createRemotePose } from './snapshotBuffer';
 
-const zone = loadZone(MVP_ZONE_ID);
+const zone = loadZone(DEFAULT_ZONE_ID);
 
 describe('another player who stops playing (enforcePresence on, as the Phase 4 server)', () => {
   it('shows as away after awayAfterS without PlayerMove: the name fades; back to full when they play again; the seat stays', () => {

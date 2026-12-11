@@ -11,6 +11,7 @@ import (
 	"github.com/ufj/server/internal/gamedata"
 	"github.com/ufj/server/internal/progress"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
+	"github.com/ufj/server/internal/uuid"
 )
 
 // Manager owns the sessions of the process: at most one per zone, created
@@ -35,11 +36,17 @@ type Manager struct {
 	// world is the clock and the weather every room shares.
 	world worldSetup
 
-	// mu guards the sessions map only. Session state is never behind a lock;
-	// it belongs to the session goroutine.
+	// mu guards the sessions map and the seat book (seats.go): seats,
+	// gates, nextSeatToken. Session state is never behind a lock; it belongs
+	// to the session goroutine. mu is never held while waiting for anything.
 	mu       sync.Mutex
 	sessions map[string]*Session
-	wg       sync.WaitGroup
+	// seats is the account's one seat on the server; gates the accounts
+	// whose Join is running (lockUser).
+	seats         map[uuid.UUID]seatEntry
+	gates         map[uuid.UUID]chan struct{}
+	nextSeatToken uint64
+	wg            sync.WaitGroup
 }
 
 // NewManager returns a manager whose sessions stop when ctx is cancelled.
@@ -99,6 +106,8 @@ func NewManager(ctx context.Context, data *gamedata.Data, cfg Config, logger *sl
 		logger:   logger,
 		zones:    data.Zones,
 		sessions: make(map[string]*Session),
+		seats:    make(map[uuid.UUID]seatEntry),
+		gates:    make(map[uuid.UUID]chan struct{}),
 	}, nil
 }
 
@@ -112,12 +121,37 @@ func (m *Manager) TickRateHz() int { return m.cfg.TickRateHz }
 // a Member on success (the Welcome is then already queued on peer), a
 // rejection reason when member is nil and err is nil, or an error when the
 // server is shutting down or ctx ended.
+//
+// An account has one seat on the whole server (seats.go). Join:
+//
+//  1. takes the account's gate, so Joins of one account run one at a time;
+//  2. if the book puts the seat in another zone, asks that room to evict
+//     it: with no_takeover and the seat actively played the room refuses
+//     and so does Join (ALREADY_PLAYING); otherwise the player is removed
+//     as replaced (a hooked fish ends ABANDONED and is not saved, the old
+//     connection closes with 4004, the others get PlayerLeft) and the room
+//     frees the seat;
+//  3. reserves the seat in the new zone before its room sees the player;
+//  4. lets the room admit or resume the player, which records the seat;
+//  5. drops the reservation if the room refused.
+//
+// If the new zone is full after step 2, the old seat is gone all the same
+// (the accepted cost of design section 4).
 func (m *Manager) Join(ctx context.Context, req JoinRequest, peer *Peer) (*Member, ufjv1.JoinRejected_Reason, error) {
 	// Version first: a client from another protocol version may not agree
 	// with us on what a zone id is.
 	if req.ProtocolVersion != CurrentProtocolVersion {
 		return nil, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION, nil
 	}
+	if _, ok := m.zones[req.ZoneID]; !ok {
+		return nil, ufjv1.JoinRejected_REASON_UNKNOWN_ZONE, nil
+	}
+	unlock, err := m.lockUser(ctx, req.UserID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer unlock()
+
 	s, ok, err := m.sessionFor(req.ZoneID)
 	if err != nil {
 		return nil, 0, err
@@ -125,7 +159,31 @@ func (m *Manager) Join(ctx context.Context, req JoinRequest, peer *Peer) (*Membe
 	if !ok {
 		return nil, ufjv1.JoinRejected_REASON_UNKNOWN_ZONE, nil
 	}
-	return s.join(ctx, req, peer)
+
+	if prev, had := m.seatOf(req.UserID); had && prev.zoneID != req.ZoneID {
+		old := m.session(prev.zoneID)
+		if old != nil {
+			refused, err := old.evict(ctx, req.UserID, req.NoTakeover)
+			if err != nil {
+				return nil, 0, err
+			}
+			if refused {
+				return nil, ufjv1.JoinRejected_REASON_ALREADY_PLAYING, nil
+			}
+		}
+		// The room freed the seat if it held the player; this only clears
+		// an entry whose player was already gone.
+		m.releaseSeat(req.UserID, prev.zoneID, prev.token)
+	}
+
+	req.SeatToken = m.reserveSeat(req.UserID, req.ZoneID)
+	member, reason, err := s.join(ctx, req, peer)
+	if member == nil {
+		// Only our own reservation: a seat the room kept (refused resume)
+		// carries an older token and stays.
+		m.releaseSeat(req.UserID, req.ZoneID, req.SeatToken)
+	}
+	return member, reason, err
 }
 
 func (m *Manager) sessionFor(zoneID string) (*Session, bool, error) {
@@ -145,6 +203,8 @@ func (m *Manager) sessionFor(zoneID string) (*Session, bool, error) {
 	s := newSession(zone, m.fishing[zoneID], m.ponds[zoneID], m.world, m.rules, m.cfg, m.logger)
 	s.room.seat = m.seat
 	s.room.gear = m.gear
+	s.room.onSeatTaken = func(user uuid.UUID, token uint64) { m.takeSeat(user, zoneID, token) }
+	s.room.onSeatFreed = func(user uuid.UUID, token uint64) { m.releaseSeat(user, zoneID, token) }
 	m.sessions[zoneID] = s
 	m.wg.Add(1)
 	go func() {

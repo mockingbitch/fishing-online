@@ -1,4 +1,5 @@
-import type { LakeWorld } from '@ufj/game-data/movement';
+import { inWater } from '@ufj/game-data/geometry';
+import type { ZoneWorld } from '@ufj/game-data/movement';
 import { SurfaceSign_Kind } from '@ufj/game-protocol';
 
 export type SignKind = 'dimples' | 'bubbles' | 'swirl';
@@ -76,7 +77,7 @@ export class SignIntake {
   private maxAgeTicks = Number.POSITIVE_INFINITY;
 
   constructor(
-    private readonly world: LakeWorld,
+    private readonly world: ZoneWorld,
     private readonly config: SignIntakeConfig,
   ) {
     for (let i = 0; i < config.maxQueued; i++) this.queue.push({ kind: 'dimples', x: 0, z: 0, intensity: 0, tick: 0 });
@@ -144,9 +145,9 @@ export class SignIntake {
       counts.unknownKind++;
       return;
     }
-    const { centerX, centerZ, radiusX, radiusZ } = this.world.lake;
-    // Also catches absurdly large coordinates: they are not on the lake.
-    if (!(((sign.x - centerX) / radiusX) ** 2 + ((sign.z - centerZ) / radiusZ) ** 2 < 1)) {
+    // game-data's water test (a lake's ellipse, or a channel less its solids); also catches
+    // absurdly large coordinates: they are not on the water.
+    if (!inWater(this.world, sign.x, sign.z)) {
       counts.notOnWater++;
       return;
     }

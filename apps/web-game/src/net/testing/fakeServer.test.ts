@@ -11,13 +11,14 @@ import {
   type ServerMessage,
 } from '@ufj/game-protocol';
 import { describe, expect, it } from 'vitest';
-import { loadZone, MVP_ZONE_ID } from '../../game/world/zone';
+import { loadZone, DEFAULT_ZONE_ID } from '../../game/world/zone';
 import fishingData from '@ufj/game-data/fishing';
 import { FakeServer } from './fakeServer';
+import { flatChannelZone } from '../../game/world/testing/zones';
 
 // The fake stands in for the Go server in every movement test, so the behaviours it
 // copies from services/server/internal/session (room.go, config.go) are pinned here.
-const zone = loadZone(MVP_ZONE_ID);
+const zone = loadZone(DEFAULT_ZONE_ID);
 
 function connect(server: FakeServer, name = 'Tester') {
   const received: ServerMessage['payload'][] = [];
@@ -693,5 +694,50 @@ describe('FakeServer fishing', () => {
       expect(kinds).toEqual([SurfaceSign_Kind.DIMPLES, SurfaceSign_Kind.BUBBLES, SurfaceSign_Kind.DIMPLES, SurfaceSign_Kind.BUBBLES]);
       expect(server.signs.withheld).toBe(2);
     });
+  });
+});
+
+describe('FakeServer on a channel (flat-channel fixture)', async () => {
+  const channel = await flatChannelZone();
+  const { originX, originZ } = channel.world.channel;
+  /** A server whose only spawn point is (s, n) of the channel. */
+  const at = (s: number, n: number) =>
+    new FakeServer({
+      zone: { ...channel, world: { ...channel.world, spawnPoints: [{ x: originX + s, z: originZ + n, yaw: 0 }] } },
+      tickRateHz: 30,
+      maxPlayers: 8,
+      castDistanceM: [6, 25],
+      enforcePresence: false,
+    });
+  function castFrom(server: FakeServer, yaw: number, power: number) {
+    const received: ServerMessage['payload'][] = [];
+    const connection = server.accept((frame) => received.push(fromBinary(ServerMessageSchema, frame).payload), () => {});
+    const send = (payload: NonNullable<Parameters<typeof create<typeof ClientMessageSchema>>[1]>['payload']) =>
+      connection.receive(toBinary(ClientMessageSchema, create(ClientMessageSchema, { payload })));
+    send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V2, zoneId: channel.id } });
+    server.step();
+    send({ case: 'castRequest', value: { yaw, power } });
+    server.step();
+    const rejected = received.find((payload) => payload.case === 'castRejected');
+    if (rejected?.case === 'castRejected') return rejected.value.reason;
+    const last = [...received].reverse().find((payload) => payload.case === 'snapshot');
+    return last?.case === 'snapshot' ? (last.value.fishing[0]?.phase ?? null) : null;
+  }
+
+  it('joins the channel at its spawn point and can cast from there', () => {
+    const server = at(73.5, -2);
+    expect(castFrom(server, 0, 1)).toBe(FishingPhase.CASTING);
+    expect(server.stateOf(1)).toMatchObject({ x: originX + 73.5, z: originZ - 2 });
+  });
+
+  it('refuses a cast onto the groyne, past an end of the reach or onto the bank, and takes one into open water', () => {
+    // From the bank in front of the groyne (s 72..75, n 0..7): 6 m straight out lands on it.
+    expect(castFrom(at(73.5, -2), 0, 0)).toBe(CastRejected_Reason.TARGET_NOT_WATER);
+    // 25 m straight out lands beyond it, in the water.
+    expect(castFrom(at(73.5, -2), 0, 1)).toBe(FishingPhase.CASTING);
+    // From one metre inside the upstream end, 6 m up and out lands beyond the end.
+    expect(castFrom(at(1, -2), -Math.PI / 4, 0)).toBe(CastRejected_Reason.TARGET_NOT_WATER);
+    // Behind the player: the bank.
+    expect(castFrom(at(30, -2), Math.PI, 0.5)).toBe(CastRejected_Reason.TARGET_NOT_WATER);
   });
 });

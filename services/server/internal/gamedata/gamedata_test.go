@@ -137,7 +137,7 @@ func TestParseZonesDuplicateID(t *testing.T) {
 func TestWalkable(t *testing.T) {
 	// Lake radii 20 x 10 centred at (5, -3); band 4 m. Along the x axis the
 	// shore is at dx = 20 and the outer edge at dx = 24; along z, 10 and 14.
-	w := World{Lake: Lake{CenterX: 5, CenterZ: -3, RadiusX: 20, RadiusZ: 10}, ShoreBandM: 4}
+	w := World{Lake: &Lake{CenterX: 5, CenterZ: -3, RadiusX: 20, RadiusZ: 10}, ShoreBandM: 4}
 	cases := []struct {
 		name string
 		x, z float64
@@ -201,6 +201,8 @@ func TestCheckTickRate(t *testing.T) {
 
 	// A wide band around a tiny lake: the lake diameter is the binding limit.
 	tiny := *zone
+	lake := *zone.World.Lake // World.Lake is a pointer: copy it, not the zone's
+	tiny.World.Lake = &lake
 	tiny.World.Lake.RadiusX, tiny.World.Lake.RadiusZ = 40, 1 // smaller diameter 2 m
 	tiny.World.ShoreBandM = 100
 	if err := tiny.CheckTickRate(10); err == nil || !strings.Contains(err.Error(), "smaller diameter") { // 0.3 m > 0.2 m

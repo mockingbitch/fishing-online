@@ -7,7 +7,7 @@
  *
  * All arithmetic is in double precision.
  */
-import { isWalkable } from './validate.mjs';
+import { isWalkable } from './geometry.mjs';
 
 /** @typedef {{ x: number, z: number, yaw: number, moving: boolean, running: boolean }} MoveState */
 /** @typedef {{ dirX: number, dirZ: number, run: boolean, yaw: number }} MoveInput */

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { App, REMOUNT_EVENT } from './app/App';
 import './app/app.css';
 import { installPreloadRecovery } from './app/preloadRecovery';
+import { listZones, loadZone, resolveZoneId } from './game/world/zone';
 import type { TransportFactory } from './net/transport';
 import type { JournalSource } from './ui/JournalPanel';
 
@@ -12,20 +13,23 @@ import type { JournalSource } from './ui/JournalPanel';
  * running in the page instead of the real one, so fishing can be played before the
  * Go server has it. In a production build this whole branch, and the import, is removed.
  */
+/** The zone this page opens: `?zone=<id>` when game-data has it, otherwise the default (the lake). */
+const zoneId = resolveZoneId(window.location.search);
+
 let fakeTransport: TransportFactory | undefined;
 let fakeJournal: JournalSource | undefined;
 let fakeControl: unknown = null;
 if (import.meta.env.DEV) {
   const params = new URLSearchParams(window.location.search);
   if (params.has('fake')) {
-    const [{ createFakeLink }, { loadZone, MVP_ZONE_ID }, zones] = await Promise.all([
+    const [{ createFakeLink }, { loadZone }, zones] = await Promise.all([
       import('./net/testing/fakeLink'),
       import('./game/world/zone'),
       import('@ufj/game-data/zones'),
     ]);
-    const castDistanceM = zones.default.zones.find((zone) => zone.id === MVP_ZONE_ID)?.castDistanceM ?? [10, 25];
+    const castDistanceM = zones.default.zones.find((zone) => zone.id === zoneId)?.castDistanceM ?? [10, 25];
     const link = createFakeLink({
-      zone: loadZone(MVP_ZONE_ID),
+      zone: loadZone(zoneId),
       castDistanceM: [castDistanceM[0] ?? 10, castDistanceM[1] ?? 25],
       lagMs: Math.min(2000, Math.max(0, Number(params.get('lag')) || 0)),
       bots: Math.min(7, Math.max(0, Math.trunc(Number(params.get('bots')) || 0))),
@@ -57,6 +61,7 @@ if (import.meta.env.DEV) {
         if (!game) return null;
         const self = game.debug.serverSelf();
         return {
+          zoneId: game.zoneId,
           net: game.debug.net(),
           serverSelf: self ? { ...self.state, lastInputSeq: self.lastInputSeq, serverTick: Number(self.serverTick) } : null,
           rendered: game.debug.rendered(),
@@ -76,6 +81,8 @@ if (import.meta.env.DEV) {
       },
       /** Stops the clock of the surface signs, and optionally moves them on by a number of seconds, for pictures. */
       signClock: (paused: boolean, advanceSeconds?: number) => liveGameList()[0]?.debug.signClock(paused, advanceSeconds),
+      /** The zones of the page's game data, and the opened zone's world (Phase 6 river step 0). */
+      zoneInfo: () => ({ id: zoneId, zones: listZones(), world: loadZone(zoneId).world }),
       /** Time of day, period, weather, sky probe and light as drawn (Phase 6). */
       sky: () => liveGameList()[0]?.debug.sky() ?? null,
       /**
@@ -138,6 +145,6 @@ const root = document.getElementById('root');
 if (!root) throw new Error('#root element is missing from index.html');
 createRoot(root).render(
   <StrictMode>
-    <App transport={fakeTransport} journal={fakeJournal} />
+    <App zoneId={zoneId} transport={fakeTransport} journal={fakeJournal} />
   </StrictMode>,
 );

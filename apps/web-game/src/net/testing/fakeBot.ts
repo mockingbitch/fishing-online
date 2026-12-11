@@ -7,7 +7,8 @@ type ClientPayload = NonNullable<MessageInitShape<typeof ClientMessageSchema>['p
 export interface FakeBotOptions {
   server: FakeServer;
   zoneId: string;
-  lake: { centerX: number; centerZ: number };
+  /** Where to cast towards: the middle of the water (worldBounds of the zone). */
+  aim: { x: number; z: number };
   userId: string;
   displayName: string;
   tickRateHz: number;
@@ -53,9 +54,9 @@ export class FakeBot {
   tick(): void {
     if (this.playerId === 0) return;
     this.ticks++;
-    const { walkTicks = 60, walkYaw = 0, lake, tickRateHz } = this.options;
+    const { walkTicks = 60, walkYaw = 0, aim, tickRateHz } = this.options;
     const walking = this.ticks < walkTicks;
-    const toLake = Math.atan2(lake.centerX - this.x, lake.centerZ - this.z);
+    const toLake = Math.atan2(aim.x - this.x, aim.z - this.z);
     // One input every tick, as a client in the foreground does: that is what keeps a fight running.
     this.send({
       case: 'playerMove',

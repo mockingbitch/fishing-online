@@ -7,12 +7,17 @@ interface AccountBarProps {
   /** Whether the journal is open, and how to open or close it (also the J key). */
   journalOpen: boolean;
   onJournal: () => void;
+  /**
+   * Opens the zone picker; null hides the "Change spot" button. The caller passes it only when
+   * game-data has more than one zone (listZones), so with the real data it is hidden.
+   */
+  onChangeSpot: (() => void) | null;
   /** Called after the logout request with what it achieved; this device leaves the game whatever it was. */
   onLogout: (outcome: LogoutOutcome) => void;
 }
 
 /** Who is logged in, the Journal button (the journal itself is JournalPanel), and Log out. Event-driven only. */
-export function AccountBar({ api, user, journalOpen, onJournal, onLogout }: AccountBarProps) {
+export function AccountBar({ api, user, journalOpen, onJournal, onChangeSpot, onLogout }: AccountBarProps) {
   const [leaving, setLeaving] = useState(false);
 
   const logout = async () => {
@@ -33,6 +38,11 @@ export function AccountBar({ api, user, journalOpen, onJournal, onLogout }: Acco
       <button type="button" className="link-button" aria-expanded={journalOpen} onClick={onJournal} data-testid="journal-button">
         Journal (J)
       </button>
+      {onChangeSpot && (
+        <button type="button" className="link-button" onClick={onChangeSpot} data-testid="change-spot">
+          Change spot
+        </button>
+      )}
       <button type="button" className="link-button" onClick={logout} disabled={leaving} data-testid="logout">
         Log out
       </button>

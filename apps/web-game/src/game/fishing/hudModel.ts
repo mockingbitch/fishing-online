@@ -179,7 +179,7 @@ export function noticeText(notice: CastNotice): string {
     case CastRejected_Reason.MOVING:
       return 'Stand still to cast.';
     case CastRejected_Reason.TARGET_NOT_WATER:
-      return 'That cast would not reach the water. Face the lake and try again.';
+      return 'That cast would not reach the water. Face the water and try again.';
     case CastRejected_Reason.ALREADY_FISHING:
       return 'Your line is already out.';
     case CastRejected_Reason.TOO_SOON:

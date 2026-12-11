@@ -107,6 +107,8 @@ cd services/server && go test -count=1 ./internal/fish -run 'TestPeriodTrack|Tes
 cd services/server && go test -count=1 -timeout 30m -run TestJourneyD3 ./internal/session -v -journey.d3seeds=100   # Phase 6 D3: buổi câu 60 phút ở mọi giờ chênh ≤ 10 % (cần ≥ 80 lượt, ~5 phút)
 SERVER_ADDR=127.0.0.1:18089 make server-short-day   # server với ngày 2 phút (fixture), để thử ngày/đêm nhanh
 SERVER_ADDR=127.0.0.1:18096 make server-fixture FIXTURE=snakehead-lake[,ten-minute-day]   # server với fixture ghép được (database riêng ufj_fixture); cá lóc chỉ có trong hồ qua fixture cho tới sau playtest ba loài
+SERVER_ADDR=127.0.0.1:18099 WS_ALLOWED_ORIGINS=http://localhost:5216,http://127.0.0.1:5216 make server-fixture FIXTURE=flat-channel   # khu vực kênh phẳng (Bước 0 sông, chỉ có ở fixture); client dùng Vite alt với UFJ_GAME_DATA_DIR rồi mở ?zone=channel_flat_01
+cd apps/web-game && node scripts/smoke.mjs <url> --zone=channel_flat_01   # smoke một khu vực khác hồ
 cd services/server && go test -count=1 ./internal/fish -run TestMeasurements -v -data.fixture=snakehead-lake   # bài đo trên fixture; flag -data.fixture chỉ có ở các gói fishing, fish, session (không dùng với ./...)
 WS_ALLOWED_ORIGINS=http://localhost:5199,http://127.0.0.1:5199 SERVER_ADDR=127.0.0.1:18089 make server-short-day   # như trên, cho client tạm ở :5199 (thiếu biến này thì đăng nhập bị 403 origin_not_allowed)
 cd apps/web-game && UFJ_SERVER=http://127.0.0.1:18089 UFJ_PORT=5199 npx vite --config scripts/vite-alt.config.mjs   # Vite thứ hai trỏ vào server ngày ngắn, cache riêng
@@ -124,7 +126,7 @@ Kiến trúc hiện có: `docs/ARCHITECTURE.md`.
 Vector kiểm thử dùng chung (sinh lại khi đổi luật hoặc dữ liệu, trong cùng thay đổi với code hai phía):
 
 ```bash
-node packages/game-data/make-movement-vectors.mjs                                   # luật di chuyển
+node packages/game-data/make-movement-vectors.mjs                                   # luật di chuyển và hình học (hồ, kênh fixture flat-channel; vector của hồ không đổi)
 cd prototypes/feel && GEN_VECTORS=1 npx vitest run scripts/make-fight-vectors.test.ts   # mô hình fight và tín hiệu cắn
 cd services/server && GEN_BOTTOM_VECTORS=1 go test -count=1 ./internal/fishing -run TestBottomTipVectors   # tín hiệu đầu cần câu đáy (Go sinh, bell.test.mjs đọc)
 ```

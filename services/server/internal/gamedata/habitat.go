@@ -33,12 +33,14 @@ func (a Arc) Contains(deg float64) bool {
 }
 
 // Region is one habitat: a shape and the density of every species of the
-// zone in it, in fish per 100 square metres. Exactly one of Circle and Band
-// is set.
+// zone in it, in fish per 100 square metres. Exactly one of the shapes is
+// set: Circle or Band in a lake, Strip or Rect in a channel.
 type Region struct {
 	ID      string
 	Circle  *RegionCircle
 	Band    *RegionBand
+	Strip   *RegionStrip
+	Rect    *RegionRect
 	Density map[string]float64
 	// DensityAt overrides Density for some species in a named density set
 	// (regions[].densityAt): set id -> species id -> density. A species a set
@@ -70,6 +72,18 @@ type RegionCircle struct {
 type RegionBand struct {
 	FromM, ToM   float64
 	ReedArcsOnly bool
+}
+
+// RegionStrip matches the points of a channel whose n is in [NM[0], NM[1]):
+// a band along the whole channel.
+type RegionStrip struct {
+	NM [2]float64
+}
+
+// RegionRect matches the points of a channel with s in [SM[0], SM[1]) and n
+// in [NM[0], NM[1]).
+type RegionRect struct {
+	SM, NM [2]float64
 }
 
 // Habitats is the fish map of a zone.
@@ -140,10 +154,14 @@ func (h *Habitats) InReeds(deg float64) bool {
 }
 
 // RegionAt returns the index of the habitat region that contains (x, z), or
-// -1 when the point is not in the water.
+// -1 when the point is not in the water. The first region that matches wins;
+// a point that matches none is in the last region.
 func (z *Zone) RegionAt(x, zz float64) int {
 	if z.Habitats == nil || !z.World.InWater(x, zz) {
 		return -1
+	}
+	if c := z.World.Channel; c != nil {
+		return z.channelRegionAt(c, x, zz)
 	}
 	dist := z.World.ShoreDistM(x, zz)
 	reeds, reedsKnown := false, false
@@ -170,6 +188,26 @@ func (z *Zone) RegionAt(x, zz float64) int {
 		return i
 	}
 	// Not reachable for validated data: the last region catches everything.
+	return len(z.Habitats.Regions) - 1
+}
+
+// channelRegionAt is RegionAt in a channel, for a point known to be in the
+// water. Strips and rects are half-open.
+func (z *Zone) channelRegionAt(c *Channel, x, zz float64) int {
+	s, n := c.Coords(x, zz)
+	for i := range z.Habitats.Regions {
+		region := &z.Habitats.Regions[i]
+		if r := region.Rect; r != nil {
+			if s >= r.SM[0] && s < r.SM[1] && n >= r.NM[0] && n < r.NM[1] {
+				return i
+			}
+			continue
+		}
+		if st := region.Strip; st != nil && n >= st.NM[0] && n < st.NM[1] {
+			return i
+		}
+	}
+	// Not reachable for validated data: the strips cover the channel.
 	return len(z.Habitats.Regions) - 1
 }
 
@@ -251,15 +289,31 @@ type rawRegion struct {
 		DistM        *[]*float64 `json:"distM"`
 		ReedArcsOnly *bool       `json:"reedArcsOnly"`
 	} `json:"shoreBand"`
+	Strip *struct {
+		NM *[]*float64 `json:"nM"`
+	} `json:"strip"`
+	Rect *struct {
+		SM *[]*float64 `json:"sM"`
+		NM *[]*float64 `json:"nM"`
+	} `json:"rect"`
 }
 
 // buildHabitats checks the features and habitats of a zone (rules 1 to 6 of
 // section 6) and returns them. species is the zone's species list.
 func buildHabitats(rf *rawFeatures, rh *rawHabitats, world World, worldOK bool, species []string, fail func(message string)) *Habitats {
 	out := &Habitats{}
-	if rf == nil || rf.ReedArcs == nil {
+	lake, channel := world.Lake != nil, world.Channel != nil
+	// Rule 4 of docs/design/phase-6-river-step0.md section 2: reed arcs are
+	// angles around a lake centre, so a lake needs them (possibly empty) and
+	// a channel may not have them.
+	switch {
+	case channel:
+		if rf != nil && rf.ReedArcs != nil {
+			fail(".features.reedArcs: a channel has no reed arcs (lake only)")
+		}
+	case rf == nil || rf.ReedArcs == nil:
 		fail(".features.reedArcs: must be a list")
-	} else {
+	default:
 		seen := map[string]bool{}
 		for i, ra := range *rf.ReedArcs {
 			where := fmt.Sprintf(".features.reedArcs.#%d", i)
@@ -326,10 +380,48 @@ func buildHabitats(rf *rawFeatures, rh *rawHabitats, world World, worldOK bool, 
 			fail(where + ".nameVi: must be a non-empty string")
 		}
 		region := Region{ID: rr.ID, Density: map[string]float64{}}
-		if (rr.Circle == nil) == (rr.ShoreBand == nil) {
-			fail(where + ": needs exactly one of circle, shoreBand")
+		// Rule 5: a lake uses circle and shoreBand, a channel strip and rect.
+		lakeShapes, channelShapes := 0, 0
+		for _, set := range []bool{rr.Circle != nil, rr.ShoreBand != nil} {
+			if set {
+				lakeShapes++
+			}
 		}
-		if c := rr.Circle; c != nil {
+		for _, set := range []bool{rr.Strip != nil, rr.Rect != nil} {
+			if set {
+				channelShapes++
+			}
+		}
+		switch {
+		case channel:
+			if rr.Circle != nil {
+				fail(where + ".circle: a channel region uses strip or rect")
+			}
+			if rr.ShoreBand != nil {
+				fail(where + ".shoreBand: a channel region uses strip or rect")
+			}
+			if channelShapes != 1 {
+				fail(where + ": needs exactly one of strip, rect")
+			}
+		case lake:
+			if rr.Strip != nil {
+				fail(where + ".strip: a lake region uses circle or shoreBand")
+			}
+			if rr.Rect != nil {
+				fail(where + ".rect: a lake region uses circle or shoreBand")
+			}
+			if lakeShapes != 1 {
+				fail(where + ": needs exactly one of circle, shoreBand")
+			}
+		default:
+			if lakeShapes+channelShapes != 1 {
+				fail(where + ": needs exactly one of circle, shoreBand, strip, rect")
+			}
+		}
+		if channel {
+			buildChannelShape(rr, &region, world.Channel, where, fail)
+		}
+		if c := rr.Circle; c != nil && !channel {
 			if c.X == nil || c.Z == nil {
 				fail(where + ".circle: needs x and z")
 			} else if c.RadiusM == nil || !(*c.RadiusM >= 2 && *c.RadiusM <= 60) {
@@ -341,7 +433,7 @@ func buildHabitats(rf *rawFeatures, rh *rawHabitats, world World, worldOK bool, 
 				}
 			}
 		}
-		if b := rr.ShoreBand; b != nil {
+		if b := rr.ShoreBand; b != nil && !channel {
 			band := &RegionBand{}
 			d := b.DistM
 			switch {
@@ -386,9 +478,15 @@ func buildHabitats(rf *rawFeatures, rh *rawHabitats, world World, worldOK bool, 
 		region.DensityAt = buildDensityAt(rr.DensityAt, inZone, where, fail)
 		out.Regions = append(out.Regions, region)
 	}
+	if channel {
+		checkChannelRegions(out.Regions, world.Channel, fail)
+	}
 	// The last region must catch every remaining point in the water, and
 	// only the last one may be open-ended.
 	for i, region := range out.Regions {
+		if channel {
+			break
+		}
 		openEnded := region.Band != nil && math.IsInf(region.Band.ToM, 1)
 		last := i == len(out.Regions)-1
 		if last && !(openEnded && !region.Band.ReedArcsOnly) {
@@ -420,10 +518,59 @@ func buildHabitats(rf *rawFeatures, rh *rawHabitats, world World, worldOK bool, 
 			}
 		}
 	}
-	if worldOK {
+	if worldOK && lake {
 		checkReedBandsNotShadowed(out, world, fail)
 	}
 	return out
+}
+
+// buildChannelShape reads the strip or rect of a channel region: half-open
+// spans inside the channel.
+func buildChannelShape(rr rawRegion, region *Region, c *Channel, where string, fail func(message string)) {
+	if st := rr.Strip; st != nil {
+		nm, ok := spanIn(st.NM, 0, c.WidthM)
+		if !ok {
+			fail(fmt.Sprintf("%s.strip.nM: must be [from, to] with 0 <= from < to <= %g", where, c.WidthM))
+		}
+		region.Strip = &RegionStrip{NM: nm}
+	}
+	if r := rr.Rect; r != nil {
+		sm, ok := spanIn(r.SM, 0, c.LengthM)
+		if !ok {
+			fail(fmt.Sprintf("%s.rect.sM: must be [from, to] with 0 <= from < to <= %g", where, c.LengthM))
+		}
+		nm, ok := spanIn(r.NM, 0, c.WidthM)
+		if !ok {
+			fail(fmt.Sprintf("%s.rect.nM: must be [from, to] with 0 <= from < to <= %g", where, c.WidthM))
+		}
+		region.Rect = &RegionRect{SM: sm, NM: nm}
+	}
+}
+
+// checkChannelRegions holds rule 5 for a channel: the last region is a
+// strip, and the strips cover n in [0, WidthM], so every point of the water
+// has a region of its own and the fallback of RegionAt is never needed.
+func checkChannelRegions(regions []Region, c *Channel, fail func(message string)) {
+	if len(regions) > 0 && regions[len(regions)-1].Strip == nil {
+		fail(".habitats.regions: the last region of a channel must be a strip")
+	}
+	var spans [][2]float64
+	for i := range regions {
+		if st := regions[i].Strip; st != nil && st.NM[0] < st.NM[1] {
+			spans = append(spans, st.NM)
+		}
+	}
+	sort.SliceStable(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
+	covered := 0.0
+	for _, sp := range spans {
+		if sp[0] > covered {
+			break
+		}
+		covered = math.Max(covered, sp[1])
+	}
+	if covered < c.WidthM {
+		fail(fmt.Sprintf(".habitats.regions: the strips must cover nM [0, %g] of the channel; nM %g is not covered", c.WidthM, covered))
+	}
 }
 
 // buildDensityAt checks regions[].densityAt (rule 3): set ids are snake_case

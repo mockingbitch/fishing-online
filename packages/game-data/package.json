@@ -13,11 +13,17 @@
       "types": "./validate.d.mts",
       "default": "./validate.mjs"
     },
+    "./geometry": {
+      "types": "./geometry.d.mts",
+      "default": "./geometry.mjs"
+    },
     "./movement": {
       "types": "./movement.d.mts",
       "default": "./movement.mjs"
     },
     "./movement-vectors": "./testdata/movement-vectors.json",
+    "./movement-vectors-channel": "./testdata/movement-vectors-channel.json",
+    "./geometry-vectors": "./testdata/geometry-vectors.json",
     "./fishing": "./data/fishing.json",
     "./fight-vectors": "./testdata/fight-vectors.json",
     "./bell": {

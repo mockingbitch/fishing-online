@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTROL_HINTS, isControlsHintDone, markControlsHintDone } from './hintSetting';
+import { CONTROL_HINTS, controlHints, isControlsHintDone, markControlsHintDone } from './hintSetting';
 
 function store(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial));
@@ -16,6 +16,15 @@ describe('controls hint', () => {
     expect(text).toMatch(/swirl by the reeds: grass carp/);
     // ("arrows" are the arrow keys of the movement line.)
     expect(CONTROL_HINTS.some((hint) => /marker|indicator|minimap|compass|points? to/i.test(`${hint.keys} ${hint.action}`))).toBe(false);
+  });
+
+  it('says "by the reeds" only where the zone has reed beds', () => {
+    const water = (hasReeds: boolean) => controlHints(hasReeds).find((hint) => /water/i.test(hint.keys))!.action;
+    expect(water(true)).toMatch(/swirl by the reeds: grass carp/);
+    expect(water(false)).not.toMatch(/reed/i);
+    expect(water(false)).toMatch(/a slow swirl: grass carp/);
+    expect(water(false)).toMatch(/bubbles: carp/);
+    expect(controlHints(false)).toHaveLength(CONTROL_HINTS.length);
   });
 
   it('is shown once more to a player who dismissed the hint before this line existed, then never again', () => {

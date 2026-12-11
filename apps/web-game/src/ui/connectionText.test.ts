@@ -39,4 +39,17 @@ describe('connectionText', () => {
       expect(text.canRetry).toBe(true);
     }
   });
+
+  it('does not name the lake: the same words fit every fishing spot', () => {
+    const states: ConnectionState[] = [
+      { kind: 'rejected', reason: 'session-full' },
+      { kind: 'rejected', reason: 'unknown-zone' },
+      { kind: 'disconnected', reason: 'seat-released', detail: '', code: 4006 },
+    ];
+    for (const state of states) {
+      const message = connectionText(state).message!;
+      expect(message).not.toMatch(/lake/i);
+      expect(message).toMatch(/fishing spot/);
+    }
+  });
 });

@@ -41,6 +41,9 @@ type JoinRequest struct {
 	// NoTakeover: do not take the account's seat while it is actively
 	// played (a PlayerMove within awayAfterS). Set by automatic reconnects.
 	NoTakeover bool
+	// SeatToken is set by the Manager, never from the client: the token of
+	// the server-wide seat (seats.go) a new player of this join carries.
+	SeatToken uint64
 }
 
 // MoveInput is the content of a PlayerMove message. The floats arrive as
@@ -68,6 +71,9 @@ type player struct {
 	// (connection lost, seat held).
 	peer  *Peer
 	spawn int // index into the zone's spawn points
+	// seatToken is the account's entry in the Manager's seat book; remove
+	// frees the seat only under this token.
+	seatToken uint64
 
 	// Presence (docs/design/phase-4-multiplayer.md section 7). The ticks
 	// are stamped when a message arrives, not when the tick applies it.
@@ -239,6 +245,13 @@ type room struct {
 	news              []queuedNews
 	journalBacklogLen int
 	journalRetryTicks uint64
+
+	// The server-wide seat book (seats.go), set by the Manager; nil in
+	// tests that build a room on its own. onSeatTaken is called when the
+	// room admits or resumes an account, onSeatFreed from remove only.
+	// Both take the Manager's lock for a moment and never wait.
+	onSeatTaken func(user uuid.UUID, token uint64)
+	onSeatFreed func(user uuid.UUID, token uint64)
 }
 
 // newRoom builds the room of one zone. fishCfg is the zone's fishing setup
@@ -341,7 +354,9 @@ func (r *room) join(req JoinRequest, peer *Peer) (uint32, uint64, ufjv1.JoinReje
 		peer:   peer,
 		spawn:  spawn,
 		state:  world.State{X: sp.X, Z: sp.Z, Yaw: world.WrapYaw(sp.Yaw)},
-		queue:  make([]queuedInput, 0, r.cfg.InputQueueLen),
+
+		seatToken: req.SeatToken,
+		queue:     make([]queuedInput, 0, r.cfg.InputQueueLen),
 
 		lastMsgTick:     r.tick,
 		joinedTick:      r.tick,
@@ -371,6 +386,7 @@ func (r *room) join(req JoinRequest, peer *Peer) (uint32, uint64, ufjv1.JoinReje
 	}}})
 	r.broadcast(joined) // before appending: the joiner does not get its own PlayerJoined
 	r.players = append(r.players, p)
+	r.seatTaken(p)
 	r.wantJournal(p)
 	r.flushSlow()
 	r.logger.Info("player joined", "player_id", p.id, "user_id", p.userID.String(), "name", p.name, "players", len(r.players))
@@ -464,6 +480,7 @@ func (r *room) resume(p *player, req JoinRequest, peer *Peer) (uint32, uint64, u
 		}
 	}
 	r.counters.resumes++
+	r.seatTaken(p)
 	r.flushSlow()
 	r.logger.Info("player resumed", "player_id", p.id, "user_id", p.userID.String(), "gen", p.gen)
 	return p.id, p.gen, ufjv1.JoinRejected_REASON_UNSPECIFIED, true
@@ -500,6 +517,32 @@ func (r *room) applyClose(p *player, reason CloseReason) {
 	default:
 		r.detach(p, reason)
 	}
+}
+
+// seatTaken records in the server-wide book that this room holds p.
+func (r *room) seatTaken(p *player) {
+	if r.onSeatTaken != nil {
+		r.onSeatTaken(p.userID, p.seatToken)
+	}
+}
+
+// evict takes the account out of this room because it joined another zone
+// (Manager.Join). With noTakeover it refuses, and reports so, while the
+// seat is actively played, exactly as a same-zone resume would. Otherwise
+// the player is removed as replaced: a hooked fish ends ABANDONED and is
+// not saved, the connection closes with 4004, the others get PlayerLeft
+// and remove frees the seat. An account that is not here is nothing to do.
+func (r *room) evict(user uuid.UUID, noTakeover bool) (refused bool) {
+	p := r.findUser(user)
+	if p == nil {
+		return false
+	}
+	if noTakeover && r.activelyPlayed(p) {
+		return true
+	}
+	r.remove(p.id, ReasonReplaced)
+	r.flushSlow()
+	return false
 }
 
 // detach drops the player's connection and keeps the seat.
@@ -786,6 +829,10 @@ func (r *room) remove(id uint32, reason CloseReason) bool {
 		}
 	}
 	r.spawnTaken[p.spawn] = false
+	// Every way out of the room comes here, so every one frees the seat.
+	if r.onSeatFreed != nil {
+		r.onSeatFreed(p.userID, p.seatToken)
+	}
 	if p.peer != nil {
 		p.peer.Close(reason)
 	}

@@ -1,0 +1,225 @@
+{
+  "note": "JSON merge patch over packages/game-data/data (fixtures.mjs, with the $byId list patch). Adds channel_flat_01, a flat straight channel with no current, to test the Phase 6 river infrastructure (docs/design/phase-6-river-step0.md section 3): channel geometry, walking on the bank, the groyne as a solid, strip and rect habitats. Geometry, groyne, spawn points and habitats follow docs/content/world/river-reach.md v2 section D (originZ 10 and walkNM [-14, -0.5] from v1 section 6, which v2 does not restate). All numbers assumed. This is NOT a river: there is no current, so floats do not drift and the fish see a still bait. kind is river without current only because the rule 'kind: river <=> current' belongs to Step 1 (design section 2, rule 7); once that rule lands, this fixture needs a current block or another kind. The river is in no real zones.json until Step 1 (PLAN.md 16, 'Khu vực sông (Phase 6)').",
+  "zones": {
+    "zones": {
+      "$byId": {
+        "channel_flat_01": {
+          "nameVi": "Kênh phẳng (fixture)",
+          "kind": "river",
+          "inMvp": false,
+          "maxPlayers": 8,
+          "methods": [
+            "float",
+            "bottom"
+          ],
+          "species": [
+            "tilapia",
+            "common_carp",
+            "grass_carp"
+          ],
+          "castDistanceM": [
+            6,
+            25
+          ],
+          "world": {
+            "channel": {
+              "originX": -100,
+              "originZ": 10,
+              "lengthM": 200,
+              "widthM": 28
+            },
+            "walkNM": [
+              -14,
+              -0.5
+            ],
+            "solids": [
+              {
+                "id": "groyne_01",
+                "rect": {
+                  "sM": [
+                    72,
+                    75
+                  ],
+                  "nM": [
+                    0,
+                    7
+                  ]
+                }
+              }
+            ],
+            "spawnPoints": [
+              {
+                "x": -70,
+                "z": 8,
+                "yaw": 0
+              },
+              {
+                "x": -52,
+                "z": 8,
+                "yaw": 0
+              },
+              {
+                "x": -34,
+                "z": 8,
+                "yaw": 0
+              },
+              {
+                "x": -16,
+                "z": 8,
+                "yaw": 0
+              },
+              {
+                "x": 2,
+                "z": 8,
+                "yaw": 0
+              },
+              {
+                "x": 20,
+                "z": 8,
+                "yaw": 0
+              },
+              {
+                "x": 38,
+                "z": 8,
+                "yaw": 0
+              },
+              {
+                "x": 56,
+                "z": 8,
+                "yaw": 0
+              }
+            ]
+          },
+          "movement": {
+            "walkSpeedMs": 1.6,
+            "runSpeedMs": 3.6
+          },
+          "journalHints": {
+            "tilapia": {
+              "hintVi": "Rỉa ven bờ chỗ nước lặng",
+              "hintEn": "Nibbles in the slack water by the bank",
+              "region": "slack_margin",
+              "periodHintVi": "Ban đêm ít ăn"
+            },
+            "common_carp": {
+              "hintVi": "Nằm sau kè và dọc đường ranh nước",
+              "hintEn": "Holds behind the groyne and along the seam",
+              "region": "groyne_pocket"
+            },
+            "grass_carp": {
+              "hintVi": "Thích bờ tre bên kia, mồi nằm yên",
+              "hintEn": "Keeps to the far bamboo bank; likes a still bait",
+              "region": "far_bamboo"
+            }
+          },
+          "habitats": {
+            "regions": [
+              {
+                "id": "groyne_pocket",
+                "nameVi": "Vũng sau kè",
+                "rect": {
+                  "sM": [
+                    66,
+                    92
+                  ],
+                  "nM": [
+                    0,
+                    9
+                  ]
+                },
+                "density": {
+                  "tilapia": 0.4,
+                  "common_carp": 1.0,
+                  "grass_carp": 0.6
+                },
+                "densityAt": {
+                  "twilight": {
+                    "common_carp": 1.2
+                  },
+                  "night": {
+                    "tilapia": 0.25,
+                    "common_carp": 1.2
+                  }
+                }
+              },
+              {
+                "id": "slack_margin",
+                "nameVi": "Ven bờ nước lặng",
+                "strip": {
+                  "nM": [
+                    0,
+                    4.6
+                  ]
+                },
+                "density": {
+                  "tilapia": 1.4,
+                  "common_carp": 0.25,
+                  "grass_carp": 0.3
+                },
+                "densityAt": {
+                  "twilight": {
+                    "common_carp": 0.8
+                  },
+                  "night": {
+                    "tilapia": 0.8,
+                    "common_carp": 0.6
+                  }
+                }
+              },
+              {
+                "id": "seam",
+                "nameVi": "Đường ranh nước",
+                "strip": {
+                  "nM": [
+                    4.6,
+                    10
+                  ]
+                },
+                "density": {
+                  "tilapia": 0.2,
+                  "common_carp": 1.0,
+                  "grass_carp": 0.15
+                },
+                "densityAt": {
+                  "night": {
+                    "common_carp": 0.85
+                  }
+                }
+              },
+              {
+                "id": "main_current",
+                "nameVi": "Lòng sông",
+                "strip": {
+                  "nM": [
+                    10,
+                    23
+                  ]
+                },
+                "density": {
+                  "tilapia": 0.02,
+                  "common_carp": 0.35,
+                  "grass_carp": 0.03
+                }
+              },
+              {
+                "id": "far_bamboo",
+                "nameVi": "Bờ tre bên kia",
+                "strip": {
+                  "nM": [
+                    23,
+                    28
+                  ]
+                },
+                "density": {
+                  "tilapia": 0.1,
+                  "common_carp": 0.3,
+                  "grass_carp": 1.4
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

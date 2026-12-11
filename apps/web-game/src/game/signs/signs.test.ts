@@ -3,12 +3,12 @@ import { FishingPhase, FishingResult_Outcome, FishingResultSchema, FishingStateS
 import { describe, expect, it } from 'vitest';
 import { FishingViewState } from '../fishing/viewState';
 import { createRng } from '../world/rng';
-import { loadZone, MVP_ZONE_ID } from '../world/zone';
+import { flatChannelZone, lakeWorldOf } from '../world/testing/zones';
 import { SIGN_FLOAT_VIEW_M, SIGN_VIEW_M, signAudioConfig, signSilentBeyondM, signSound } from './signAudio';
 import { alphaFor, ELEMENT, POOL_SIZES, SignField, signLook, sizeFor } from './signField';
 import { SignIntake, type AcceptedSign, type SignKind } from './signIntake';
 
-const { world } = loadZone(MVP_ZONE_ID);
+const world = lakeWorldOf();
 const K = SurfaceSign_Kind;
 /** A spot on the water in front of the spawn points. */
 const water = { x: 0, z: 30 };
@@ -57,6 +57,27 @@ describe('SignIntake', () => {
     frame();
     expect(shown).toEqual([]);
     expect(made.counts).toMatchObject({ notOnWater: 4, shown: 0 });
+  });
+
+  it('on a channel, takes signs on the open water and ignores those on the bank, past the ends or on a solid', async () => {
+    const channel = await flatChannelZone();
+    const { originX: x0, originZ: z0, lengthM, widthM } = channel.world.channel;
+    const made = new SignIntake(channel.world, { maxQueued: 8, maxPerFrame: 8, maxAgeS: 2 });
+    const shown: AcceptedSign[] = [];
+    const at = (s: number, n: number) => made.push({ x: x0 + s, z: z0 + n, kind: K.DIMPLES, intensity: 0.6, tick: 0n });
+    at(30, 5); // open water
+    at(73.5, 12); // beyond the groyne, still water
+    at(73.5, 3); // on the groyne (s 72..75, n 0..7)
+    at(30, -3); // on the bank
+    at(-2, 10); // past the upstream end
+    at(lengthM + 2, 10); // past the downstream end
+    at(30, widthM); // exactly on the far edge
+    made.drain((sign) => shown.push({ ...sign }));
+    expect(shown.map((sign) => [sign.x - x0, sign.z - z0])).toEqual([
+      [30, 5],
+      [73.5, 12],
+    ]);
+    expect(made.counts).toMatchObject({ notOnWater: 5, shown: 2 });
   });
 
   it('ignores and counts a kind it does not know, so a newer server does not break it', () => {

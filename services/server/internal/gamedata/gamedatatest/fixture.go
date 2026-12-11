@@ -25,8 +25,9 @@ import (
 // directory, changed so that tilapia bite almost at once everywhere, and
 // returns that directory. It differs from the real data in:
 //
-//   - every zone has a single habitat, the whole lake, with a tilapia
-//     density of 5 and 0.01 for every other species;
+//   - every zone has a single habitat, the whole lake (or the whole width
+//     of a channel), with a tilapia density of 5 and 0.01 for every other
+//     species;
 //   - fishAi.landingSettleS is 0;
 //   - every period of worldClock uses the base density set (the one region
 //     has no density sets), so the fixture bites the same at any time of day;
@@ -67,12 +68,19 @@ func FastBiteDir(tb testing.TB, realDir string) string {
 				density[id.(string)] = 0.01
 			}
 			density["tilapia"] = 5.0
-			zone["habitats"] = map[string]any{"regions": []any{map[string]any{
+			everywhere := map[string]any{
 				"id":        "everywhere",
 				"nameVi":    "Fixture",
 				"shoreBand": map[string]any{"distM": []any{0.0, nil}, "reedArcsOnly": false},
 				"density":   density,
-			}}}
+			}
+			// A channel (Phase 6) has strips, not shore bands: one strip
+			// across the whole width.
+			if channel, ok := zone["world"].(map[string]any)["channel"].(map[string]any); ok {
+				delete(everywhere, "shoreBand")
+				everywhere["strip"] = map[string]any{"nM": []any{0.0, channel["widthM"]}}
+			}
+			zone["habitats"] = map[string]any{"regions": []any{everywhere}}
 		}
 	})
 	edit("species.json", func(root map[string]any) {

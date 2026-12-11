@@ -1,9 +1,9 @@
 import type { ConnectionState, DisconnectReason, RejectReason } from '../net/gameClient';
 
 const REJECTED: Record<RejectReason, string> = {
-  'session-full': 'The lake is full. Try again in a moment.',
+  'session-full': 'This fishing spot is full. Try again in a moment.',
   'protocol-version': 'This client is out of date. Reload the page to update.',
-  'unknown-zone': 'The server does not know this lake.',
+  'unknown-zone': 'The server does not know this fishing spot.',
   'invalid-name': 'The server did not accept the player name.',
   'already-playing': 'You are playing in another tab or on another device.',
   unspecified: 'The server refused the connection.',
@@ -20,9 +20,9 @@ const DISCONNECTED: Record<DisconnectReason, string> = {
   'slow-connection': 'Your connection was too slow to keep up with the game server.',
   idle: 'You were away for a while and the server freed your place. Press Retry to come back.',
   'refused-by-server': 'The game server refused a message from this client.',
-  replaced: 'You are now playing in another tab or on another device.',
+  replaced: 'You are now playing in another tab, on another device or at another fishing spot.',
   'logged-out': 'You were logged out.',
-  'seat-released': 'You were away too long and your place at the lake was given up. Your last fight, if any, was not saved.',
+  'seat-released': 'You were away too long and your place at this fishing spot was given up. Your last fight, if any, was not saved.',
 };
 
 export interface ConnectionText {

@@ -153,3 +153,16 @@ func TestFixturesCompose(t *testing.T) {
 		t.Fatalf("zone species %v", got)
 	}
 }
+
+// The fast-bite fixture also applies to a channel zone (Phase 6): one strip
+// across the whole width instead of one shore band.
+func TestFastBiteFixtureOnAChannel(t *testing.T) {
+	data := LoadFastBites(t, FixtureDir(t, realDir, "flat-channel"))
+	zone := data.Zones["channel_flat_01"]
+	if zone == nil || len(zone.Habitats.Regions) != 1 || zone.Habitats.Regions[0].Strip == nil {
+		t.Fatalf("fixture not applied to the channel: %+v", zone)
+	}
+	if got := zone.Density("tilapia", 0, 24); got != 5 {
+		t.Fatalf("tilapia density mid channel %v, want 5", got)
+	}
+}

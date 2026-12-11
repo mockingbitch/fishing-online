@@ -1,6 +1,5 @@
-import type { LakeWorld } from './movement.mjs';
+export { isWalkable, inWater, worldBounds, channelCoords, isLakeWorld } from './geometry.mjs';
 export function arcContains(arc: { fromDeg: number; toDeg: number }, deg: number): boolean;
-export function isWalkable(world: LakeWorld, x: number, z: number): boolean;
 export function validateAll(data: { species: unknown; gear: unknown; zones: unknown; fishing: unknown; progression: unknown }): string[];
 export function validateFishing(file: unknown): string[];
 export function validateSpecies(file: unknown): string[];

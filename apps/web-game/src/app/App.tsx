@@ -20,6 +20,9 @@ import { loadMuted, saveMuted } from '../ui/soundSetting';
 import { loadQuality, saveQuality } from '../ui/qualitySetting';
 import { StatusPanel } from '../ui/StatusPanel';
 import { WorldNotice } from '../ui/WorldNotice';
+import { ZonePicker } from '../ui/ZonePicker';
+import { DEFAULT_ZONE_ID, listZones, loadZone } from '../game/world/zone';
+import { changeZone } from './changeZone';
 
 // The game (Babylon and everything drawn) is its own chunk, fetched once the player is logged in,
 // while the HUD and the status panel, which the game writes into, are already mounted. This keeps
@@ -70,6 +73,8 @@ function useFishingHudRefs(): FishingHudRefs {
 }
 
 interface AppProps {
+  /** The zone to open (main.tsx: resolveZoneId of the page's `?zone=`). */
+  zoneId?: string;
   /** Replaces the connection to the game server. Only the development fake server passes one; it has no accounts. */
   transport?: TransportFactory;
   /** The journal without accounts: only the development fake server passes one. */
@@ -92,7 +97,7 @@ type Account =
   | { kind: 'offline'; message: string }
   | { kind: 'user'; user: AccountUser };
 
-export function App({ transport, journal }: AppProps = {}) {
+export function App({ zoneId = DEFAULT_ZONE_ID, transport, journal }: AppProps = {}) {
   const api = useMemo(() => createAuthApi(), []);
   const [account, setAccount] = useState<Account>(() => (transport ? { kind: 'dev' } : { kind: 'checking' }));
 
@@ -175,6 +180,7 @@ export function App({ transport, journal }: AppProps = {}) {
     case 'user':
       return (
         <Game
+          zoneId={zoneId}
           transport={transport}
           authCheck={authCheck}
           onLoggedOut={onLoggedOut}
@@ -186,6 +192,7 @@ export function App({ transport, journal }: AppProps = {}) {
 }
 
 interface GameProps {
+  zoneId: string;
   transport?: TransportFactory;
   authCheck: AuthCheck | null;
   onLoggedOut: () => void;
@@ -194,7 +201,7 @@ interface GameProps {
   journal: JournalSource | null;
 }
 
-function Game({ transport, authCheck, onLoggedOut, account, journal }: GameProps) {
+function Game({ zoneId, transport, authCheck, onLoggedOut, account, journal }: GameProps) {
   const fps = useRef<HTMLElement>(null);
   const position = useRef<HTMLElement>(null);
   const pending = useRef<HTMLElement>(null);
@@ -210,6 +217,15 @@ function Game({ transport, authCheck, onLoggedOut, account, journal }: GameProps
   const [journalOpen, setJournalOpen] = useState(false);
   const toggleJournal = useCallback(() => setJournalOpen((open) => !open), []);
   const closeJournal = useCallback(() => setJournalOpen(false), []);
+  // Other zones to go to: only when game-data has more than one (the real data has one, so no button).
+  const zones = useMemo(() => listZones(), []);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const openPicker = useCallback(() => setPickerOpen(true), []);
+  const closePicker = useCallback(() => setPickerOpen(false), []);
+  // Another zone is another page (changeZone.ts): LeaveSession first, then ?zone=<id>.
+  const chooseZone = useCallback((next: string) => changeZone(next, game ? () => game.leaveSession() : null, window.location), [game]);
+  // The controls hint says "by the reeds" only where the zone has reed beds.
+  const hasReeds = useMemo(() => zones.some((z) => z.id === zoneId) && loadZone(zoneId).reedArcs.length > 0, [zones, zoneId]);
 
   // J opens and closes the journal, except while typing in a field.
   useEffect(() => {
@@ -253,6 +269,7 @@ function Game({ transport, authCheck, onLoggedOut, account, journal }: GameProps
         <Suspense fallback={null}>
           <GameCanvas
             hud={hud}
+            zoneId={zoneId}
             quality={quality}
             muted={muted}
             transport={transport}
@@ -281,12 +298,13 @@ function Game({ transport, authCheck, onLoggedOut, account, journal }: GameProps
         debugOpen={debugOpen}
         onDebugOpen={setDebugOpen}
       />
-      {account && <AccountBar api={account.api} user={account.user} journalOpen={journalOpen} onJournal={toggleJournal} onLogout={account.onLogout} />}
-      {journal && journalOpen && <JournalPanel source={journal} changes={game?.journalChanges ?? null} onClose={closeJournal} />}
+      {account && <AccountBar api={account.api} user={account.user} journalOpen={journalOpen} onJournal={toggleJournal} onChangeSpot={zones.length > 1 ? openPicker : null} onLogout={account.onLogout} />}
+      {pickerOpen && zones.length > 1 && <ZonePicker zones={zones} currentId={zoneId} onChoose={chooseZone} onClose={closePicker} />}
+      {journal && journalOpen && <JournalPanel source={journal} zoneId={zoneId} changes={game?.journalChanges ?? null} onClose={closeJournal} />}
       <LakeNotices board={game?.notices ?? null} />
       <PersonalNotices notices={game?.personalNotices ?? null} />
       <WorldNotice world={game?.world ?? null} />
-      <ControlsHint controlsUsed={game?.controlsUsed ?? null} />
+      <ControlsHint controlsUsed={game?.controlsUsed ?? null} hasReeds={hasReeds} />
       <ConnectionBanner net={game?.net ?? null} />
     </>
   );

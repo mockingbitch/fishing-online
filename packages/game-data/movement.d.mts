@@ -1,3 +1,6 @@
+import type { ZoneWorld } from './geometry.mjs';
+export type { ChannelWorld, LakeWorld, ZoneWorld } from './geometry.mjs';
+
 export interface MoveState {
   x: number;
   z: number;
@@ -11,13 +14,8 @@ export interface MoveInput {
   run: boolean;
   yaw: number;
 }
-export interface LakeWorld {
-  lake: { centerX: number; centerZ: number; radiusX: number; radiusZ: number };
-  shoreBandM: number;
-  spawnPoints: { x: number; z: number; yaw: number }[];
-}
 export interface MoveZone {
-  world: LakeWorld;
+  world: ZoneWorld;
   movement: { walkSpeedMs: number; runSpeedMs: number };
 }
 export function wrapYaw(yaw: number): number;

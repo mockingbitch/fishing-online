@@ -1,6 +1,7 @@
 import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import fishingData from '@ufj/game-data/fishing' with { type: 'json' };
-import { stepMovement, type MoveInput, type MoveState, type MoveZone } from '@ufj/game-data/movement';
+import { inWater } from '@ufj/game-data/geometry';
+import { stepMovement, type MoveInput, type MoveState, type MoveZone, type ZoneWorld } from '@ufj/game-data/movement';
 import {
   ClientMessageSchema,
   FishingMethod,
@@ -73,7 +74,8 @@ type ServerPayload = NonNullable<MessageInitShape<typeof ServerMessageSchema>['p
 
 export interface FakeZone extends MoveZone {
   id: string;
-  world: MoveZone['world'];
+  /** A lake or a channel: where a float may land is game-data's inWater, as on the Go server. */
+  world: ZoneWorld;
 }
 
 export interface FakeServerOptions {
@@ -247,10 +249,10 @@ export class FakeServer {
     };
     const reel = options.reel ?? { initialDragN: 16, dragStepN: 2, maxDragN: 45, spoolCapacityM: 50 };
     this.initialDragN = reel.initialDragN;
-    const { centerX, centerZ, radiusX, radiusZ } = options.zone.world.lake;
+    const world = options.zone.world;
     this.fishing = new FakeFishing({
       castDistanceM: options.castDistanceM ?? [10, 25],
-      isWater: (x, z) => ((x - centerX) / radiusX) ** 2 + ((z - centerZ) / radiusZ) ** 2 < 1,
+      isWater: (x, z) => inWater(world, x, z),
       ...reel,
     });
   }

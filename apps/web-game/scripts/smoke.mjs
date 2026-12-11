@@ -31,6 +31,12 @@
 // fishing (HUD button follows), the cast goes out as bottom, the rod rests with the rod tip inset
 // and the "waiting on the bottom" framing, the tip moves and the bell rings on a bite, a strike on the
 // pulled-down tip, then the fight is reeled in to a result. No console errors.
+// --zone=<id> (only that case, after logging in; Phase 6 river step 0): opens ?zone=<id> against a server and a
+// client on game data that has it (fixture: make server-fixture FIXTURE=flat-channel and vite-alt with
+// UFJ_GAME_DATA_DIR); on a channel walks to the edge and both ends, casts onto the groyne (refused), fishes
+// one float and one bottom cast, then, with more than one zone, switches zone through "Change spot" and
+// checks that a second tab back in <id> closes the first with 4004. The main run checks that "Change spot"
+// is absent with the shipped data (one zone).
 // Needs Google Chrome; set CHROME_PATH if it is not in a usual macOS or Linux location (lib/chrome.mjs).
 import zones from '@ufj/game-data/zones' with { type: 'json' };
 import os from 'node:os';
@@ -51,6 +57,8 @@ const cpuThrottle = Number(args.find((arg) => arg.startsWith('--cpu-throttle='))
 const dayCycle = args.includes('--day-cycle');
 const firstPerson = args.includes('--first-person');
 const bottomOnly = args.includes('--bottom');
+// --zone=<id>: only the zone case (zoneCase), after logging in.
+const zoneOnly = args.find((arg) => arg.startsWith('--zone='))?.slice('--zone='.length) ?? null;
 // Only the case where the game's chunk cannot be fetched (runs on the in-page fake server).
 const gameChunkFailure = args.includes('--game-chunk-failure');
 const positional = args.filter((arg) => !arg.startsWith('--'));
@@ -1093,6 +1101,256 @@ async function bottomCase(browser, url, screenshotPath, failures) {
   return result;
 }
 
+/**
+ * Phase 6 river step 0, --zone=<id> (only that case, after logging in; docs/design/phase-6-river-step0.md
+ * section 5). Against a server whose game data has that zone, and a client that sees the same data
+ * (scripts/vite-alt.config.mjs with UFJ_GAME_DATA_DIR): the page opens `?zone=<id>`, joins that zone
+ * (the client refuses a Welcome for another), and is drawn. On a channel: walks to the water's edge and
+ * to both ends of the reach and stays on the bank; a cast onto the first solid (the groyne) is refused
+ * as not water; one float cast and one bottom cast are fished (the bite and fight depend on the fish:
+ * a cast without a bite is reported, not failed). With more than one zone the "Change spot" button
+ * shows, and choosing the default zone reloads the page there; a second tab back in <id> takes the seat
+ * and the first tab is closed with 4004. With one zone the button must be absent.
+ */
+async function zoneCase(browser, url, zoneId, screenshotPath, failures) {
+  const fail = (text) => failures.push(`zone ${zoneId}: ${text}`);
+  const zoneUrl = new URL(url);
+  zoneUrl.searchParams.set('zone', zoneId);
+  const { page, errors, ready } = await openWorld(browser, zoneUrl.href);
+  const result = { url: zoneUrl.href, screenshots: [] };
+  const game = () => page.evaluate(() => window.__ufjDebug.game());
+  const shot = async (name, on = page) => {
+    if (!screenshotPath) return;
+    const path = screenshotPath.replace(/\.png$/, `-zone-${name}.png`);
+    await on.screenshot({ type: 'png', path });
+    result.screenshots.push(path);
+  };
+  const until = async (what, test, timeoutMs, on = page) => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const g = await on.evaluate(() => window.__ufjDebug?.game?.() ?? null);
+      if (g && test(g)) return g;
+      if (Date.now() > deadline) {
+        fail(`timed out waiting for ${what} (net ${JSON.stringify(g?.net?.state)}, status ${g?.fishing?.status}, phase ${g?.fishing?.phase})`);
+        return null;
+      }
+      await sleep(60);
+    }
+  };
+  const self = async () => (await game()).serverSelf;
+  try {
+    if (!ready) fail('the world never became ready');
+    const joined = await until('the session', (g) => g.net.state.kind === 'joined', 30000);
+    if (!joined) return result;
+    result.zoneId = joined.zoneId;
+    if (joined.zoneId !== zoneId) fail(`the game opened ${joined.zoneId}`);
+    const info = await page.evaluate(() => window.__ufjDebug.zoneInfo());
+    const zoneData = info.zones;
+    if (info.id !== zoneId) {
+      fail(`the page opened ${info.id}: its game data has no zone ${zoneId} (is the client on the fixture data?)`);
+      return result;
+    }
+    const zoneDef = { id: info.id, world: info.world };
+    result.zonesInPage = zoneData.map((z) => z.id);
+    const changeSpot = (await page.$('[data-testid="change-spot"]')) !== null;
+    result.changeSpotShown = changeSpot;
+    if (changeSpot !== zoneData.length > 1) fail(`"Change spot" is ${changeSpot ? 'shown' : 'hidden'} with ${zoneData.length} zone(s)`);
+    await sleep(1500);
+    await shot('start');
+    const world = zoneDef.world;
+    if (world.channel) {
+      const { originX, originZ, lengthM, widthM } = world.channel;
+      const [n0, n1] = world.walkNM;
+      const sn = (p) => ({ s: +(p.x - originX).toFixed(3), n: +(p.z - originZ).toFixed(3) });
+      result.spawn = sn(await self());
+      result.cameraYaw = (await game()).cameraYaw;
+      // Holds keys until `done` says so, or the player is blocked: the server's position has not changed
+      // for 1.5 s while the page went on drawing at least STILL_FRAMES frames. On SwiftShader the page can
+      // stall for 1 to 2.5 s (long tasks, the lake too); a still position over a stall is not a wall.
+      const STILL_MS = 1500;
+      const STILL_FRAMES = 30;
+      const probe = async () => {
+        const g = await game();
+        return { p: g.serverSelf, frames: g.frames };
+      };
+      const hold = async (keys, done, timeoutMs) => {
+        for (const key of keys) await page.keyboard.down(key);
+        const deadline = Date.now() + timeoutMs;
+        let { p: last, frames: stillFrames } = await probe();
+        let still = Date.now();
+        try {
+          for (;;) {
+            await sleep(60);
+            const { p, frames } = await probe();
+            if (done?.(sn(p))) return sn(p);
+            if (Math.hypot(p.x - last.x, p.z - last.z) > 0.01) {
+              last = p;
+              still = Date.now();
+              stillFrames = frames;
+            } else if (Date.now() - still > STILL_MS && frames - stillFrames >= STILL_FRAMES) return sn(p);
+            if (Date.now() > deadline) return sn(p);
+          }
+        } finally {
+          for (const key of [...keys].reverse()) await page.keyboard.up(key);
+          await sleep(400);
+        }
+      };
+      const walkable = (p) => p.s >= -1e-6 && p.s <= lengthM + 1e-6 && p.n >= n0 - 1e-6 && p.n <= n1 + 1e-6;
+      // 1. To the water's edge.
+      result.edge = await hold(['KeyW'], null, 30000);
+      if (!(Math.abs(result.edge.n - n1) < 0.25)) fail(`W did not reach the water's edge: ${JSON.stringify(result.edge)} (edge n ${n1})`);
+      if (!walkable(result.edge)) fail(`the player left the bank: ${JSON.stringify(result.edge)}`);
+      await shot('edge');
+      // 2. Both ends: A and D, running.
+      result.endA = await hold(['ShiftLeft', 'KeyA'], null, 150000);
+      result.endD = await hold(['ShiftLeft', 'KeyD'], null, 240000);
+      const ends = [result.endA.s, result.endD.s].sort((a, b) => a - b);
+      if (!(ends[0] < 0.3 && ends[1] > lengthM - 0.3)) fail(`A and D did not reach both ends (0 and ${lengthM}): ${JSON.stringify([result.endA, result.endD])}`);
+      for (const p of [result.endA, result.endD]) if (!walkable(p)) fail(`the player left the bank: ${JSON.stringify(p)}`);
+      await shot('end');
+      const towardsZero = result.endA.s < result.endD.s ? 'KeyA' : 'KeyD';
+      const towardsEnd = towardsZero === 'KeyA' ? 'KeyD' : 'KeyA';
+      // 3. In front of the first solid, 5 m back from the water: a short cast (6 to 12 m) lands on it.
+      const solid = (world.solids ?? [])[0];
+      if (solid) {
+        const target = (solid.rect.sM[0] + solid.rect.sM[1]) / 2;
+        const here = sn(await self());
+        const key = target < here.s ? towardsZero : towardsEnd;
+        const keys = Math.abs(target - here.s) > 8 ? ['ShiftLeft', key] : [key];
+        let at = await hold(keys, (p) => (key === towardsZero ? p.s <= target + 4 : p.s >= target - 4), 150000);
+        at = await hold([key], (p) => (key === towardsZero ? p.s <= target + 0.3 : p.s >= target - 0.3), 30000);
+        at = await hold(['KeyS'], (p) => p.n <= n1 - 4.5, 15000);
+        result.atSolid = at;
+        const g = await game();
+        result.cameraYawAtSolid = g.cameraYaw;
+        const facing = Math.abs(Math.atan2(Math.sin(g.cameraYaw), Math.cos(g.cameraYaw)));
+        if (facing > 0.1) fail(`the camera does not face the water (+z) for the solid check: yaw ${g.cameraYaw}`);
+        if (!(at.s > solid.rect.sM[0] + 0.3 && at.s < solid.rect.sM[1] - 0.3)) fail(`could not stand in front of ${solid.id}: ${JSON.stringify(at)}`);
+        await sleep(1500);
+        const before = (await game()).fishing.sent.cast;
+        await page.mouse.move(640, 300);
+        await page.mouse.down();
+        await sleep(40);
+        await page.mouse.up();
+        const refused = await until('the cast onto the solid to be answered', (x) => x.fishing.sent.cast > before && (x.fishing.noticeKind !== null || x.fishing.phase !== 0), 10000);
+        const notice = await page.evaluate(() => document.querySelector('[data-testid="fishing-notice"]')?.textContent ?? null);
+        result.solidCast = { castPower: refused?.fishing.castPower, phase: refused?.fishing.phase, noticeKind: refused?.fishing.noticeKind, notice };
+        if (!refused || refused.fishing.noticeKind !== 'rejected' || !/not reach the water/.test(notice ?? '')) fail(`a cast onto ${solid.id} was not refused as not water: ${JSON.stringify(result.solidCast)}`);
+        await shot('solid-refused');
+        await sleep(3000);
+        // Away from the solid, so the casts below land in open water whatever their power.
+        result.fishingFrom = await hold([towardsZero], (p) => p.s <= solid.rect.sM[0] - 10, 30000);
+        await sleep(1500);
+      }
+      void widthM;
+    }
+    // 4. One float cast and one bottom cast.
+    const fishOnce = async (method) => {
+      const out = { method };
+      const g0 = await game();
+      if (method === 'bottom' && g0.fishing.bottom.selected !== 'bottom') {
+        await page.mouse.move(640, 300);
+        await page.keyboard.press('KeyB');
+        if (!(await until('B to select bottom', (x) => x.fishing.bottom.selected === 'bottom', 5000))) return out;
+      }
+      if (method === 'float' && g0.fishing.bottom.selected !== 'float') {
+        await page.keyboard.press('KeyB');
+        if (!(await until('B to select float', (x) => x.fishing.bottom.selected === 'float', 5000))) return out;
+      }
+      const sent = (await game()).fishing.sent.cast;
+      await page.mouse.move(640, 300);
+      await page.mouse.down();
+      await sleep(600);
+      await page.mouse.up();
+      const waiting = await until(`the ${method} cast to reach WAITING`, (x) => x.fishing.phase === 2 || (x.fishing.sent.cast > sent && x.fishing.noticeKind !== null), 20000);
+      out.float = waiting?.fishing.phase === 2 ? { x: waiting.fishing.float.x, z: waiting.fishing.float.z } : null;
+      out.drawnMethod = waiting?.fishing.bottom.method;
+      if (!waiting || waiting.fishing.phase !== 2) {
+        fail(`the ${method} cast did not reach WAITING (notice ${waiting?.fishing.noticeKind}: ${await page.evaluate(() => document.querySelector('[data-testid="fishing-notice"]')?.textContent)})`);
+        return out;
+      }
+      if (waiting.fishing.bottom.method !== method) fail(`the server's method is ${waiting.fishing.bottom.method}, not ${method}`);
+      await sleep(1500);
+      await shot(`${method}-waiting`);
+      const deadline = Date.now() + 150000;
+      let biting = null;
+      while (Date.now() < deadline) {
+        const x = await game();
+        if (x.fishing.status === 'idle' || x.fishing.phase === 4) break;
+        if (x.fishing.phase === 3 && (method === 'float' || x.fishing.bottom.tipDy < -0.035)) {
+          biting = x;
+          break;
+        }
+        await sleep(30);
+      }
+      if (!biting) {
+        out.noBite = 'no bite within 150 s';
+        console.log(`NOTE: zone ${zoneId}: ${method}: ${out.noBite}; strike and fight NOT checked`);
+        await page.keyboard.press('KeyR');
+        await sleep(3000);
+        return out;
+      }
+      await page.keyboard.down('Space');
+      await sleep(60);
+      await page.keyboard.up('Space');
+      const after = await until('the strike to be answered', (x) => x.fishing.phase === 4 || x.fishing.status === 'idle', 8000);
+      if (after?.fishing.phase === 4) {
+        await shot(`${method}-fight`);
+        await page.keyboard.down('Space');
+        const done = await until('the fight to end', (x) => x.fishing.status === 'idle' && x.fishing.result !== null, 180000);
+        await page.keyboard.up('Space');
+        out.result = done?.fishing.result ?? null;
+      } else {
+        out.result = after?.fishing.result ?? null;
+      }
+      await sleep(1000);
+      await shot(`${method}-result`);
+      await sleep(3000);
+      return out;
+    };
+    result.float = await fishOnce('float');
+    result.bottom = await fishOnce('bottom');
+    // 5. Another zone through the picker, then a second tab back here: the first tab gets 4004.
+    if (changeSpot) {
+      const other = zoneData.find((z) => z.id !== zoneId);
+      await page.click('[data-testid="change-spot"]');
+      await page.waitForSelector('[data-testid="zone-picker"]', { timeout: 5000 }).catch(() => fail('the zone picker did not open'));
+      result.pickerOptions = await page.$$eval('[data-testid^="zone-option-"]', (els) => els.map((el) => ({ id: el.dataset.testid, text: el.textContent, disabled: el.disabled })));
+      await shot('picker');
+      await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 30000 }), page.click(`[data-testid="zone-option-${other.id}"]`)]);
+      result.afterSwitchUrl = page.url();
+      const there = await until(`the session in ${other.id}`, (g) => g.net.state.kind === 'joined' && g.world.ready, 60000);
+      result.afterSwitchZone = there?.zoneId ?? null;
+      if (there?.zoneId !== other.id) fail(`after the switch the game is in ${there?.zoneId}, not ${other.id}`);
+      await sleep(2000);
+      await shot('switched');
+      const second = await browser.newPage();
+      const secondErrors = [];
+      second.on('console', (msg) => msg.type() === 'error' && secondErrors.push(msg.text()));
+      try {
+        await second.goto(zoneUrl.href, { waitUntil: 'load' });
+        const back = await until(`the second tab's session in ${zoneId}`, (g) => g.net.state.kind === 'joined', 60000, second);
+        result.secondTabZone = back?.zoneId ?? null;
+        const replaced = await until('the first tab to be replaced', (g) => g.net.state.kind === 'disconnected', 15000);
+        result.firstTabState = replaced?.net.state ?? null;
+        if (!replaced || replaced.net.state.reason !== 'replaced' || replaced.net.state.code !== 4004) fail(`the first tab was not closed with 4004: ${JSON.stringify(replaced?.net.state)}`);
+        result.firstTabBanner = await page.evaluate(() => document.querySelector('.connection-banner')?.textContent ?? null);
+        await shot('replaced');
+        await shot('second-tab', second);
+        result.secondTabErrors = unexpectedErrors(secondErrors);
+        if (result.secondTabErrors.length > 0) fail(`console errors in the second tab: ${result.secondTabErrors.join(' | ')}`);
+      } finally {
+        await second.close();
+      }
+    }
+    result.consoleErrors = unexpectedErrors(errors);
+    if (result.consoleErrors.length > 0) fail(`console errors: ${result.consoleErrors.join(' | ')}`);
+  } finally {
+    await page.close();
+  }
+  return result;
+}
+
 const browser = await puppeteer.launch({
   executablePath: chromePath,
   headless: true,
@@ -1249,6 +1507,22 @@ if (firstPerson) {
     process.exit(1);
   }
   console.log('SMOKE OK (--first-person)');
+  process.exit(0);
+}
+if (zoneOnly) {
+  let result = null;
+  try {
+    if (!login.loggedIn) failures.push(`zone: could not log in (${login.why}); --zone needs a server with that zone`);
+    else result = await zoneCase(browser, url, zoneOnly, screenshotPath, failures);
+  } finally {
+    await browser.close();
+  }
+  console.log(JSON.stringify(result, null, 2));
+  if (failures.length > 0) {
+    console.error(`SMOKE FAILED\n- ${failures.join('\n- ')}`);
+    process.exit(1);
+  }
+  console.log(`SMOKE OK (--zone=${zoneOnly})`);
   process.exit(0);
 }
 if (bottomOnly) {
@@ -1445,6 +1719,12 @@ try {
     if (!(rect.bottom - rect.top > 60)) failures.push(`character is too small or off screen: ${JSON.stringify(rect)}`);
     if (characterProblem(state.character)) failures.push(`character does not seem to be drawn: ${characterProblem(state.character)}`);
 
+    // "Change spot" shows exactly when the page's game data has more than one zone (docs/design/phase-6-river-step0.md section 5).
+    state.changeSpotShown = (await page.$('[data-testid="change-spot"]')) !== null;
+    const pageZones = (await page.evaluate(() => window.__ufjDebug.zoneInfo?.().zones ?? null)) ?? zones.zones;
+    state.zonesInPage = pageZones.map((z) => z.id);
+    if (state.changeSpotShown !== pageZones.length > 1) failures.push(`"Change spot" is ${state.changeSpotShown ? 'shown' : 'hidden'} although the page's game data has ${pageZones.length} zone(s)`);
+    if (login.loggedIn && (await page.$('[data-testid="account-bar"]')) === null) failures.push('the account bar is missing');
     // Reed beds are a habitat, so they must stand exactly where the zone's data says.
     state.reeds = await page.evaluate(() => window.__ufjDebug.reeds());
     if (!state.reeds || state.reeds.count < 60) failures.push(`too few reeds: ${state.reeds?.count}`);

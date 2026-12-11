@@ -5,6 +5,11 @@
  *
  * validateAll() returns a list of human-readable problems; empty means valid.
  */
+import { inWater, isWalkable } from './geometry.mjs';
+
+// The world geometry moved to geometry.mjs (Phase 6); re-exported so existing importers keep working.
+export { channelCoords, inWater, isLakeWorld, isWalkable, worldBounds } from './geometry.mjs';
+
 const isObj = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -606,25 +611,6 @@ function checkJournalHints(zone, w, problems) {
   }
 }
 
-/**
- * Reference definition of where a player may stand, used by the validator and
- * mirrored by the server and the client. The lake is an ellipse; players walk
- * on a band of shoreBandM metres around it. A point is walkable when it is on
- * or outside the shoreline and on or inside the outer edge of the band.
- */
-export function isWalkable(world, x, z) {
-  const { centerX, centerZ, radiusX, radiusZ } = world.lake;
-  const dx = x - centerX;
-  const dz = z - centerZ;
-  // Written as explicit multiplications, in this exact order, so every
-  // implementation (JavaScript engines, Go) rounds the same way.
-  const sx = dx / radiusX;
-  const sz = dz / radiusZ;
-  const ox = dx / (radiusX + world.shoreBandM);
-  const oz = dz / (radiusZ + world.shoreBandM);
-  return sx * sx + sz * sz >= 1 && ox * ox + oz * oz <= 1;
-}
-
 const finite = (v) => (isNum(v) ? null : 'must be a finite number');
 
 /** True when the angle lies on the arc that runs from fromDeg to toDeg in increasing angle (it may pass 0). */
@@ -633,17 +619,18 @@ export function arcContains(arc, deg) {
   return arc.fromDeg <= arc.toDeg ? a >= arc.fromDeg && a <= arc.toDeg : a >= arc.fromDeg || a <= arc.toDeg;
 }
 
-function inWater(world, x, z) {
-  const dx = (x - world.lake.centerX) / world.lake.radiusX;
-  const dz = (z - world.lake.centerZ) / world.lake.radiusZ;
-  return dx * dx + dz * dz < 1;
-}
-
 const degree = (v) => (isNum(v) && v >= 0 && v < 360 ? null : 'must be a number in [0, 360)');
 
 function checkHabitats(zone, w, problems) {
   const arcs = [];
-  if (checkObject(zone.features, `${w}.features`, { reedArcs: SKIP }, problems)) {
+  const kind = worldKind(zone.world);
+  // Rule 4 of docs/design/phase-6-river-step0.md section 2: reed arcs are angles around a lake
+  // centre, so a lake needs them (possibly empty) and a channel may not have them.
+  if (kind === 'channel') {
+    if (zone.features !== undefined && checkObject(zone.features, `${w}.features`, { reedArcs: SKIP }, problems) && zone.features.reedArcs !== undefined) {
+      problems.push(`${w}.features.reedArcs: a channel has no reed arcs (lake only)`);
+    }
+  } else if (checkObject(zone.features, `${w}.features`, { reedArcs: SKIP }, problems)) {
     checkList(zone.features.reedArcs, `${w}.features.reedArcs`, problems, (arc, aw) => {
       if (!checkObject(arc, aw, { id: snakeId, fromDeg: degree, toDeg: degree }, problems)) return;
       if (degree(arc.fromDeg) || degree(arc.toDeg)) return;
@@ -663,9 +650,15 @@ function checkHabitats(zone, w, problems) {
   const regions = [];
   checkList(zone.habitats.regions, `${w}.habitats.regions`, problems, (region, rw) => {
     regions.push(region);
-    checkObject(region, rw, { id: snakeId, nameVi: str, density: SKIP, densityAt: SKIP, circle: SKIP, shoreBand: SKIP }, problems);
-    const shapes = ['circle', 'shoreBand'].filter((key) => region[key] !== undefined);
-    if (shapes.length !== 1) problems.push(`${rw}: needs exactly one of circle, shoreBand`);
+    checkObject(region, rw, { id: snakeId, nameVi: str, density: SKIP, densityAt: SKIP, circle: SKIP, shoreBand: SKIP, strip: SKIP, rect: SKIP }, problems);
+    // Rule 5: a lake uses circle and shoreBand, a channel strip and rect.
+    const allowed = kind === 'channel' ? CHANNEL_SHAPES : kind === 'lake' ? LAKE_SHAPES : [...LAKE_SHAPES, ...CHANNEL_SHAPES];
+    for (const key of [...LAKE_SHAPES, ...CHANNEL_SHAPES]) {
+      if (region[key] !== undefined && !allowed.includes(key)) problems.push(`${rw}.${key}: a ${kind} region uses ${allowed.join(' or ')}`);
+    }
+    const shapes = allowed.filter((key) => region[key] !== undefined);
+    if (shapes.length !== 1) problems.push(`${rw}: needs exactly one of ${allowed.join(', ')}`);
+    checkChannelShape(zone, region, rw, problems);
     if (region.circle !== undefined && checkObject(region.circle, `${rw}.circle`, { x: finite, z: finite, radiusM: inRange(2, 60) }, problems)) {
       const world = zone.world;
       const worldOk = isObj(world) && isObj(world.lake) && [world.lake.centerX, world.lake.centerZ].every(isNum) && pos(world.lake.radiusX) === null && pos(world.lake.radiusZ) === null;
@@ -694,8 +687,10 @@ function checkHabitats(zone, w, problems) {
     checkDensityAt(region, rw, zoneSpecies, problems);
   });
   checkDensitySetsPresent(regions, zoneSpecies, w, problems);
-  // The last region must catch every remaining point in the water, and only the last one may be open-ended.
-  regions.forEach((region, i) => {
+  if (kind === 'channel') {
+    checkChannelRegions(zone, regions, w, problems);
+  } else regions.forEach((region, i) => {
+    // The last region must catch every remaining point in the water, and only the last one may be open-ended.
     const band = isObj(region.shoreBand) ? region.shoreBand : null;
     const openEnded = band !== null && Array.isArray(band.distM) && band.distM[1] === null;
     const isLast = i === regions.length - 1;
@@ -708,6 +703,45 @@ function checkHabitats(zone, w, problems) {
     if (!present.has(id)) problems.push(`${w}.habitats: ${id} has no density above zero anywhere, so it could never bite`);
   }
   checkReedBandsNotShadowed(zone, arcs, regions, w, problems);
+}
+
+const LAKE_SHAPES = ['circle', 'shoreBand'];
+const CHANNEL_SHAPES = ['strip', 'rect'];
+
+/**
+ * strip { nM: [from, to] } and rect { sM, nM } regions of a channel (docs/design/phase-6-river-step0.md
+ * section 1): half-open ranges, inside the channel.
+ */
+function checkChannelShape(zone, region, rw, problems) {
+  const c = validChannel(zone.world);
+  if (region.strip !== undefined && checkObject(region.strip, `${rw}.strip`, { nM: SKIP }, problems)) {
+    const err = spanIn(0, c ? c.widthM : Infinity)(region.strip.nM);
+    if (err) problems.push(`${rw}.strip.nM: ${err}`);
+  }
+  if (region.rect !== undefined && checkObject(region.rect, `${rw}.rect`, { sM: SKIP, nM: SKIP }, problems)) {
+    const sErr = spanIn(0, c ? c.lengthM : Infinity)(region.rect.sM);
+    const nErr = spanIn(0, c ? c.widthM : Infinity)(region.rect.nM);
+    if (sErr) problems.push(`${rw}.rect.sM: ${sErr}`);
+    if (nErr) problems.push(`${rw}.rect.nM: ${nErr}`);
+  }
+}
+
+/** Rule 5 for a channel: the strips cover [0, widthM] and the last region is a strip. */
+function checkChannelRegions(zone, regions, w, problems) {
+  const last = regions[regions.length - 1];
+  if (!isObj(last) || last.strip === undefined) problems.push(`${w}.habitats.regions: the last region of a channel must be a strip`);
+  const c = validChannel(zone.world);
+  if (!c) return;
+  const spans = regions
+    .filter((r) => isObj(r) && isObj(r.strip) && spanIn(0, c.widthM)(r.strip.nM) === null)
+    .map((r) => r.strip.nM)
+    .sort((a, b) => a[0] - b[0]);
+  let covered = 0;
+  for (const [from, to] of spans) {
+    if (from > covered) break;
+    covered = Math.max(covered, to);
+  }
+  if (covered < c.widthM) problems.push(`${w}.habitats.regions: the strips must cover nM [0, ${c.widthM}] of the channel; nM ${covered} is not covered`);
 }
 
 // ---- density sets by time of day (Phase 6), docs/content/world/day-night-weather.md section 4, rule 3
@@ -840,10 +874,71 @@ function checkReedBandsNotShadowed(zone, arcs, regions, w, problems) {
   });
 }
 
+/**
+ * Which geometry a world has: 'lake', 'channel', or null when it does not have exactly one of the
+ * two keys (rule 1 of docs/design/phase-6-river-step0.md section 2; checkWorld reports it).
+ */
+function worldKind(world) {
+  if (!isObj(world)) return null;
+  const kinds = ['lake', 'channel'].filter((key) => world[key] !== undefined);
+  return kinds.length === 1 ? kinds[0] : null;
+}
+
+/** [lo, hi] with min <= lo < hi <= max; an error string or null. */
+const spanIn = (min, max) => (v) =>
+  Array.isArray(v) && v.length === 2 && isNum(v[0]) && isNum(v[1]) && v[0] >= min && v[0] < v[1] && v[1] <= max
+    ? null
+    : `must be [from, to] with ${min} <= from < to <= ${max}`;
+
+/** The channel shape when it is valid enough to measure against, else null. */
+function validChannel(world) {
+  const c = isObj(world) ? world.channel : undefined;
+  return isObj(c) && isNum(c.originX) && isNum(c.originZ) && pos(c.lengthM) === null && pos(c.widthM) === null ? c : null;
+}
+
+/** Channel world rules 2 and 3: walkNM n0 < n1 <= 0, solids with unique ids inside the channel. Returns whether the geometry is usable. */
+function checkChannelWorld(world, w, problems) {
+  checkObject(world, `${w}.world`, { channel: SKIP, walkNM: SKIP, solids: SKIP, spawnPoints: SKIP }, problems);
+  checkObject(world.channel, `${w}.world.channel`, { originX: finite, originZ: finite, lengthM: pos, widthM: pos }, problems);
+  const c = validChannel(world);
+  const walk = world.walkNM;
+  const walkOk = Array.isArray(walk) && walk.length === 2 && isNum(walk[0]) && isNum(walk[1]) && walk[0] < walk[1] && walk[1] <= 0;
+  if (!walkOk) problems.push(`${w}.world.walkNM: must be [n0, n1] with n0 < n1 <= 0`);
+  let solidsOk = true;
+  if (world.solids !== undefined) {
+    const before = problems.length;
+    checkList(world.solids, `${w}.world.solids`, problems, (solid, sw) => {
+      if (!checkObject(solid, sw, { id: snakeId, rect: SKIP }, problems)) return;
+      if (!checkObject(solid.rect, `${sw}.rect`, { sM: SKIP, nM: SKIP }, problems)) return;
+      const sErr = c ? spanIn(0, c.lengthM)(solid.rect.sM) : null;
+      const nErr = c ? spanIn(0, c.widthM)(solid.rect.nM) : null;
+      if (sErr) problems.push(`${sw}.rect.sM: ${sErr} (inside the channel)`);
+      if (nErr) problems.push(`${sw}.rect.nM: ${nErr} (inside the channel)`);
+    }, { min: 0 });
+    solidsOk = problems.length === before;
+  }
+  return c !== null && walkOk && solidsOk;
+}
+
 function checkWorld(zone, w, problems) {
   const world = zone.world;
-  if (!checkObject(world, `${w}.world`, { lake: SKIP, shoreBandM: pos, spawnPoints: SKIP }, problems)) return;
-  const lakeOk = checkObject(world.lake, `${w}.world.lake`, { centerX: finite, centerZ: finite, radiusX: pos, radiusZ: pos }, problems);
+  if (!isObj(world)) {
+    problems.push(`${w}.world: must be an object`);
+    return;
+  }
+  const kind = worldKind(world);
+  if (kind === null) {
+    problems.push(`${w}.world: needs exactly one of lake, channel`);
+    return;
+  }
+  let geometryOk;
+  if (kind === 'lake') {
+    checkObject(world, `${w}.world`, { lake: SKIP, shoreBandM: pos, spawnPoints: SKIP }, problems);
+    const lakeOk = checkObject(world.lake, `${w}.world.lake`, { centerX: finite, centerZ: finite, radiusX: pos, radiusZ: pos }, problems);
+    geometryOk = lakeOk && pos(world.shoreBandM) === null && [world.lake.centerX, world.lake.centerZ].every(isNum) && pos(world.lake.radiusX) === null && pos(world.lake.radiusZ) === null;
+  } else {
+    geometryOk = checkChannelWorld(world, w, problems);
+  }
   if (!Array.isArray(world.spawnPoints)) {
     problems.push(`${w}.world.spawnPoints: must be a list`);
     return;
@@ -852,7 +947,6 @@ function checkWorld(zone, w, problems) {
     problems.push(`${w}.world.spawnPoints: needs at least maxPlayers (${zone.maxPlayers}) points`);
   }
   const seen = new Set();
-  const geometryOk = lakeOk && pos(world.shoreBandM) === null && [world.lake.centerX, world.lake.centerZ].every(isNum) && pos(world.lake.radiusX) === null && pos(world.lake.radiusZ) === null;
   world.spawnPoints.forEach((point, i) => {
     const pw = `${w}.world.spawnPoints.#${i}`;
     if (!checkObject(point, pw, { x: finite, z: finite, yaw: finite }, problems)) return;
@@ -860,6 +954,7 @@ function checkWorld(zone, w, problems) {
     const key = `${point.x},${point.z}`;
     if (seen.has(key)) problems.push(`${pw}: duplicate position`);
     seen.add(key);
+    // Rule 6: every spawn point is walkable.
     if (geometryOk && !isWalkable(world, point.x, point.z)) problems.push(`${pw}: is not on the walkable shore band`);
   });
 }

@@ -28,15 +28,20 @@ npm run validate -w @ufj/game-data  # kiểm tra dữ liệu đang có
 
 ## Vùng đi được
 
-Mỗi khu vực có `world`: hồ là một ellipse (`lake`), người chơi đi trên một dải rộng `shoreBandM` mét quanh hồ. Một điểm đi được khi nó nằm trên hoặc ngoài đường bờ, và trên hoặc trong mép ngoài của dải. Định nghĩa chuẩn là hàm `isWalkable(world, x, z)` trong `validate.mjs`; server và client phải cho cùng kết quả.
+Mỗi khu vực có `world` với đúng một trong hai dạng (Phase 6, `docs/design/phase-6-river-step0.md`):
 
-`movement` chứa tốc độ đi bộ và chạy (m/s). `spawnPoints` phải nằm trên dải và có ít nhất `maxPlayers` điểm.
+- **Hồ** (`lake`): một ellipse, người chơi đi trên một dải rộng `shoreBandM` mét quanh hồ. Một điểm đi được khi nó nằm trên hoặc ngoài đường bờ, và trên hoặc trong mép ngoài của dải. Nước là phần trong đường bờ.
+- **Kênh** (`channel`): đoạn thẳng theo trục x, tọa độ `s = x − originX` (0 → `lengthM`, xuôi dòng) và `n = z − originZ` (0 ở bờ gần, `widthM` ở bờ xa). Người chơi đi ở `s ∈ [0, lengthM]`, `n ∈ walkNM` (`n0 < n1 ≤ 0`). Nước là `0 < s < lengthM`, `0 < n < widthM`, trừ các khối rắn `solids` (kè, hình chữ nhật đóng). Vùng habitat của kênh là `strip { nM }` và `rect { sM, nM }`, nửa mở; các `strip` phủ kín `[0, widthM]` và vùng cuối là `strip`. Kênh không có `features.reedArcs`. Chưa có kênh trong `data/`; chỉ có trong fixture `fixtures/flat-channel.patch.json`.
+
+Định nghĩa chuẩn là `isWalkable`, `inWater`, `worldBounds`, `channelCoords` trong `geometry.mjs` (`validate.mjs` export lại); server Go (`gamedata/geometry.go`) phải cho cùng kết quả từng bit, kiểm bằng `testdata/geometry-vectors.json`.
+
+`movement` chứa tốc độ đi bộ và chạy (m/s). `spawnPoints` phải đi được và có ít nhất `maxPlayers` điểm.
 
 ## Di chuyển
 
 `movement.mjs` là bản tham chiếu cho một bước di chuyển trong một tick: kẹp hướng về độ dài tối đa 1, bước đủ nếu điểm đến đi được, nếu không thì thử riêng trục x, rồi riêng trục z, nếu không thì đứng yên. Client dùng module này để dự đoán di chuyển của chính người chơi; server Go viết lại cùng luật và là bên quyết định.
 
-`testdata/movement-vectors.json` được sinh từ bản tham chiếu (`node make-movement-vectors.mjs`). Test của server Go chạy lại các vector này, nhờ đó hai bản cài đặt không lệch nhau. Sửa luật di chuyển thì phải sinh lại vector và sửa cả hai phía trong cùng thay đổi.
+`testdata/movement-vectors.json` (hồ `freshwater_lake_01`), `testdata/movement-vectors-channel.json` (kênh `channel_flat_01` của fixture `flat-channel`) và `testdata/geometry-vectors.json` được sinh từ bản tham chiếu (`node make-movement-vectors.mjs`; file nào còn qua `--check` thì được giữ nguyên từng byte). Test của server Go chạy lại các vector này, nhờ đó hai bản cài đặt không lệch nhau. Sửa luật di chuyển thì phải sinh lại vector và sửa cả hai phía trong cùng thay đổi.
 
 `testdata/bottom-tip-vectors.json` (Phase 6, câu đáy) thì ngược lại: do server Go sinh (`cd services/server && GEN_BOTTOM_VECTORS=1 go test -count=1 ./internal/fishing -run TestBottomTipVectors`). Tín hiệu đầu cần chỉ viết bằng Go; phía JavaScript chỉ đọc file này để kiểm luật chuông. Đổi `bottomBite`, `fishing.bite.leadInS` hoặc `settleS` thì phải sinh lại trong cùng thay đổi.
 
