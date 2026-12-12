@@ -410,6 +410,11 @@ rejects('normal sign as strong as a spooked one', (d) => (d.fishing.fishAi.signs
 rejects('missing float view radius', (d) => delete d.fishing.fishAi.signs.floatViewM, 'floatViewM');
 rejects('float view radius too large', (d) => (d.fishing.fishAi.signs.floatViewM = 40), 'floatViewM');
 rejects('misspelt fishAi key', (d) => (d.fishing.fishAi.landingSettle = 6), 'unknown key "landingSettle"');
+rejects('missing crowd balance time constant', (d) => delete d.fishing.fishAi.crowdBalanceTauS, 'crowdBalanceTauS');
+rejects('crowd balance time constant of zero', (d) => (d.fishing.fishAi.crowdBalanceTauS = 0), 'crowdBalanceTauS: must be a number in [1, 600]');
+rejects('negative crowd balance time constant', (d) => (d.fishing.fishAi.crowdBalanceTauS = -20), 'crowdBalanceTauS');
+rejects('crowd balance time constant above ten minutes', (d) => (d.fishing.fishAi.crowdBalanceTauS = 601), 'crowdBalanceTauS');
+rejects('crowd balance time constant as a string', (d) => (d.fishing.fishAi.crowdBalanceTauS = '20'), 'crowdBalanceTauS');
 
 test('arcContains handles arcs that pass through zero degrees', () => {
   const arc = { fromDeg: 347, toDeg: 19 };

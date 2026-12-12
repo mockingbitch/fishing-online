@@ -247,7 +247,7 @@ Mục tiêu ở cột chạng vạng và cột đêm.
 ### Các cổng khác
 
 - **Đạt cả hai buổi:** T11, T12a–c, T13 (±10 %), T32, T32b, T33, T35.
-- **T34 chạng vạng: mục tiêu ≥ 1,25×** (review đồng ý): đo 1,285–1,290× qua 3 seed, 1,286× với chép thềm 0,75. Giờ ăn có nhiều cá hơn nên hai người câu sát nhau ít phải giành cá hơn; chênh khoảng 0,5 s trung vị, người chơi không cảm nhận được. Biên an toàn mỏng (khoảng 0,02×). T34 ban đêm 1,324× đạt ngưỡng cũ ≥ 1,3×.
+- **T34 chạng vạng: mục tiêu ≥ 1,25×** (review đồng ý): đo 1,285–1,290× qua 3 seed, 1,286× với chép thềm 0,75. Giờ ăn có nhiều cá hơn nên hai người câu sát nhau ít phải giành cá hơn; chênh khoảng 0,5 s trung vị, người chơi không cảm nhận được. Biên an toàn mỏng (khoảng 0,02×). T34 ban đêm 1,324× đạt ngưỡng cũ ≥ 1,3×. **Thay bởi quyết định 2026-12-12:** T34 ≥ 1,1× ở mọi buổi, cùng luật P8 (`docs/content/fish-ai/crowding.md`).
 
 ### D3: một buổi câu 60 phút bắt đầu ở bất kỳ giờ nào
 
@@ -414,5 +414,5 @@ Các đối tượng:
 | MINOR: Low mất IBL; probe vẽ cả cảnh gây giật; Preetham không có ban đêm | Probe chỉ vẽ mái vòm trời, 32–64 px, mọi preset, 30–60 s, có lọc. Shader sao/trăng riêng. Chi phí client nâng lên 6–7 ngày |
 | MINOR: lập luận chống sửa client bị ngược; Weber không ổn định trên nền tối | Sửa mục 10; đo trên luminance tuyến tính, có sàn cho nền |
 | MINOR: D6 phải phát lại chuỗi pha | Sửa D6 |
-| T34 chạng vạng | Review đồng ý ≥ 1,25×; ghi biên mỏng |
+| T34 chạng vạng | Review đồng ý ≥ 1,25×; ghi biên mỏng. Thay 2026-12-12: ≥ 1,1× mọi buổi (P8, `crowding.md`) |
 | D5 | Review đã đo với một phao: ném lại không bao giờ nhanh hơn để yên |

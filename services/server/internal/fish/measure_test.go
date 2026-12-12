@@ -158,7 +158,10 @@ type periodTargets struct {
 	// deg, per minute; a lower bound, or an upper one when t37AtMost.
 	t37       float64
 	t37AtMost bool
-	// T34 lower bound, x.
+	// T34 lower bound, x. 1.1 in every period since P8, the shared water
+	// (docs/content/fish-ai/crowding.md; chosen by the user 2026-12-11/12):
+	// two floats side by side still bite more slowly than one, but P8 keeps
+	// the water they share at its density integral.
 	t34 float64
 }
 
@@ -173,7 +176,7 @@ var targetsByPeriod = map[string]periodTargets{
 		t9a: [2]float64{8, 15}, t9b: [2]float64{110, 180}, t9b2: 70,
 		t28Regions: []string{"shelf", "landing_bay"}, t28: 82,
 		t37: 0.15, t37AtMost: true,
-		t34: 1.3,
+		t34: 1.1,
 	},
 	// The specification gives no T9 targets for dusk (its column is only
 	// measured, and inside the day's ranges): the day's are used.
@@ -187,7 +190,7 @@ var targetsByPeriod = map[string]periodTargets{
 		t9a: [2]float64{8, 15}, t9b: [2]float64{110, 180}, t9b2: 70,
 		t28Regions: []string{"shelf", "landing_bay", "margin"}, t28: 88,
 		t37: 0.8,
-		t34: 1.25,
+		t34: 1.1,
 	},
 	"night": {
 		mix: map[string][2]float64{
@@ -199,7 +202,7 @@ var targetsByPeriod = map[string]periodTargets{
 		t9a: [2]float64{16, 28}, t9b: [2]float64{60, 110}, t9b2: 85,
 		t28Regions: []string{"shelf", "landing_bay", "margin"}, t28: 88,
 		t37: 0.5,
-		t34: 1.3,
+		t34: 1.1,
 	},
 }
 
@@ -744,7 +747,7 @@ func measurePeriod(t *testing.T, period string, tg periodTargets) {
 	// measured here, in the same way: the same place, the same limit of
 	// 180 s, the same number of ponds. A wait is only known to the AI step
 	// (0.5 s), so the median is interpolated inside the step it falls in
-	// (medianWait). T34's value is close to its bound, so it takes many
+	// (medianWait). T34's value was close to its bound before P8, so it takes many
 	// more ponds than the other two: with 4 000 the ratio moved by +-0.04
 	// from seed to seed, more than its distance from the bound.
 	{

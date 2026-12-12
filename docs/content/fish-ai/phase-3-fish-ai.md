@@ -101,7 +101,14 @@ Từ sát mép nước, lực 0–0,73 rơi vào `shelf`; lực tối đa rơi c
 
 **P5. Xóa.** Cuối mỗi bước AI, cá thể ROAMING không nằm trong đĩa của mồi nào đang ở dưới nước bị xóa. Hệ quả: khi mồi rời nước, cá thể quanh nó (không nằm trong đĩa mồi khác) biến mất trong vòng một bước AI.
 
-**P6. Không cạn, không bơm được.** Không gì khác thay đổi quần thể. Mỗi lần ném lại nhận một mẫu Poisson mới có kỳ vọng bằng đúng tích phân mật độ (trừ phần S1 xóa), tức bằng kỳ vọng quanh một mồi nằm yên; ném lại không bao giờ làm tăng số cá kỳ vọng. Bài đo T12 kiểm điều này.
+**P6. Không cạn, không bơm được.** Ngoài P1–P5, P7 (`day-night-weather.md`) và P8, không gì khác thay đổi quần thể. Mỗi lần ném lại nhận một mẫu Poisson mới có kỳ vọng bằng đúng tích phân mật độ (trừ phần S1 xóa), tức bằng kỳ vọng quanh một mồi nằm yên; ném lại không bao giờ làm tăng số cá kỳ vọng. Bài đo T12 kiểm điều này.
+
+**P8. Nước chung hồi lại (thêm 2026-12-11, `docs/content/fish-ai/crowding.md`, người dùng chốt).** Mồi được tính là mồi đã lắng (tuổi ≥ `landingSettleS`). O là phần nước nằm dưới ít nhất hai đĩa của mồi được tính. Mỗi bước AI, sau P3, với mỗi loài s: C là số cá loài s trong O (mọi trạng thái), E là tích phân mật độ hiện tại (đã gồm P7) trên O, tính trên lưới 1 m và chỉ tính lại khi tập mồi được tính đổi.
+- C < E: sinh cá với kỳ vọng `dt × (E − C) / crowdBalanceTauS`, đặt theo mật độ bằng phép tỉa Poisson trên đĩa các mồi (mỗi điểm chỉ tính cho mồi rơi sớm nhất phủ nó). Cá mới là ROAMING, hướng ngẫu nhiên, cân nặng như P1.
+- C > E: mỗi cá ROAMING loài s trong O bị xóa với xác suất `min(1, dt × (C − E) / (crowdBalanceTauS × R_s))`, R_s là số cá ROAMING loài s trong O. Xóa im lặng, không có G5.
+- Không đụng cá đã khóa (B2, B8). Không có O thì không rút số ngẫu nhiên nào, nên người câu một mình không đổi từng bit.
+
+Lý do: trước P8, cú cắn, S1 và S2 rút cá khỏi nước chung mà dòng vào P3 chỉ đi qua mép ngoài, nên đông người đứng gần nhau thì nước chung cạn dần: 4–8 người cách 3 m chờ 3–4 lần một mình (ghế giữa tới 400 s) và tỉ lệ loài bị đảo. P8 cài vế "không cạn" của P6 cho nước chung. Đánh đổi người dùng đã chấp nhận: tổng cá lấy ra từ một vùng nước tăng theo số mồi, tác dụng S1/S2 lên người bên cạnh chỉ còn khoảng τ khi có O, và một tài khoản phụ ném lại liên tục cạnh người câu làm người đó nhanh hơn khoảng 10 % (đo trên code thật 2026-12-12: nhỏ nhất 0,897 lần; lúc chốt ước 11–13 %) (mục 8).
 
 ### Từ để ý tới cắn
 
@@ -301,6 +308,7 @@ Xóa khỏi cả ba loài: `"spawnWeight"`.
   "landingSettleS": 6,
   "inspectDistM": 0.6,
   "roamTurnEveryS": 8,
+  "crowdBalanceTauS": 20,
   "signs": {
     "viewM": 20,
     "floatViewM": 6,
@@ -319,7 +327,7 @@ Xóa khỏi cả ba loài: `"spawnWeight"`.
 | `zones[].features` | `reedArcs[]`: `id`, `fromDeg`, `toDeg` |
 | `zones[].habitats` | `regions[]`: `id`, `nameVi`, `density{<loài>}`, và đúng một trong `circle{x, z, radiusM}`, `shoreBand{distM[dưới, trên hoặc null], reedArcsOnly}` |
 | `species[].ai` | `cruiseSpeedMs`; `notice{radiusM, chancePerS}`; `approachSpeedMs`; `inspect{durationS[min, max], takeChance, stillBait?{minFactor, fullAfterS}}`; `spook{splashRadiusM, strikeRadiusM}`; `signs{kind, ambientPerFishPerMin, approach}` với `approach` là `{mode: "none"}`, `{mode: "once", chance, distM[min, max]}` hoặc `{mode: "trail", everyS[min, max]}` |
-| `fishing.fishAi` | `stepHz`, `activeRadiusM`, `maxFishPerBait`, `landingSettleS`, `inspectDistM`, `roamTurnEveryS`, `signs{viewM, floatViewM, jitterM, normalIntensity, spookIntensity, maxSpookSignsPerEvent}` |
+| `fishing.fishAi` | `stepHz`, `activeRadiusM`, `maxFishPerBait`, `landingSettleS`, `inspectDistM`, `roamTurnEveryS`, `crowdBalanceTauS` (P8, > 0), `signs{viewM, floatViewM, jitterM, normalIntensity, spookIntensity, maxSpookSignsPerEvent}` |
 
 `inspect.stillBait` là khóa tùy chọn duy nhất.
 
@@ -455,7 +463,7 @@ Quyết định sớm nhất của trắm là ở tuổi mồi 12 s (6 s lắng 
 | # | Đo | Mục tiêu |
 |---|---|---|
 | T33 | Hai phao cách nhau 3 m ở bến | Trung vị chờ của mỗi người ≤ 1,4 lần một mình |
-| T34 | Hai phao cách nhau 3 m ở `shelf` | Trung vị chờ của mỗi người ≥ 1,3 lần một mình |
+| T34 | Hai phao cách nhau 3 m ở `shelf` | Trung vị chờ của mỗi người ≥ 1,1 lần một mình, mọi buổi (người dùng chốt 2026-12-12 cùng P8; trước đó ≥ 1,3, chạng vạng ≥ 1,25). Đây là quyết định giảm độ tranh cá giữa hai người cạnh nhau, không phải sửa lỗi |
 | T35 | Hai phao cách nhau ≥ 28 m | Như một mình (hai đĩa rời nhau) |
 | T36 | Tick server với 8 người, mỗi người một mồi ở bến | Trong ngân sách tick hiện có |
 
@@ -476,6 +484,7 @@ Thiết kế không giải bài toán bot (PLAN.md mục 12.4).
 | Thả mồi chưa lắng cạnh phao người khác để "che" | B1 chỉ xét mồi đã lắng | Đóng |
 | Kết thúc cú cắn để xóa cá quanh người khác (S2) | Phải có cú cắn của chính mình, tức không spam được; rô phi có bán kính 0 | Người câu sát bên vẫn làm mất chép trong 8 m và trắm trong 12 m của nhau mỗi lần có cú cắn. Là tương tác chủ đích, không phải lỗ hổng |
 | Ném đi ném lại để gieo cá mới | P6; T12 cho thấy ném lại không nhanh hơn để yên quá 1–2 % (ở ven bờ gần như hòa: 99–100 %; ở thềm và mép sậy chậm hơn 3–16 %) | Đóng |
+| Tài khoản phụ hoặc bot ném lại liên tục cạnh người câu để kích P8 | Mồi phải lắng (6 s) mới tạo O; ném lại không có lợi cho chính người ném (C5 trong `crowding.md`) | Người được giúp nhanh hơn khoảng 10 % (đo trên code thật 2026-12-12: nhỏ nhất 0,897 lần; lúc chốt ước 11–13 %) theo trung bình. Người dùng chấp nhận 2026-12-12 vì chưa có kinh tế hay bảng xếp hạng; xem lại khi làm các phần đó (backlog) |
 | Bot thu cần khi thấy dấu hiệu của loài không muốn (G7) | Cái giá: thời gian ném lại cộng 6 giây lắng | Nợ bot, chấp nhận |
 | Bot đọc dấu hiệu xa mồi | Chúng chỉ là bản đồ loài | Không đáng kể |
 | Đứng xa đọc mặt nước của người khác | G1: ngoài 30 m không nhận | Đóng |

@@ -893,8 +893,9 @@ func TestTickStatsReportThePondCounters(t *testing.T) {
 	var out strings.Builder
 	logger := slog.New(slog.NewTextHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	stats := &tickStats{n: 1}
-	stats.log(logger, 2, roomCounters{signsCut: 4}, fish.Counters{CapHits: 5, TotalCapHits: 6, SignsCut: 7})
-	for _, want := range []string{"signs_cut_total=4", "pond_cap_hits_total=5", "pond_total_cap_hits_total=6", "pond_signs_cut_total=7"} {
+	stats.log(logger, 2, roomCounters{signsCut: 4}, fish.Counters{CapHits: 5, TotalCapHits: 6, SignsCut: 7, SharedRecomputes: 8, SharedDiscTests: 9, SharedBorn: 10, SharedRemoved: 11})
+	for _, want := range []string{"signs_cut_total=4", "pond_cap_hits_total=5", "pond_total_cap_hits_total=6", "pond_signs_cut_total=7",
+		"pond_shared_recomputes_total=8", "pond_shared_disc_tests_total=9", "pond_shared_born_total=10", "pond_shared_removed_total=11"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("tick stats line lacks %q: %s", want, out.String())
 		}

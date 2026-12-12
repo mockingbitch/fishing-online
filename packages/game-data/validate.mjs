@@ -1252,6 +1252,10 @@ export function validateFishing(file) {
     landingSettleS: inRange(0, 15),
     inspectDistM: inRange(0, 2, { openLo: true }),
     roamTurnEveryS: inRange(1, 60),
+    // P8 (docs/content/fish-ai/crowding.md): the time constant with which the fish count in water
+    // shared by two or more settled baits returns to its density integral. The server divides by
+    // it; below 1 s it would create or remove most of that water's fish in one step.
+    crowdBalanceTauS: inRange(1, 600),
     signs: SKIP,
   }, problems)) {
     const signsOk = checkObject(file.fishAi.signs, 'fishing.fishAi.signs', {

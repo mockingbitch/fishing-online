@@ -1,7 +1,7 @@
 {
   "balanceStatus": "assumed",
   "source": "prototypes/feel/src/config.ts (fightTuning, session) and constants in prototypes/feel/src/sim/{fight,bite}.ts, 2026-12-02. Not playtested. strikeGraceS, cast.cooldownS, input and limits are new and did not come from the prototype.",
-  "note": "session (2026-12-03, docs/design/phase-4-multiplayer.md section 7): presentLeaseS, awayAfterS and lostAfterS are assumed; reconnectGraceS and hiddenSeatS were set by the user on 2026-12-03 (decisions (a) and (f)), not playtested. Every session duration must be a whole number of server ticks. worldClock and weather (2026-12-03, docs/content/world/day-night-weather.md v2.1 section 4) are assumed; every clock duration and period start must be a whole number of server ticks, and weather.slotS must divide a UTC day. methods (2026-12-09, docs/content/techniques/bottom-fishing.md v2 section 4, docs/design/phase-6-bottom-fishing.md section 3) are assumed: maxTipDeflectM bounds the rod tip signal of bottom fishing; bell drives the client's bell only and the server ignores it. methods.float.plungeCueDepthM and surfaceCueM (2026-12-09, docs/design/phase-6-snakehead.md section 2) are assumed and read by the client only: the plunge cue sounds when the float goes below -plungeCueDepthM, the surface cue when it comes back above -surfaceCueM; validate.mjs allows only a plunge bite to reach plungeCueDepthM.",
+  "note": "session (2026-12-03, docs/design/phase-4-multiplayer.md section 7): presentLeaseS, awayAfterS and lostAfterS are assumed; reconnectGraceS and hiddenSeatS were set by the user on 2026-12-03 (decisions (a) and (f)), not playtested. Every session duration must be a whole number of server ticks. worldClock and weather (2026-12-03, docs/content/world/day-night-weather.md v2.1 section 4) are assumed; every clock duration and period start must be a whole number of server ticks, and weather.slotS must divide a UTC day. methods (2026-12-09, docs/content/techniques/bottom-fishing.md v2 section 4, docs/design/phase-6-bottom-fishing.md section 3) are assumed: maxTipDeflectM bounds the rod tip signal of bottom fishing; bell drives the client's bell only and the server ignores it. methods.float.plungeCueDepthM and surfaceCueM (2026-12-09, docs/design/phase-6-snakehead.md section 2) are assumed and read by the client only: the plunge cue sounds when the float goes below -plungeCueDepthM, the surface cue when it comes back above -surfaceCueM; validate.mjs allows only a plunge bite to reach plungeCueDepthM. fishAi.crowdBalanceTauS (2026-12-11, docs/content/fish-ai/crowding.md, rule P8) is assumed: the time constant with which the fish count in water shared by two or more settled baits returns to its density integral.",
   "simulation": {
     "stepHz": 60
   },
@@ -78,6 +78,7 @@
     "landingSettleS": 6,
     "inspectDistM": 0.6,
     "roamTurnEveryS": 8,
+    "crowdBalanceTauS": 20,
     "signs": {
       "viewM": 20,
       "jitterM": 0.5,

@@ -434,6 +434,12 @@ func TestFishAIRejectsInvalid(t *testing.T) {
 		{"inspect distance zero", func(r map[string]any) { block(r)["inspectDistM"] = 0.0 }, "fishAi.inspectDistM"},
 		{"inspect distance above 2", func(r map[string]any) { block(r)["inspectDistM"] = 2.5 }, "fishAi.inspectDistM"},
 		{"turn below 1", func(r map[string]any) { block(r)["roamTurnEveryS"] = 0.5 }, "fishAi.roamTurnEveryS"},
+		{"crowd tau missing", func(r map[string]any) { delete(block(r), "crowdBalanceTauS") }, "fishAi.crowdBalanceTauS"},
+		{"crowd tau zero", func(r map[string]any) { block(r)["crowdBalanceTauS"] = 0.0 }, "fishAi.crowdBalanceTauS: must be a number in [1, 600]"},
+		{"crowd tau negative", func(r map[string]any) { block(r)["crowdBalanceTauS"] = -20.0 }, "fishAi.crowdBalanceTauS"},
+		{"crowd tau below 1", func(r map[string]any) { block(r)["crowdBalanceTauS"] = 0.5 }, "fishAi.crowdBalanceTauS"},
+		{"crowd tau above 600", func(r map[string]any) { block(r)["crowdBalanceTauS"] = 601.0 }, "fishAi.crowdBalanceTauS"},
+		{"crowd tau not a number", func(r map[string]any) { block(r)["crowdBalanceTauS"] = "20" }, "fishAi.crowdBalanceTauS"},
 		{"view below 10", func(r map[string]any) { signs(r)["viewM"] = 9.0 }, "signs.viewM"},
 		{"view above 100", func(r map[string]any) { signs(r)["viewM"] = 101.0 }, "signs.viewM"},
 		{"float view missing", func(r map[string]any) { delete(signs(r), "floatViewM") }, "signs.floatViewM"},
@@ -471,11 +477,21 @@ func TestFishAIRejectsInvalid(t *testing.T) {
 	want := FishAI{
 		StepHz: int(num(raw, "stepHz")), ActiveRadiusM: num(raw, "activeRadiusM"), MaxFishPerBait: int(num(raw, "maxFishPerBait")),
 		LandingSettleS: num(raw, "landingSettleS"), InspectDistM: num(raw, "inspectDistM"), RoamTurnEveryS: num(raw, "roamTurnEveryS"),
+		CrowdBalanceTauS: num(raw, "crowdBalanceTauS"),
 		Signs: SignTuning{ViewM: num(rawSigns, "viewM"), FloatViewM: num(rawSigns, "floatViewM"), JitterM: num(rawSigns, "jitterM"), NormalIntensity: num(rawSigns, "normalIntensity"),
 			SpookIntensity: num(rawSigns, "spookIntensity"), MaxSpookSignsPerEvent: int(num(rawSigns, "maxSpookSignsPerEvent"))},
 	}
 	if real.FishAI != want || want.StepHz != 2 || want.Signs.ViewM <= 0 {
 		t.Fatalf("fishAi = %+v, file says %+v", real.FishAI, want)
+	}
+	if want.CrowdBalanceTauS <= 0 {
+		t.Fatalf("crowdBalanceTauS = %v, want > 0", want.CrowdBalanceTauS)
+	}
+	// The ends of the crowdBalanceTauS range are accepted.
+	for _, v := range []float64{1, 600} {
+		if f, err := ParseFishing([]byte(edit(t, "fishing.json", func(r map[string]any) { block(r)["crowdBalanceTauS"] = v }))); err != nil || f.FishAI.CrowdBalanceTauS != v {
+			t.Errorf("crowdBalanceTauS %v: %v", v, err)
+		}
 	}
 	// The ends of the floatViewM range are accepted.
 	for _, v := range []float64{0, 15} {

@@ -18,8 +18,15 @@ import (
 
 // TestFloatGoldenRoom is the session half of the M0 evidence of
 // docs/design/phase-6-bottom-fishing.md (section 7 step 0): a golden trace
-// of float fishing through a real room (no network, no database), recorded
-// from the code as it was before bottom fishing was added.
+// of float fishing through a real room (no network, no database), first
+// recorded from the code as it was before bottom fishing was added.
+//
+// Regenerated on 2026-12-12 for rule P8 of the fish AI, the shared water
+// (docs/content/fish-ai/crowding.md): three anglers in one lake share water,
+// so P8 changes their fish. The total before it,
+// c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb, was
+// checked to be reproduced exactly with P8 switched off; the new total is
+// 6a6026b0a99dd923f5055c241b67d12e8d9221feff7e4c7c81e7f3b307df80cc.
 //
 // Three scripted players fish the same lake, with the shared fish AI, for a
 // fixed number of ticks per seed. Each tick records what reaches the wire
@@ -434,7 +441,9 @@ func runRoomGolden(t *testing.T) roomGoldenFile {
 	}
 	out := roomGoldenFile{
 		Comment: "Golden trace of float fishing through a real room (M0 of docs/design/phase-6-bottom-fishing.md). " +
-			"Recorded from the code before bottom fishing. Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
+			"Recorded from the code before bottom fishing; regenerated 2026-12-12 for fish AI rule P8 (docs/content/fish-ai/crowding.md), " +
+			"whose previous total c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb was reproduced exactly with P8 switched off. " +
+			"Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
 		Regenerate: "cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/session -run TestFloatGoldenRoom",
 		Seeds:      roomGoldenSeeds,
 		Ticks:      roomGoldenTicks,
@@ -529,7 +538,7 @@ func TestFloatGoldenRoom(t *testing.T) {
 	if got.Total == want.Total && want.Seeds == roomGoldenSeeds && want.Ticks == roomGoldenTicks {
 		return
 	}
-	t.Errorf("float fishing in the room no longer matches the golden trace recorded before bottom fishing (%s)", roomGoldenPath)
+	t.Errorf("float fishing in the room no longer matches the golden trace (%s)", roomGoldenPath)
 	t.Errorf("total sha256 %s, golden %s", got.Total, want.Total)
 	for i := range got.PerSeed {
 		if i < len(want.PerSeed) && got.PerSeed[i].SHA256 != want.PerSeed[i].SHA256 {

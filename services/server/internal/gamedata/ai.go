@@ -89,7 +89,13 @@ type FishAI struct {
 	// InspectDistM is how close to the bait a fish stops to look at it.
 	InspectDistM   float64
 	RoamTurnEveryS float64
-	Signs          SignTuning
+	// CrowdBalanceTauS is the time constant of P8: in water shared by the
+	// discs of two or more settled baits, the count of fish of a species
+	// moves towards its density integral at (integral - count) / tau fish a
+	// second (docs/content/fish-ai/crowding.md). It must be positive: P8
+	// divides by it.
+	CrowdBalanceTauS float64
+	Signs            SignTuning
 }
 
 // SignTuning holds the constants of surface signs.
@@ -173,6 +179,10 @@ func readFishAI(o *object) FishAI {
 		LandingSettleS: o.numIn("landingSettleS", 0, 15, false),
 		InspectDistM:   o.numIn("inspectDistM", 0, 2, true),
 		RoamTurnEveryS: o.numIn("roamTurnEveryS", 1, 60, false),
+		// At least 1 s: below that P8 would create or remove most of the
+		// shared water's fish in one step. At most 10 minutes: slower than
+		// that, the rule would no longer keep a crowd from emptying the water.
+		CrowdBalanceTauS: o.numIn("crowdBalanceTauS", 1, 600, false),
 	}
 	signs := o.child("signs")
 	out.Signs = SignTuning{

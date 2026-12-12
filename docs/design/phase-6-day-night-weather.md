@@ -244,7 +244,7 @@ Thêm `@babylonjs/materials` `^9.38.0`, khớp với core 9.38.1. Có test kiể
 
 **Simulation:**
 - **`TestMeasurements` theo buổi** (ngày, chạng vạng, đêm; pha đặt giữa buổi, sau nội suy):
-  - Gồm T1–T10, T9, T27–T30, T37, với mục tiêu riêng theo đặc tả mục 5. T34 lúc chạng vạng dùng ngưỡng ≥ 1,25×.
+  - Gồm T1–T10, T9, T27–T30, T37, với mục tiêu riêng theo đặc tả mục 5. T34 lúc chạng vạng dùng ngưỡng ≥ 1,25× (từ 2026-12-12: T34 ≥ 1,1× mọi buổi, cùng luật P8, `docs/content/fish-ai/crowding.md`).
   - T11, T12, T13, T32, T32b, T33, T35 phải đạt ở cả chạng vạng lẫn đêm.
 - **D3:** đồng hồ quay, 8 pha bắt đầu, chênh ≤ 10 % ở ba điểm câu của loài chủ. Báo thêm chênh tức thời và chênh trong phiên 20 phút.
 - **D4:** đủ các cặp chuyển buổi, với một phao và hai phao cách 3 m. Lệch không quá +8 điểm so với lúc t = 0.

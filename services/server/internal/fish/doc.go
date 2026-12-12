@@ -8,7 +8,9 @@
 // the density set of the period of the day, blended over blendS seconds at
 // the start of each period, and rule P7 makes the fish around the baits
 // follow a change. The pond does not read a clock: the room passes the phase
-// of the day to NewPond and to every Step.
+// of the day to NewPond and to every Step. Rule P8, the shared water
+// (docs/content/fish-ai/crowding.md), keeps a crowd from emptying the water
+// it shares.
 //
 // The package is pure: no I/O, no clock, no goroutine, no protocol. All
 // randomness comes from one Rand handed to the Pond, and every number comes
@@ -21,7 +23,13 @@
 // float lands, individuals are sampled in a disc around it (P1) and from
 // then on flow in over its edge (P3), roam (P4) and are dropped when they
 // leave every disc (P5). When the densities change with the time of day, P7
-// removes roaming fish where they fell and adds some where they rose. A roaming fish near a settled bait may notice it,
+// removes roaming fish where they fell and adds some where they rose. In
+// water under the discs of two or more settled baits, P8 brings the number
+// of fish of each species back to its density integral with the time
+// constant fishAi.crowdBalanceTauS: it creates fish where there are too few
+// and silently removes roaming ones where there are too many; with one
+// settled disc, or none overlapping, it does nothing and draws no random
+// number. A roaming fish near a settled bait may notice it,
 // swim to it, look at it and take it or turn away (B1-B6). The fish are
 // shared by everyone in the session.
 //
@@ -66,7 +74,9 @@
 //   - Order inside a Step: the densities of the new phase, and P7 if they
 //     differ from the last step's (removals first, then additions for each
 //     bait in landing order and each species in zone order); baits age; inflow (P3) for each bait in landing
-//     order and each species in zone order; then every fish in creation
+//     order and each species in zone order; P8 for each species in zone
+//     order (births for each bait of a cluster in landing order, or
+//     removals in creation order); then every fish in creation
 //     order (fish that flowed in this step included) does its state's work;
 //     then P5; then the ambient signs (G2). A roaming fish first rolls for
 //     its own sign (G3), then for noticing (B1), and only moves (P4) if it
@@ -101,6 +111,12 @@
 //     limit the work of the server and are far above anything valid data
 //     produces, so they are not balance values and are not in game data. A
 //     session reports the counters in its "tick stats" debug line.
+//   - P8 counts a bait from the step it is settled (the same age as B1)
+//     until it leaves the water. Its shared water is measured on a grid of
+//     sharedCellM (1 m) cells, a technical constant; the measurement is
+//     cached and redone, cluster by cluster, only when the set of counted
+//     baits changes. A fish counts as in the shared water by its exact
+//     position. P8's work is counted (Counters.Shared*).
 //   - Floats on the very same spot (distances equal within 1e-9 m): the
 //     edge their discs share takes inflow (P3) once, for the float that
 //     landed first, and a fish that notices (B1) goes for the bait number

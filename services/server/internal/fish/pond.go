@@ -1,8 +1,10 @@
 package fish
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 
 	"github.com/ufj/server/internal/gamedata"
@@ -41,6 +43,11 @@ const (
 	maxAmbientCandidatesPerSpecies = 64
 	maxSignsPerStep                = 64
 )
+
+// sharedCellM is the side of the square cells over which P8 integrates the
+// area of the shared water, metres. It is a technical constant (how finely
+// an area is measured), not a balance value.
+const sharedCellM = 1.0
 
 // Config is the read-only setup of the ponds of one zone.
 type Config struct {
@@ -90,6 +97,10 @@ func NewConfig(data *gamedata.Data, zoneID string) (*Config, error) {
 		return nil, fmt.Errorf("fish: zone %q has no habitats", zoneID)
 	}
 	tune := data.Fishing.FishAI
+	// P8 divides by its time constant; the loader keeps it in [1, 600].
+	if !(tune.CrowdBalanceTauS > 0) {
+		return nil, fmt.Errorf("fish: fishAi.crowdBalanceTauS must be positive, got %v", tune.CrowdBalanceTauS)
+	}
 	c := &Config{
 		zone:     zone,
 		tune:     tune,
@@ -286,6 +297,16 @@ type Counters struct {
 	CapHits      uint64 // P2 refused a fish
 	TotalCapHits uint64 // the whole-pond bound refused a fish
 	SignsCut     uint64 // signs or ambient candidates over the per-step bounds
+
+	// P8. SharedRecomputes counts the times the shared water was measured
+	// again (its set of counted baits changed); SharedDiscTests every test
+	// of a point against a bait's disc that P8 made, in those measurements
+	// and in its steps; SharedBorn and SharedRemoved the fish it created
+	// and removed.
+	SharedRecomputes uint64
+	SharedDiscTests  uint64
+	SharedBorn       uint64
+	SharedRemoved    uint64
 }
 
 type bait struct {
@@ -293,6 +314,13 @@ type bait struct {
 	x, z    float64
 	age     float64 // seconds since landing, in whole AI steps
 	feeding *fish
+	// counted: settled (age >= landingSettleS), so its disc counts for the
+	// shared water of P8. cluster is its index in Pond.shared.clusters, or
+	// -1 when no other counted disc overlaps it; valid while the shared
+	// water is not dirty.
+	counted bool
+	cluster int
+	rank    int // index in its cluster's landing order
 }
 
 type fish struct {
@@ -304,6 +332,7 @@ type fish struct {
 	state   State
 	bait    *bait
 	dead    bool
+	shared  bool // in the shared water of P8; set by sharedStep for its own use
 
 	inspectLeft float64 // INSPECTING: seconds left
 	// Approach signs (G4).
@@ -330,18 +359,25 @@ type Pond struct {
 	bites []Bite
 	signs []Sign
 
+	shared sharedWater
+
 	Counters Counters
 
 	// Test knobs: measurements that need a rule switched off or observed.
-	noNotice   bool
-	noSplash   bool
-	onDecision func(species int, baitAgeS float64, took bool)
+	noNotice      bool
+	noSplash      bool
+	noShared      bool // P8 off: the rule before it (docs/content/fish-ai/crowding.md)
+	onDecision    func(species int, baitAgeS float64, took bool)
+	onSharedBirth func(owner uint32, x, z float64) // a fish P8 created, and the bait it was drawn for
 }
 
 // NewPond returns an empty pond drawing from rng, at phase dayPhaseS of the
 // day (seconds; clamped like Step's).
 func NewPond(cfg *Config, rng Rand, dayPhaseS float64) *Pond {
 	p := &Pond{cfg: cfg, rng: rng, cur: cfg.newTable(), prev: cfg.newTable()}
+	p.shared.area = make([]float64, len(cfg.zone.Habitats.Regions))
+	p.shared.count = make([]int, len(cfg.species))
+	p.shared.roaming = make([]int, len(cfg.species))
 	p.phase = cfg.clampPhase(dayPhaseS)
 	cfg.densitiesAt(p.phase, p.cur)
 	for sp := range p.cur {
@@ -508,7 +544,7 @@ func (p *Pond) spook(scared []*fish, x, z float64) {
 func (p *Pond) AddBait(owner uint32, x, z float64) []Sign {
 	p.signs = p.signs[:0]
 	p.RemoveBait(owner)
-	b := &bait{owner: owner, x: x, z: z}
+	b := &bait{owner: owner, x: x, z: z, cluster: -1}
 	p.baits = append(p.baits, b)
 	cfg := p.cfg
 
@@ -550,6 +586,9 @@ func (p *Pond) RemoveBait(owner uint32) {
 	b := p.baitOf(owner)
 	if b == nil {
 		return
+	}
+	if b.counted {
+		p.shared.dirty = true
 	}
 	for _, f := range p.fish {
 		if f.bait != b {
@@ -634,6 +673,10 @@ func (p *Pond) Step(viewers []Point, dayPhaseS float64) ([]Bite, []Sign) {
 
 	for _, b := range p.baits {
 		b.age += dt
+		if !b.counted && b.age >= cfg.tune.LandingSettleS {
+			b.counted = true
+			p.shared.dirty = true
+		}
 	}
 
 	// P3: inflow over the edge of every disc.
@@ -657,6 +700,11 @@ func (p *Pond) Step(viewers []Point, dayPhaseS float64) ([]Bite, []Sign) {
 				p.create(b, sp, fx, fz, heading)
 			}
 		}
+	}
+
+	// P8: the water shared by two or more settled baits.
+	if !p.noShared {
+		p.sharedStep()
 	}
 
 	for _, f := range p.fish {
@@ -926,4 +974,330 @@ func (p *Pond) decide(f *fish, ai *gamedata.AI) {
 		return
 	}
 	p.refuse(f)
+}
+
+// sharedWater is P8's view of the shared water O: the water under the discs
+// of two or more counted (settled) baits. The area of O in every habitat
+// region depends on the positions of the counted baits only, so it is
+// measured again only when that set changes (dirty), and only cluster by
+// cluster: a cluster is a set of counted baits whose discs overlap, one to
+// the next. Discs of two clusters never overlap, so every point of O lies
+// in the discs of one cluster alone. All slices are kept between steps.
+type sharedWater struct {
+	dirty    bool
+	clusters []sharedCluster // the clusters of two or more baits, ordered by their first bait
+	area     []float64       // [region]: area of O, m^2
+
+	// Scratch.
+	counted []*bait // the counted baits, in landing order
+	parent  []int   // union-find over counted
+	index   []int   // [root]: index in clusters, or -1
+	size    []int   // [root]: baits in the cluster
+	cover   []int32 // a cluster's cells: how many of its discs hold the cell's centre
+	count   []int   // [species]: C, fish in O
+	roaming []int   // [species]: the roaming ones among them
+}
+
+// sharedCluster is a cluster of counted baits and the box around their
+// discs. baits is in landing order (a bait's rank is its index there); byX
+// holds the same baits by x, and xs their x, so that a point is tested only
+// against the discs that can reach it.
+type sharedCluster struct {
+	baits                  []*bait
+	byX                    []*bait
+	xs                     []float64
+	minX, maxX, minZ, maxZ float64
+}
+
+// resizeInts returns s with length n, reusing its array when it can.
+func resizeInts(s []int, n int) []int {
+	if cap(s) < n {
+		return make([]int, n)
+	}
+	return s[:n]
+}
+
+// nextCluster appends an empty cluster to w.clusters, reusing the arrays of
+// one that was there before, and returns it.
+func (w *sharedWater) nextCluster() *sharedCluster {
+	if len(w.clusters) < cap(w.clusters) {
+		w.clusters = w.clusters[:len(w.clusters)+1]
+	} else {
+		w.clusters = append(w.clusters, sharedCluster{})
+	}
+	cl := &w.clusters[len(w.clusters)-1]
+	cl.baits, cl.byX, cl.xs = cl.baits[:0], cl.byX[:0], cl.xs[:0]
+	cl.minX, cl.maxX, cl.minZ, cl.maxZ = math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
+	return cl
+}
+
+// measureShared finds the clusters of the counted baits and the area of O
+// in every region. The area is the number of cells of sharedCellM whose
+// centre lies in two or more discs of one cluster and in water, by region.
+// The cells sit on one grid whatever the cluster (centres at whole numbers
+// of cells plus one half), so the result is the same as measuring the whole
+// pond at once; every disc marks the cells of its own square only.
+func (p *Pond) measureShared() {
+	cfg := p.cfg
+	w := &p.shared
+	w.dirty = false
+	p.Counters.SharedRecomputes++
+	for r := range w.area {
+		w.area[r] = 0
+	}
+	w.clusters = w.clusters[:0]
+	w.counted = w.counted[:0]
+	for _, b := range p.baits {
+		b.cluster = -1
+		if b.counted {
+			w.counted = append(w.counted, b)
+		}
+	}
+	n := len(w.counted)
+	w.parent, w.index, w.size = resizeInts(w.parent, n), resizeInts(w.index, n), resizeInts(w.size, n)
+	for i := range w.parent {
+		w.parent[i], w.index[i], w.size[i] = i, -1, 0
+	}
+	find := func(i int) int {
+		for w.parent[i] != i {
+			w.parent[i] = w.parent[w.parent[i]]
+			i = w.parent[i]
+		}
+		return i
+	}
+	for i := 0; i < n; i++ {
+		for j := i + 1; j < n; j++ {
+			a, b := w.counted[i], w.counted[j]
+			if math.Hypot(a.x-b.x, a.z-b.z) < 2*cfg.radius {
+				w.parent[find(i)] = find(j)
+			}
+		}
+	}
+	for i := 0; i < n; i++ {
+		w.size[find(i)]++
+	}
+	// Clusters in the order of their first bait, baits in landing order.
+	for i, b := range w.counted {
+		root := find(i)
+		if w.size[root] < 2 {
+			continue
+		}
+		if w.index[root] < 0 {
+			w.index[root] = len(w.clusters)
+			w.nextCluster()
+		}
+		cl := &w.clusters[w.index[root]]
+		b.cluster, b.rank = w.index[root], len(cl.baits)
+		cl.baits = append(cl.baits, b)
+		cl.byX = append(cl.byX, b)
+		cl.minX, cl.maxX = math.Min(cl.minX, b.x-cfg.radius), math.Max(cl.maxX, b.x+cfg.radius)
+		cl.minZ, cl.maxZ = math.Min(cl.minZ, b.z-cfg.radius), math.Max(cl.maxZ, b.z+cfg.radius)
+	}
+	for c := range w.clusters {
+		cl := &w.clusters[c]
+		slices.SortStableFunc(cl.byX, func(a, b *bait) int { return cmp.Compare(a.x, b.x) })
+		for _, b := range cl.byX {
+			cl.xs = append(cl.xs, b.x)
+		}
+		p.measureCluster(cl)
+	}
+}
+
+// measureCluster adds the area of O in one cluster to p.shared.area.
+func (p *Pond) measureCluster(cl *sharedCluster) {
+	cfg := p.cfg
+	w := &p.shared
+	const cell = sharedCellM
+	x0 := math.Floor(cl.minX/cell) * cell
+	z0 := math.Floor(cl.minZ/cell) * cell
+	centre := func(origin float64, i int) float64 { return origin + (float64(i)+0.5)*cell }
+	nx, nz := 0, 0
+	for centre(x0, nx) < cl.maxX {
+		nx++
+	}
+	for centre(z0, nz) < cl.maxZ {
+		nz++
+	}
+	if cap(w.cover) < nx*nz {
+		w.cover = make([]int32, nx*nz)
+	}
+	w.cover = w.cover[:nx*nz]
+	for i := range w.cover {
+		w.cover[i] = 0
+	}
+	// The cells a disc can hold: those whose centre is within radius of its
+	// centre along each axis, one cell of margin on each side.
+	span := func(origin, at float64, size int) (lo, hi int) {
+		lo = max(0, int(math.Floor((at-cfg.radius-origin)/cell-0.5))-1)
+		hi = min(size-1, int(math.Ceil((at+cfg.radius-origin)/cell-0.5))+1)
+		return lo, hi
+	}
+	for _, b := range cl.baits {
+		iLo, iHi := span(x0, b.x, nx)
+		jLo, jHi := span(z0, b.z, nz)
+		for i := iLo; i <= iHi; i++ {
+			x := centre(x0, i)
+			for j := jLo; j <= jHi; j++ {
+				p.Counters.SharedDiscTests++
+				if p.inDisc(b, x, centre(z0, j)) {
+					w.cover[i*nz+j]++
+				}
+			}
+		}
+	}
+	for i := 0; i < nx; i++ {
+		for j := 0; j < nz; j++ {
+			if w.cover[i*nz+j] < 2 {
+				continue
+			}
+			if r := cfg.zone.RegionAt(centre(x0, i), centre(z0, j)); r >= 0 {
+				w.area[r] += cell * cell
+			}
+		}
+	}
+}
+
+// sharedCover returns how many discs of the cluster's baits contain (x, z)
+// and the earliest-landed of them (nil if none). With needFirst false it
+// stops counting at two and first may be any of them.
+func (p *Pond) sharedCover(cl *sharedCluster, x, z float64, needFirst bool) (n int, first *bait) {
+	// Only a bait less than radius away along x can hold the point; the
+	// window is a hair wider so that rounding cannot drop one.
+	reach := p.cfg.radius + 1e-6
+	for k := sort.SearchFloat64s(cl.xs, x-reach); k < len(cl.xs) && cl.xs[k] <= x+reach; k++ {
+		b := cl.byX[k]
+		p.Counters.SharedDiscTests++
+		if !p.inDisc(b, x, z) {
+			continue
+		}
+		n++
+		if first == nil || b.rank < first.rank {
+			first = b
+		}
+		if n == 2 && !needFirst {
+			break
+		}
+	}
+	return n, first
+}
+
+// inShared reports whether a point lies in O.
+func (p *Pond) inShared(x, z float64) bool {
+	for c := range p.shared.clusters {
+		cl := &p.shared.clusters[c]
+		if x <= cl.minX || x >= cl.maxX || z <= cl.minZ || z >= cl.maxZ {
+			continue
+		}
+		if n, _ := p.sharedCover(cl, x, z, false); n >= 2 {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedExpected is E for species sp: the area of O in every region times
+// the density there now (P7's blend included), / 100.
+func (p *Pond) sharedExpected(sp int) float64 {
+	e := 0.0
+	for r, a := range p.shared.area {
+		e += a * p.cur[sp][r] / 100
+	}
+	return e
+}
+
+// sharedStep is P8 (docs/content/fish-ai/crowding.md): in the shared water
+// O, the number of fish of each species returns to its density integral
+// with the time constant tau = fishAi.crowdBalanceTauS. For species s, C is
+// the number of its fish in O, in any state, and E the sum over regions of
+// the area of O there times the density now (P7's blend included) / 100.
+//
+//   - C < E: fish are born, (E - C) dt / tau of them on average, placed
+//     like the density. Every bait of a cluster draws a Poisson number of
+//     points uniformly in its disc, (E - C) dt / (tau E) times the number
+//     P1 draws; a point is kept if it lies in O, the bait is the
+//     earliest-landed counted bait whose disc contains it, and a uniform
+//     roll is below density / dmax. Each point of O so has one bait to fill
+//     it, and the kept points have a mean of (E - C) dt / tau. A new fish
+//     is ROAMING with a random heading.
+//   - C > E: every roaming fish of the species in O is removed, silently,
+//     with probability min(1, dt (C - E) / (tau R)), R the number of them:
+//     (C - E) dt / tau on average. A fish locked to a bait (approaching,
+//     inspecting, feeding) is never touched, and no sign is given.
+//
+// Without O (fewer than two counted baits whose discs overlap) the step
+// draws no random number, so a lone angler's pond is the same, bit for bit,
+// as before the rule.
+func (p *Pond) sharedStep() {
+	cfg := p.cfg
+	w := &p.shared
+	if w.dirty {
+		p.measureShared()
+	}
+	if len(w.clusters) == 0 {
+		return
+	}
+	for sp := range w.count {
+		w.count[sp], w.roaming[sp] = 0, 0
+	}
+	for _, f := range p.fish {
+		f.shared = p.inShared(f.x, f.z)
+		if f.shared {
+			w.count[f.sp]++
+			if f.state == Roaming {
+				w.roaming[f.sp]++
+			}
+		}
+	}
+	dt, tau := cfg.dt, cfg.tune.CrowdBalanceTauS
+	for sp := range cfg.species {
+		if cfg.dmax[sp] <= 0 {
+			continue
+		}
+		e := p.sharedExpected(sp)
+		if !(e > 0) {
+			continue
+		}
+		c := float64(w.count[sp])
+		switch {
+		case c < e:
+			mean := dt * (e - c) / (tau * e) * cfg.dmax[sp] / 100 * cfg.discArea
+			for _, b := range p.baits {
+				if b.cluster < 0 {
+					continue
+				}
+				cl := &w.clusters[b.cluster]
+				for k := p.poisson(mean); k > 0; k-- {
+					r := cfg.radius * math.Sqrt(p.rng.Float64())
+					a := 2 * math.Pi * p.rng.Float64()
+					x, z := b.x+r*math.Cos(a), b.z+r*math.Sin(a)
+					if n, first := p.sharedCover(cl, x, z, true); n < 2 || first != b {
+						continue
+					}
+					if p.rng.Float64() >= p.density(sp, x, z)/cfg.dmax[sp] {
+						continue
+					}
+					before := p.Counters.Created
+					p.create(b, sp, x, z, 2*math.Pi*p.rng.Float64())
+					if born := p.Counters.Created - before; born > 0 {
+						p.Counters.SharedBorn += born
+						if p.onSharedBirth != nil {
+							p.onSharedBirth(b.owner, x, z)
+						}
+					}
+				}
+			}
+		case c > e && w.roaming[sp] > 0:
+			q := math.Min(1, dt*(c-e)/(tau*float64(w.roaming[sp])))
+			removed := false
+			for _, f := range p.fish {
+				if f.sp == sp && f.state == Roaming && f.shared && p.rng.Float64() < q {
+					f.dead, removed = true, true
+					p.Counters.SharedRemoved++
+				}
+			}
+			if removed {
+				p.compact()
+			}
+		}
+	}
 }
