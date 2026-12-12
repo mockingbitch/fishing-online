@@ -146,6 +146,12 @@ type player struct {
 	// taken from the same view (so on the tick a cast ends it is the method
 	// of the cast that ended, not the idle view's empty one).
 	baitMethod gamedata.Method
+	// castBait is the bait kind (fish.Config.BaitKind) of the player's
+	// cast in progress, or of the last one; castBaitID its id. Set only when
+	// a cast is accepted, so a refused CastRequest never changes the bait of
+	// the cast that is out, and kept by a resume like the angler.
+	castBait   int
+	castBaitID string
 
 	// movedLastTick is true when the most recent tick changed the player's
 	// position. Unlike the cosmetic moving flag it has no hold.
@@ -363,6 +369,8 @@ func (r *room) join(req JoinRequest, peer *Peer) (uint32, uint64, ufjv1.JoinReje
 		notPresentSince: r.tick,
 
 		angler: r.newAngler(r.newRand()),
+		// The default bait until a cast says otherwise.
+		castBaitID: r.pondCfg.BaitID(0),
 
 		seatSince: r.now(),
 	}

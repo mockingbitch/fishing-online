@@ -129,6 +129,12 @@ message CastRequest {
   // rejects a method the zone does not offer (REASON_METHOD_NOT_ALLOWED) and a
   // value it does not know (REASON_INVALID_INPUT). UNSPECIFIED is read as FLOAT.
   FishingMethod method = 3;
+  // Bait for this cast, a gear.json bait id. Intent, like the method: the
+  // server rejects an id the zone does not offer in zones[].baits, or does not
+  // know at all (REASON_BAIT_NOT_ALLOWED). Empty is the zone's first bait, the
+  // default one. Phase 6 bait probe: only the dev build sends a value
+  // (?bait=<id>); the bait of a cast is not sent back.
+  string bait_id = 4;
 }
 
 // Fishing method chosen by the player for a cast. Intent, like the yaw.
@@ -361,6 +367,8 @@ message CastRejected {
     REASON_TOO_SOON = 5;
     // The zone does not offer the requested fishing method.
     REASON_METHOD_NOT_ALLOWED = 6;
+    // The zone does not offer the requested bait (CastRequest.bait_id).
+    REASON_BAIT_NOT_ALLOWED = 7;
   }
   Reason reason = 1;
 }

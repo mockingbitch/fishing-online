@@ -1,0 +1,27 @@
+{
+  "note": "JSON merge patch over packages/game-data/data (fixtures.mjs, with the $byId list patch). The bait probe of docs/content/equipment/species-baits.md v2.1 (option D, chosen by the user 2026-12-12; PLAN.md 16, \"Mồi theo loài (Phase 6)\"): adds the bait corn to gear.baits and offers it in freshwater_lake_01 after the default bait (zones[].baits). The attraction of corn is the chance that a fish of each species is willing to eat it (rule B1' of docs/content/fish-ai/phase-3-fish-ai.md): tilapia 0.4, common carp 0.7, grass carp 0.5, snakehead 0.1. All assumed, not playtested. Changes no fish number of the real data: a cast without bait_id, or with basic_bait, fishes exactly as on the real data. Corn reaches a client only through the dev parameter ?bait=corn. Playtest configuration K6 = bait-probe,long-day-clear (species-baits.md section 12.1); do not compose with three-species-balanced, every number of section 5 was measured on the real data. Measurements TB1-TB5: cd services/server && go test -count=1 -timeout 120m ./internal/fish -run TestBaitMeasure -v -fish.bait=tb1,tb3,tb5.",
+  "gear": {
+    "baits": {
+      "$byId": {
+        "corn": {
+          "nameVi": "Ngô hạt",
+          "attraction": {
+            "tilapia": 0.4,
+            "common_carp": 0.7,
+            "grass_carp": 0.5,
+            "snakehead": 0.1
+          }
+        }
+      }
+    }
+  },
+  "zones": {
+    "zones": {
+      "$byId": {
+        "freshwater_lake_01": {
+          "baits": ["basic_bait", "corn"]
+        }
+      }
+    }
+  }
+}

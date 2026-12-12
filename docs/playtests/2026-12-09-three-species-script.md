@@ -28,9 +28,10 @@ Các điểm dưới đây là đề xuất của người soạn. Người dùn
    4. E (P2, dùng cả hai kỹ thuật);
    5. H (bóng cá);
    6. G (P5, đêm mưa);
-   7. F (P6, tắt tiếng).
+   7. F (P6, tắt tiếng);
+   8. I (thăm dò mồi, không phải cổng; bỏ đầu tiên khi thiếu giờ).
 3. Người chơi có phải người ngoài đội không. Phase −1 cần người ngoài đội; Phase 2–3 nhận playtest nội bộ.
-4. Các phần dùng fixture (C, D, F, G, H) có được tính là bằng chứng cho ba tiêu chí mục 3.3 không. Đề xuất: **không**. Ba tiêu chí chỉ lấy từ phần A và B, chạy trên dữ liệu thật.
+4. Các phần dùng fixture (C, D, F, G, H, I) có được tính là bằng chứng cho ba tiêu chí mục 3.3 không. Đề xuất: **không**. Ba tiêu chí chỉ lấy từ phần A và B, chạy trên dữ liệu thật.
 
 ## 1. Câu hỏi cần trả lời
 
@@ -145,6 +146,9 @@ Mất khoảng 30 s. Tài khoản và sổ cá vẫn giữ, vì cùng database `
 | K3 | `three-species-balanced,long-day-clear,weather-overcast` | 0,16 (sáng sớm, mặt trời thấp) | H1 |
 | K4 | `three-species-balanced,long-day-clear,weather-heavy-rain` | 0,175 | H2 |
 | K5 | `three-species-balanced,long-day-clear,weather-heavy-rain` | 0,74 (đêm hẳn) | G |
+| K6 | `bait-probe,long-day-clear` | 0,175 | I (thêm 2026-12-12) |
+
+K6 không ghép `three-species-balanced`, vì các số đo của phần I lấy trên dữ liệu thật. Ở K6 server ghi `bait_id` vào log khi nhận lượt ném; sau mỗi lượt của phần I, đối chiếu `catch_records.bait_id` trong `ufj_fixture` để chắc ngô đang có hiệu lực.
 
 ### Kiểm soát giờ trong ngày và thời tiết
 
@@ -249,6 +253,7 @@ Thời lượng thực tế mỗi người khoảng 100 phút, tính cả đổi
 - **Lượt 1** (khoảng 50 phút): K1 với A, B, E, rồi câu hỏi sau lượt 1.
 - **Nghỉ** ít nhất 10 phút.
 - **Lượt 2** (khoảng 50 phút): K2 với C, D, F; rồi K3, K4 với H; K5 với G; rồi câu hỏi cuối.
+- **Phần I** (khoảng 20 phút, tùy chọn): K6, sau câu hỏi cuối của lượt 2 hoặc thành lượt 3 riêng. Bỏ đầu tiên khi thiếu giờ.
 
 Thiếu giờ thì bỏ theo thứ tự ưu tiên ở mục 0.
 
@@ -370,6 +375,24 @@ Cỡ mẫu chỉ khoảng 5–8 cú mỗi kỹ thuật mỗi người. Gộp c�
 
 Mục 5, câu 8–14.
 
+### Phần I – Thăm dò mồi ngô (K6, 8 + 8 phút, thêm 2026-12-12)
+
+Câu hỏi: người chơi có nhận ra một mồi làm ít rô phi và nhiều chép hơn không, mà không được báo trước. Đề xuất: `docs/content/equipment/species-baits.md` mục 10 và 12. Không phải cổng.
+
+1. Trình duyệt toàn màn hình (ẩn thanh địa chỉ). Không che dòng kết quả.
+2. Câu phao ở bến, 8 phút mỗi lượt. Người lẻ (N1, N3, N5): mồi cám trước; người chẵn: ngô trước. Không nói đổi gì.
+3. Giữa hai lượt: người chơi thu cần; người điều phối tải lại trang với hoặc không có `?bait=corn`; người chơi ném mới.
+4. Sau lượt hai, hỏi mở trước: "Hai lượt vừa rồi có khác nhau không? Khác thế nào?" Ghi nguyên văn.
+5. Rồi hỏi ép chọn, được trả lời "không biết":
+   - "Lượt nào ít rô phi hơn?"
+   - "Lượt nào nhiều chép hơn?"
+6. Cuối cùng: "Nếu được tự chọn mồi, bạn có muốn không? Để làm gì?" (P-B3).
+
+Chấm (một người không biết thứ tự chấm theo các ý trên, viết sẵn trước buổi):
+- "Đúng" là khớp với log của chính người đó (số rô phi, số chép của hai lượt), không phải khớp với loại mồi.
+- **P-B1 đạt:** trong số người có log chênh lệch thật ở cả hai chiều, ít nhất 4/5 (hoặc toàn bộ nếu ít hơn 5) trả lời đúng cả hai câu ép chọn.
+- Ghi riêng người chỉ nói "phao im hơn, thưa hơn" (nhận ra nhịp, không nhận ra chọn loài), và người tự nhắc tới loài ở câu hỏi mở.
+
 ## 5. Câu hỏi sau khi chơi
 
 Sau lượt 1:
@@ -443,6 +466,16 @@ Bộ ghi lượt câu điền sẵn phần lớn các cột: `method`, `period`,
 | N3 | | | | | | | | |
 | N4 | | | | | | | | |
 | N5 | | | | | | | | |
+
+### Thăm dò mồi (phần I)
+
+| Người | Lượt đầu (cám / ngô) | Rô phi, chép lượt cám | Rô phi, chép lượt ngô | `bait_id` trong `catch_records` khớp | Câu trả lời mở (nguyên văn) | Ít rô phi hơn: chọn / đúng | Nhiều chép hơn: chọn / đúng | Muốn tự chọn mồi? Để làm gì |
+|---|---|---|---|---|---|---|---|---|
+| N1 | cám | | | | | | | |
+| N2 | ngô | | | | | | | |
+| N3 | cám | | | | | | | |
+| N4 | ngô | | | | | | | |
+| N5 | cám | | | | | | | |
 
 ## 7. Che dòng kết quả
 

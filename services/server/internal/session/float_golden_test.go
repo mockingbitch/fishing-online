@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/ufj/server/internal/fishing"
+	"github.com/ufj/server/internal/gamedata"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
 )
 
@@ -104,7 +105,9 @@ type goldenBot struct {
 }
 
 type roomRecorder struct {
-	t        *testing.T
+	t *testing.T
+	// bait is the bait id of bot b's next CastRequest.
+	bait     func(b *goldenBot) string
 	g        *rig
 	sink     *fakeSink
 	sunk     int
@@ -295,9 +298,28 @@ func (r *roomRecorder) method(b *goldenBot) ufjv1.FishingMethod {
 	return m
 }
 
-// cast is rig.cast (yaw 0, half power) with bot b's method.
+// baitOf is the bait id of bot b's cast, counted in the coverage.
+func (r *roomRecorder) baitOf(b *goldenBot) string {
+	id := r.bait(b)
+	r.cover["bait:"+id]++
+	return id
+}
+
+// defaultBaits is the bait of the float golden's casts: on alternate pairs
+// of cycles (and out of step between bots) a cast leaves bait_id empty, as
+// every client before the bait probe did, or names the default bait. Both
+// are the default bait, byte for byte the trace recorded before baits
+// existed (TB8 of docs/content/equipment/species-baits.md section 12.3).
+func defaultBaits(b *goldenBot) string {
+	if (b.i+b.cycle/2)%2 == 1 {
+		return "basic_bait"
+	}
+	return ""
+}
+
+// cast is rig.cast (yaw 0, half power) with bot b's method and bait.
 func (r *roomRecorder) cast(b *goldenBot) {
-	r.g.fish(b.i, FishCommand{Kind: FishCast, Yaw: 0, Power: 0.5, Method: r.method(b)})
+	r.g.fish(b.i, FishCommand{Kind: FishCast, Yaw: 0, Power: 0.5, Method: r.method(b), BaitID: r.baitOf(b)})
 }
 
 // act queues bot b's messages for the coming tick.
@@ -314,9 +336,9 @@ func (r *roomRecorder) act(b *goldenBot) {
 		case b.idle == 1 && b.cycle > 0:
 			r.cast(b) // TOO_SOON: the cooldown of the cast that just ended
 		case b.idle == 34 && b.cycle%3 == 1:
-			g.fish(b.i, FishCommand{Kind: FishCast, Yaw: math.Pi, Power: 1, Method: r.method(b)}) // TARGET_NOT_WATER
+			g.fish(b.i, FishCommand{Kind: FishCast, Yaw: math.Pi, Power: 1, Method: r.method(b), BaitID: r.baitOf(b)}) // TARGET_NOT_WATER
 		case b.idle == 34 && b.cycle%3 == 2:
-			g.fish(b.i, FishCommand{Kind: FishCast, Yaw: 0, Power: math.NaN(), Method: r.method(b)}) // INVALID_INPUT
+			g.fish(b.i, FishCommand{Kind: FishCast, Yaw: 0, Power: math.NaN(), Method: r.method(b), BaitID: r.baitOf(b)}) // INVALID_INPUT
 		case b.idle == 36 && b.cycle%4 == 3:
 			// A step, then a cast in the same tick: MOVING. The step
 			// alternates direction so the player stays put over cycles.
@@ -332,7 +354,7 @@ func (r *roomRecorder) act(b *goldenBot) {
 			b.rest, b.reeling, b.froze = 0, false, false
 			yaw := -0.3 + 0.6*b.in.Float64()
 			power := 0.2 + 0.7*b.in.Float64()
-			g.fish(b.i, FishCommand{Kind: FishCast, Yaw: yaw, Power: power, Method: r.method(b)})
+			g.fish(b.i, FishCommand{Kind: FishCast, Yaw: yaw, Power: power, Method: r.method(b), BaitID: r.baitOf(b)})
 			if b.cycle%2 == 0 {
 				// A ReelInput sent with the cast.
 				g.fish(b.i, FishCommand{Kind: FishReel, Reeling: false, DragSteps: int32(b.in.Float64()*7) - 3})
@@ -433,33 +455,55 @@ func (r *roomRecorder) act(b *goldenBot) {
 	}
 }
 
-func runRoomGolden(t *testing.T) roomGoldenFile {
-	data := loadData(t)
+// roomGoldenSpec is what a room golden runs: the game data, the number of
+// scripted players and the bait each of them casts with.
+type roomGoldenSpec struct {
+	data       *gamedata.Data
+	players    int
+	bait       func(b *goldenBot) string
+	comment    string
+	regenerate string
+}
+
+// floatGoldenSpec is TestFloatGoldenRoom's: the game data of the tests
+// (the real data unless -data.fixture), three players, the default bait.
+func floatGoldenSpec(t *testing.T) roomGoldenSpec {
+	return roomGoldenSpec{
+		data:    loadData(t),
+		players: roomGoldenPlayers,
+		bait:    defaultBaits,
+		comment: "Golden trace of float fishing through a real room (M0 of docs/design/phase-6-bottom-fishing.md). " +
+			"Recorded from the code before bottom fishing; regenerated 2026-12-12 for fish AI rule P8 (docs/content/fish-ai/crowding.md), " +
+			"whose previous total c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb was reproduced exactly with P8 switched off. " +
+			"Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
+		regenerate: "cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/session -run TestFloatGoldenRoom",
+	}
+}
+
+func runRoomGolden(t *testing.T, spec roomGoldenSpec) roomGoldenFile {
+	data := spec.data
 	seat, err := data.Fishing.SessionTicks(TickRateHz)
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := roomGoldenFile{
-		Comment: "Golden trace of float fishing through a real room (M0 of docs/design/phase-6-bottom-fishing.md). " +
-			"Recorded from the code before bottom fishing; regenerated 2026-12-12 for fish AI rule P8 (docs/content/fish-ai/crowding.md), " +
-			"whose previous total c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb was reproduced exactly with P8 switched off. " +
-			"Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
-		Regenerate: "cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/session -run TestFloatGoldenRoom",
+		Comment:    spec.comment,
+		Regenerate: spec.regenerate,
 		Seeds:      roomGoldenSeeds,
 		Ticks:      roomGoldenTicks,
 	}
 	total := sha256.New()
 	cover := map[string]int{}
 	for seed := uint32(1); seed <= roomGoldenSeeds; seed++ {
-		g := newRig(t, 1000*seed, roomGoldenPlayers)
+		g := newRigData(t, data, 1000*seed, spec.players)
 		sink := &fakeSink{}
 		g.r.catches, g.r.seat, g.r.gear = sink, seat, data.Gear
 		rec := &roomRecorder{
-			t: t, g: g, sink: sink, h: sha256.New(), keep: seed == 1,
-			cover: cover, outcomes: map[string]int{}, seen: make([]int, roomGoldenPlayers),
+			t: t, g: g, sink: sink, h: sha256.New(), keep: seed == 1, bait: spec.bait,
+			cover: cover, outcomes: map[string]int{}, seen: make([]int, spec.players),
 			userIdx: map[string]int{}, fightTicks: map[uint32]uint32{},
 		}
-		bots := make([]*goldenBot, roomGoldenPlayers)
+		bots := make([]*goldenBot, spec.players)
 		for i := range bots {
 			bots[i] = &goldenBot{i: i, in: fishing.NewRNG(seed*7919 + uint32(i))}
 			rec.userIdx[g.r.find(g.ids[i]).userID.String()] = i
@@ -492,7 +536,7 @@ func runRoomGolden(t *testing.T) roomGoldenFile {
 }
 
 func TestFloatGoldenRoom(t *testing.T) {
-	got := runRoomGolden(t)
+	got := runRoomGolden(t, floatGoldenSpec(t))
 
 	for _, want := range []string{
 		"rejected:REASON_TOO_SOON", "rejected:REASON_TARGET_NOT_WATER", "rejected:REASON_INVALID_INPUT",
@@ -502,6 +546,7 @@ func TestFloatGoldenRoom(t *testing.T) {
 		"outcome:OUTCOME_RETRIEVED", "outcome:OUTCOME_ABANDONED",
 		"phase:FISHING_PHASE_FIGHTING", "fight:frozen", "sign:KIND_SWIRL",
 		"method:FISHING_METHOD_UNSPECIFIED", "method:FISHING_METHOD_FLOAT",
+		"bait:", "bait:basic_bait",
 	} {
 		found := false
 		for _, c := range got.Coverage {

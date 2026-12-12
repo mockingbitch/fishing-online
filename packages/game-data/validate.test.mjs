@@ -402,7 +402,53 @@ rejects('approach sign closer than a fish ever comes', (d) => (sp(d, 'tilapia').
 rejects('inspect distance beyond the start of an approach sign', (d) => (d.fishing.fishAi.inspectDistM = 0.7), 'tilapia.ai.signs.approach.distM');
 rejects('trail interval below one second', (d) => (sp(d, 'common_carp').ai.signs.approach.everyS = [0.2, 5]), 'everyS');
 rejects('bait with no attraction for a species', (d) => delete d.gear.baits[0].attraction.grass_carp, 'attraction.grass_carp');
-rejects('bait attraction above two', (d) => (d.gear.baits[0].attraction.tilapia = 9), 'attraction.tilapia');
+rejects('bait attraction above one', (d) => (d.gear.baits[0].attraction.tilapia = 1.5), 'attraction.tilapia: must be a number in [0, 1]');
+
+// ---- baits of a zone (rule 10, docs/content/equipment/species-baits.md section 4; the Go loader has the same cases)
+const corn = (attraction = { tilapia: 0.4, common_carp: 0.7, grass_carp: 0.5, snakehead: 0.1 }) => ({ id: 'corn', nameVi: 'Ngô hạt', attraction });
+const withCorn = (d, attraction, baits = ['basic_bait', 'corn']) => {
+  d.gear.baits.push(corn(attraction));
+  if (baits !== undefined) d.zones.zones[0].baits = baits;
+};
+test('zone baits: the shipped data offers the default bait only', () => {
+  const d = data();
+  assert.deepEqual(d.gear.baits.map((b) => b.id), [d.gear.defaultLoadout.bait]);
+  for (const z of d.zones.zones) assert.equal(z.baits, undefined, `${z.id} lists baits; only the bait-probe fixture may (PLAN.md 16)`);
+});
+test('zone baits: a second bait after the default one, attraction 0 and 1 included, is valid', () => {
+  assert.deepEqual(problemsAfter((d) => withCorn(d)), []);
+  assert.deepEqual(problemsAfter((d) => withCorn(d, { tilapia: 0, common_carp: 1, grass_carp: 0, snakehead: 0 })), []);
+  assert.deepEqual(problemsAfter((d) => withCorn(d, undefined, undefined)), [], 'a bait no zone offers');
+});
+rejects('zone baits: empty list', (d) => (d.zones.zones[0].baits = []), 'freshwater_lake_01.baits: must be a non-empty list');
+rejects('zone baits: null', (d) => (d.zones.zones[0].baits = null), 'freshwater_lake_01.baits: must be a non-empty list');
+rejects('zone baits: duplicate', (d) => withCorn(d, undefined, ['basic_bait', 'corn', 'corn']), 'freshwater_lake_01.baits: has duplicates');
+rejects('zone baits: unknown bait', (d) => (d.zones.zones[0].baits = ['basic_bait', 'corn']), 'zones.freshwater_lake_01.baits: unknown bait "corn"');
+rejects('zone baits: the first is not the default', (d) => withCorn(d, undefined, ['corn', 'basic_bait']), 'the first bait must be gear.defaultLoadout.bait (basic_bait)');
+rejects('zone baits: the default bait below 1', (d) => (d.gear.baits[0].attraction.common_carp = 0.9), 'the first bait basic_bait must have attraction 1 for common_carp');
+rejects('zone baits: attraction above 1', (d) => withCorn(d, { tilapia: 1.2, common_carp: 1, grass_carp: 1, snakehead: 1 }), 'corn.attraction.tilapia: must be a number in [0, 1]');
+rejects('zone baits: attraction below 0', (d) => withCorn(d, { tilapia: -0.1, common_carp: 1, grass_carp: 1, snakehead: 1 }), 'corn.attraction.tilapia: must be a number in [0, 1]');
+rejects('zone baits: missing a species of the zone', (d) => withCorn(d, { tilapia: 0.4, common_carp: 0.7, snakehead: 0.1 }, undefined), 'gear.baits.corn.attraction.grass_carp: must be a number in [0, 1]');
+rejects('zone baits: attracts no species of the zone', (d) => withCorn(d, { tilapia: 0, common_carp: 0, grass_carp: 0, snakehead: 1 }), 'zones.freshwater_lake_01.baits: corn attracts no species of the zone');
+
+test('bait-probe fixture adds corn to the lake after the default bait, changes nothing else, and composes with long-day-clear (K6)', async () => {
+  const { applyFixture, applyFixtures, loadData } = await import('./fixtures.mjs');
+  const real = loadData();
+  const probe = applyFixture(real, 'bait-probe');
+  assert.deepEqual(validateAll(probe), []);
+  assert.deepEqual(probe.gear.baits, [real.gear.baits[0], { id: 'corn', nameVi: 'Ngô hạt', attraction: { tilapia: 0.4, common_carp: 0.7, grass_carp: 0.5, snakehead: 0.1 } }]);
+  assert.deepEqual(probe.gear.defaultLoadout, real.gear.defaultLoadout);
+  const lake = probe.zones.zones.find((z) => z.id === 'freshwater_lake_01');
+  assert.deepEqual(lake.baits, ['basic_bait', 'corn']);
+  const { baits, ...rest } = lake;
+  assert.deepEqual(rest, real.zones.zones.find((z) => z.id === 'freshwater_lake_01'), 'the lake changes only by its bait list');
+  for (const file of ['species', 'fishing', 'progression']) assert.deepEqual(probe[file], real[file], file);
+  const k6 = applyFixtures(real, 'bait-probe,long-day-clear');
+  assert.deepEqual(validateAll(k6), []);
+  assert.equal(k6.fishing.worldClock.dayLengthS, 7200);
+  assert.deepEqual(k6.zones, probe.zones);
+  assert.deepEqual(k6.gear, probe.gear);
+});
 rejects('missing fishAi block', (d) => delete d.fishing.fishAi, 'fishing.fishAi');
 rejects('fractional AI step rate', (d) => (d.fishing.fishAi.stepHz = 2.5), 'stepHz');
 rejects('active radius too small', (d) => (d.fishing.fishAi.activeRadiusM = 3), 'activeRadiusM');

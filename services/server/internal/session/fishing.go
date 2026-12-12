@@ -28,11 +28,14 @@ const (
 // float32 and are widened unchanged.
 type FishCommand struct {
 	Kind FishKind
-	// Yaw, Power and Method belong to FishCast. Method is the wire value as
-	// sent: the zero value (UNSPECIFIED) means float, so a literal that does
-	// not set it casts a float; any value is checked in room.cast.
+	// Yaw, Power, Method and BaitID belong to FishCast. Method is the wire
+	// value as sent: the zero value (UNSPECIFIED) means float, so a literal
+	// that does not set it casts a float; any value is checked in
+	// room.cast. BaitID is the bait id as sent: empty is the zone's default
+	// bait; any other value is checked in room.cast too.
 	Yaw, Power float64
 	Method     ufjv1.FishingMethod
+	BaitID     string
 	// Reeling and DragSteps belong to FishReel.
 	Reeling   bool
 	DragSteps int32
@@ -63,9 +66,10 @@ type angler interface {
 //   - ReelInput: the last reeling flag wins; drag_steps add up, each
 //     message first clamped to what one message may turn.
 //   - StrikeRequest, RetrieveRequest: remembered as "asked this tick".
-//   - CastRequest: the last one of the tick is kept, yaw, power and method
-//     together (they all ask for the same thing; the newest aim and the
-//     newest choice of method are the player's current ones).
+//   - CastRequest: the last one of the tick is kept, yaw, power, method
+//     and bait together (they all ask for the same thing; the newest aim
+//     and the newest choice of method and bait are the player's current
+//     ones).
 type fishIntent struct {
 	reelSet bool
 	reeling bool
@@ -80,6 +84,7 @@ type fishIntent struct {
 	castSet    bool
 	yaw, power float64
 	method     ufjv1.FishingMethod
+	baitID     string
 }
 
 // fish merges one fishing message into the player's intent for the next
@@ -115,7 +120,7 @@ func (r *room) fish(id uint32, cmd FishCommand) {
 			r.counters.fishMerged++
 		}
 		in.castSet = true
-		in.yaw, in.power, in.method = cmd.Yaw, cmd.Power, cmd.Method
+		in.yaw, in.power, in.method, in.baitID = cmd.Yaw, cmd.Power, cmd.Method, cmd.BaitID
 	}
 }
 
@@ -159,7 +164,7 @@ func (r *room) applyFishIntent(p *player) {
 		p.angler.Retrieve()
 	}
 	if in.castSet {
-		if reason, rejected := r.cast(p, in.yaw, in.power, in.method); rejected {
+		if reason, rejected := r.cast(p, in.yaw, in.power, in.method, in.baitID); rejected {
 			r.send(p, r.encode(&ufjv1.ServerMessage{Payload: &ufjv1.ServerMessage_CastRejected{
 				CastRejected: &ufjv1.CastRejected{Reason: reason},
 			}}))
@@ -177,9 +182,11 @@ func (r *room) applyFishIntent(p *player) {
 // cast applies a CastRequest. The checks run in a fixed order so a request
 // with several problems always gets the same reason: already fishing, too
 // soon after the previous cast, moving, a method value the server does not
-// know (invalid input), then the angler's own order: invalid input, method
-// not allowed in the zone, target not water.
-func (r *room) cast(p *player, yaw, power float64, wireMethod ufjv1.FishingMethod) (ufjv1.CastRejected_Reason, bool) {
+// know (invalid input), a bait the zone does not offer (bait not allowed),
+// then the angler's own order: invalid input, method not allowed in the
+// zone, target not water. Only an accepted cast sets the player's bait, so
+// a refused request never changes the bait of the cast that is out.
+func (r *room) cast(p *player, yaw, power float64, wireMethod ufjv1.FishingMethod, baitID string) (ufjv1.CastRejected_Reason, bool) {
 	if p.angler.View().Phase != fishing.PhaseIdle {
 		return ufjv1.CastRejected_REASON_ALREADY_FISHING, true
 	}
@@ -193,8 +200,18 @@ func (r *room) cast(p *player, yaw, power float64, wireMethod ufjv1.FishingMetho
 	if !known {
 		return ufjv1.CastRejected_REASON_INVALID_INPUT, true
 	}
+	// The bait (rule B1', docs/content/equipment/species-baits.md): one of
+	// the zone's baits, empty for the default one.
+	kind, offered := r.pondCfg.BaitKind(baitID)
+	if !offered {
+		return ufjv1.CastRejected_REASON_BAIT_NOT_ALLOWED, true
+	}
 	switch p.angler.Cast(p.state.X, p.state.Z, yaw, power, method) {
 	case fishing.CastAccepted:
+		p.castBait, p.castBaitID = kind, r.pondCfg.BaitID(kind)
+		if r.logsBaits() {
+			r.logger.Info("cast accepted", "player_id", p.id, "user_id", p.userID.String(), "method", string(method), "bait_id", p.castBaitID, "server_tick", r.tick)
+		}
 		return 0, false
 	case fishing.CastAlreadyFishing:
 		return ufjv1.CastRejected_REASON_ALREADY_FISHING, true
@@ -346,8 +363,11 @@ func (r *room) recordCatch(p *player, res fishing.Result) store.CatchRecord {
 		CaughtAt:         r.now(),
 	}
 	if g := r.gear; g != nil {
-		rec.BaitID, rec.RodID, rec.ReelID, rec.LineID, rec.HookID = g.BaitID, g.RodID, g.ReelID, g.LineID, g.HookID
+		rec.RodID, rec.ReelID, rec.LineID, rec.HookID = g.RodID, g.ReelID, g.LineID, g.HookID
 	}
+	// The bait is the one of the cast that ended, chosen when it was
+	// accepted (it outlives a resume: the seat keeps it).
+	rec.BaitID = p.castBaitID
 	rec.Method = string(res.Method)
 	if rec.Method == "" {
 		// The column refuses an empty method (CHECK fishing_method <> '');
@@ -525,7 +545,7 @@ func (r *room) syncBait(p *player, before fishing.Phase, view fishing.View) {
 	switch {
 	case before == fishing.PhaseCasting && view.Phase == fishing.PhaseWaiting:
 		// The float has landed.
-		r.addSigns(r.pond.AddBait(p.id, view.FloatX, view.FloatZ))
+		r.addSigns(r.pond.AddBaitKind(p.id, view.FloatX, view.FloatZ, p.castBait))
 	case before == fishing.PhaseBiting && view.Phase != fishing.PhaseBiting:
 		// The bite is over: hooked, missed, stolen or retrieved (S2).
 		r.addSigns(r.pond.EndBite(p.id))
@@ -534,6 +554,12 @@ func (r *room) syncBait(p *player, before fishing.Phase, view fishing.View) {
 		r.pond.RemoveBait(p.id)
 	}
 }
+
+// logsBaits reports whether the zone offers more than the default bait. Only
+// then are accepted casts and bites logged with their bait: on a zone with
+// one bait the lines would say nothing, at up to a line a second per
+// player, from the tick goroutine.
+func (r *room) logsBaits() bool { return r.pondCfg.BaitCount() > 1 }
 
 // offerBite hands a fish that took a bait to its owner's angler and returns
 // the BiteSignal to broadcast. If the angler cannot take it the fish is let
@@ -546,6 +572,12 @@ func (r *room) offerBite(bite fish.Bite) []byte {
 		r.counters.bitesRefused++
 		r.logger.Warn("bite refused by the angler", "player_id", bite.Owner, "server_tick", r.tick)
 		return nil
+	}
+	if r.logsBaits() {
+		// Which species took which bait, for the bait playtest (P-B1):
+		// server log only, never sent. A bite the player then misses or
+		// lets be stolen is here too.
+		r.logger.Info("bite", "player_id", p.id, "user_id", p.userID.String(), "species", bite.SpeciesID, "bait_id", p.castBaitID, "server_tick", r.tick)
 	}
 	// Only the moment. What the float does is in each tick's FishingState,
 	// one pose at a time; which fish it is stays on the server.

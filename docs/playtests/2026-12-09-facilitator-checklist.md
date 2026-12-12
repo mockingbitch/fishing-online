@@ -26,7 +26,8 @@ Khâu dựng máy đã chạy thử ngày 2026-12-09 trên Chrome headless (Swif
            three-species-balanced,long-day-clear,weather-overcast \
            three-species-balanced,long-day-clear,weather-heavy-rain \
            snakehead-lake,snakehead-d,long-day-clear snakehead-lake,snakehead-l,long-day-clear \
-           snakehead-lake,weather-clear snakehead-lake,ten-minute-day; do
+           snakehead-lake,weather-clear snakehead-lake,ten-minute-day \
+           bait-probe,long-day-clear; do
     node packages/game-data/make-fixture.mjs "$f" "$(mktemp -d)" || echo "HỎNG: $f"
   done
   ```
@@ -63,7 +64,7 @@ pt_data() {
 
 ## 3. Dựng một cấu hình (mỗi lần đổi phần hay đổi người)
 
-Bảng cấu hình nằm ở từng kịch bản: K1–K5 cho buổi ba loài, D, L, T và N cho buổi cá lóc.
+Bảng cấu hình nằm ở từng kịch bản: K1–K6 cho buổi ba loài, D, L, T và N cho buổi cá lóc. Phần I (K6) có các bước riêng ở mục 5b.
 
 1. [ ] **Lưu log** của người chơi đang chơi (bước 6), vì trang sẽ tải lại.
 2. [ ] Dừng server và Vite bằng Ctrl+C ở terminal của chúng. Kiểm hai cổng đã trống: `ss -ltn | grep -E ':(18097|5215)\b'` không in gì.
@@ -143,6 +144,67 @@ Giờ trong ngày và thời tiết lúc đó đọc ở DevTools: `__ufjDebug.s
 - Thời gian đo bằng `performance.now()` của trang, bước 30 ms. Độ trễ "keng → giật" là theo lúc client nhận trạng thái, không theo giờ server.
 - Wire-tap (`apps/web-game/scripts/lib/wire-tap.mjs`) chỉ cài được từ script puppeteer trước khi trang tải, nên không dùng được với Chrome của người chơi. Buổi thử không cần nó.
 
+## 5b. Phần I – thăm dò mồi (K6)
+
+Kịch bản: `docs/playtests/2026-12-09-three-species-script.md`, phần I. Hai lượt 8 phút, câu phao ở bến. Mồi chỉ đổi qua `?bait=` trên URL, và chỉ bản dev (Vite) đọc tham số này.
+
+**Server ghi gì.** Chỉ ở khu vực có hơn một mồi (K6; mọi cấu hình khác không có các dòng này):
+- `msg="cast accepted"` mỗi lượt ném được nhận, có `player_id`, `user_id`, `method`, `bait_id`.
+- `msg=bite` mỗi cú cắn bắt đầu, có `player_id`, `user_id`, `species`, `bait_id`. Có cả cú cắn người chơi để mất mồi (`BAIT_STOLEN`) hay giật trượt. Loài ở dòng này không gửi xuống client, nên bộ ghi lượt câu không có loài của lượt mất mồi. **Để chấm P-B1, đếm loài từ log server, không từ `__ptlog`.**
+
+**Các bước.**
+
+1. [ ] Lưu log phần trước của người chơi (mục 6).
+2. [ ] Dựng K6 theo mục 3, bước 2–6, với dữ liệu:
+
+   ```bash
+   pt_data bait-probe,long-day-clear 0.175
+   ```
+
+   Log server phải được `tee` vào `$PT/logs/` như ở mục 3, bước 4. Các lệnh dưới đọc từ đó.
+3. [ ] Lượt đầu, mở đúng URL (toàn màn hình bằng F11 của trình duyệt, không che dòng kết quả):
+   - người lẻ (N1, N3, N5), mồi cám: `http://localhost:5215/`
+   - người chẵn (N2, N4), ngô: `http://localhost:5215/?bait=corn`
+4. [ ] Dán bộ ghi lượt câu (mục 5). Ở Console, `__ptlog.bait` phải là `null` (cám) hoặc `"corn"`.
+5. [ ] **Sau lượt ném đầu tiên của lượt**, kiểm server nhận đúng mồi:
+
+   ```bash
+   grep -h 'msg="cast accepted"' "$(ls -t "$PT"/logs/server-*.log | head -1)" | tail -1
+   ```
+
+   Dòng cuối phải có `bait_id=basic_bait` (lượt cám) hoặc `bait_id=corn` (lượt ngô). Không có dòng nào: server không chạy K6, dừng lại và dựng lại. Mồi sai: kiểm URL.
+6. [ ] Hết 8 phút: người chơi thu cần. Lưu log của lượt, trước khi tải lại trang:
+
+   ```js
+   __ptlog.player = 'N1'; __ptlog.part = 'I-cám';   // hoặc 'I-ngô'
+   copy(JSON.stringify(__ptlog, null, 1))
+   ```
+
+   Dán vào `N1-I-cam.json` (hoặc `N1-I-ngo.json`), xem mục 7.
+7. [ ] Đổi mồi **từ DevTools trên màn hình người điều phối**, không thoát toàn màn hình, không gõ vào thanh địa chỉ trước mặt người chơi. Ở Console:
+
+   ```js
+   location.search = '?bait=corn'   // sang ngô
+   location.search = ''             // về cám
+   ```
+
+   Trang tải lại. Dán lại bộ ghi lượt câu, kiểm `__ptlog.bait`, rồi người chơi ném mới. Lặp bước 5 và 6 cho lượt hai.
+   - Chưa kiểm trên máy chơi: toàn màn hình F11 có còn sau khi trang tải lại hay không. Nếu mất, bấm lại F11 trước khi người chơi ném.
+8. [ ] Cuối phần I của mỗi người, đếm cú cắn theo người, mồi và loài từ log server:
+
+   ```bash
+   docker compose exec -T db psql -U ufj -d ufj_fixture -tA -F' ' -c "SELECT id, username FROM users" \
+     | LC_ALL=C sort > "$PT/users.txt"
+   cat "$PT"/logs/server-*.log \
+     | sed -nE 's/.* msg=bite .* user_id=([^ ]+) species=([^ ]+) bait_id=([^ ]+) .*/\1 \3 \2/p' \
+     | LC_ALL=C sort | LC_ALL=C join - "$PT/users.txt" \
+     | awk '{print $4, $2, $3}' | LC_ALL=C sort | uniq -c | tee "$PT/bait-bites-$(date +%F).txt"
+   ```
+
+   Mỗi dòng in ra có dạng `<số cú cắn> <tài khoản> <mồi> <loài>`. Ví dụ `7 n1 basic_bait tilapia` là bảy cú cắn rô phi ở lượt cám của tài khoản `n1`. Đây là số "rô phi, chép" của mỗi lượt trong bảng thăm dò mồi của kịch bản. Bỏ qua dòng của tài khoản thử của người điều phối.
+   - Lệnh đếm mọi cú cắn trong mọi file log ở `$PT/logs/`. Một tài khoản chỉ câu K6 ở phần I, nên mồi tách được hai lượt. Nếu một người chơi phần I hai lần, tách theo file log hoặc theo `server_tick`.
+9. [ ] Xuất `catch_records` có cột `bait_id` (mục 6), đối chiếu: cá lên bờ ở lượt ngô phải có `bait_id = corn`.
+
 ## 6. Lưu log
 
 Trước mỗi lần đổi cấu hình, và cuối mỗi phần:
@@ -154,11 +216,11 @@ copy(JSON.stringify(__ptlog, null, 1))
 
 Rồi dán vào file mới, đúng tên ở bước 7.
 
-Cuối buổi, xuất thêm cá đã lên bờ từ database fixture. Đây là bằng chứng phía server; chỉ có cá lên bờ, không có cú trượt:
+Cuối buổi, xuất thêm cá đã lên bờ từ database fixture. Đây là bằng chứng phía server; chỉ có cá lên bờ, không có cú trượt. Cột `bait_id` là mồi của lượt ném (`basic_bait` ở mọi cấu hình trừ lượt ngô của phần I):
 
 ```bash
 docker compose exec -T db psql -U ufj -d ufj_fixture -c \
-  "SELECT u.username, c.fish_species_id, c.weight, c.fishing_method, c.caught_at
+  "SELECT u.username, c.fish_species_id, c.weight_g, c.bait_id, c.fishing_method, c.caught_at
      FROM catch_records c JOIN users u ON u.id = c.player_id
     WHERE c.caught_at > now() - interval '1 day' ORDER BY c.caught_at" > "$PT/catches-$(date +%F).txt"
 ```
@@ -173,7 +235,9 @@ docs/playtests/2026-12-09-results/
     build.txt                 # git rev, số file đổi, sha256sum $PT/data/*.json của từng cấu hình
     N1-notes.md               # bảng mục 6 của kịch bản, ghi chú quan sát, câu trả lời
     N1-K1.json, N1-K2.json…   # log bộ ghi lượt câu, mỗi cấu hình một file
-    catches.txt               # xuất từ database (bước 6)
+    N1-I-cam.json, N1-I-ngo.json  # phần I, mỗi lượt một file (mục 5b)
+    catches.txt               # xuất từ database (bước 6), có cột bait_id
+    bait-bites.txt            # cú cắn theo người, mồi, loài từ log server (mục 5b, bước 8)
   snakehead/
     …                         # cùng cấu trúc; nhóm P-L5/P-L6: group-N-<người>.json
 ```

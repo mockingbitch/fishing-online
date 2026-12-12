@@ -50,6 +50,19 @@ type Data struct {
 	Progression *Progression
 }
 
+// ZoneBaits returns the bait ids a cast may carry in the zone, the default
+// bait first: the zone's own list, or the default bait alone when it has
+// none.
+func (d *Data) ZoneBaits(z *Zone) []string {
+	if z != nil && len(z.Baits) > 0 {
+		return z.Baits
+	}
+	if d.Gear == nil {
+		return nil
+	}
+	return []string{d.Gear.BaitID}
+}
+
 // SpeciesByID returns the species with the given id, or nil.
 func (d *Data) SpeciesByID(id string) *Species {
 	for _, sp := range d.Species {
@@ -69,7 +82,13 @@ type Zone struct {
 	// when a player joins (docs/design/phase-6-bottom-fishing.md section 1.7).
 	// Nil only for a zone parsed on its own without the field; Load
 	// requires it.
-	Methods  []Method
+	Methods []Method
+	// Baits lists the bait ids a cast may carry in this zone, from
+	// zones.json, in file order: no duplicates. Nil when the zone does not
+	// list them; then it offers the default bait only (Data.ZoneBaits).
+	// Load requires the first to be defaultLoadout.bait (rule 10 of
+	// docs/content/fish-ai/phase-3-fish-ai.md section 6).
+	Baits    []string
 	World    World
 	Movement Movement
 	// Fishing is nil only for a zone parsed on its own by ParseZones from a
@@ -277,10 +296,15 @@ func (d *Data) checkReferences() error {
 			if ap := species.AI.Signs.Approach; ap.Mode == ApproachOnce && ap.DistM[0] < d.Fishing.FishAI.InspectDistM {
 				errs = append(errs, fmt.Errorf("species.%s.ai.signs.approach.distM: must start at or beyond fishing.fishAi.inspectDistM", sp))
 			}
-			if v, ok := d.Gear.BaitAttraction[sp]; !ok || v < 0 || v > 2 {
-				errs = append(errs, fmt.Errorf("gear.baits.%s.attraction.%s: must be a number in [0, 2]", d.Gear.BaitID, sp))
+			// Rule 10: every bait says how attractive it is to every
+			// species of every zone, in [0, 1].
+			for _, b := range d.Gear.Baits {
+				if v, ok := b.Attraction[sp]; !ok || v < 0 || v > 1 {
+					errs = append(errs, fmt.Errorf("gear.baits.%s.attraction.%s: must be a number in [0, 1]", b.ID, sp))
+				}
 			}
 		}
+		errs = append(errs, d.checkZoneBaits(id, zone)...)
 		for _, sp := range zone.Fishing.Species {
 			if d.SpeciesByID(sp) == nil {
 				errs = append(errs, fmt.Errorf("zones.%s.species: unknown value %q", id, sp))
@@ -293,6 +317,38 @@ func (d *Data) checkReferences() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// checkZoneBaits is the rest of rule 10 for one zone: every bait it offers
+// exists and attracts at least one of its species, and the first is the
+// default bait with attraction 1 for every species, so that a cast without
+// a bait id (and every cast on data that has only the default bait) is
+// never filtered by rule B1'.
+func (d *Data) checkZoneBaits(id string, zone *Zone) []error {
+	var errs []error
+	baits := d.ZoneBaits(zone)
+	if len(baits) == 0 || baits[0] != d.Gear.BaitID {
+		errs = append(errs, fmt.Errorf("zones.%s.baits: the first bait must be gear.defaultLoadout.bait (%s)", id, d.Gear.BaitID))
+	}
+	for i, baitID := range baits {
+		b := d.Gear.BaitByID(baitID)
+		if b == nil {
+			errs = append(errs, fmt.Errorf("zones.%s.baits: unknown bait %q", id, baitID))
+			continue
+		}
+		attracts := false
+		for _, sp := range zone.Fishing.Species {
+			v := b.Attraction[sp]
+			attracts = attracts || v > 0
+			if i == 0 && v != 1 {
+				errs = append(errs, fmt.Errorf("zones.%s.baits: the first bait %s must have attraction 1 for %s, has %g", id, baitID, sp, v))
+			}
+		}
+		if !attracts {
+			errs = append(errs, fmt.Errorf("zones.%s.baits: %s attracts no species of the zone", id, baitID))
+		}
+	}
+	return errs
 }
 
 // checkDensitySets holds rules 2 and 4 of docs/content/world/day-night-weather.md
@@ -358,6 +414,7 @@ type rawZone struct {
 	Kind       json.RawMessage `json:"kind"`
 	InMvp      json.RawMessage `json:"inMvp"`
 	Methods    *[]string       `json:"methods"`
+	Baits      json.RawMessage `json:"baits"`
 	MaxPlayers *int            `json:"maxPlayers"`
 	World      *rawWorld       `json:"world"`
 	Movement   *rawMovement    `json:"movement"`
@@ -497,6 +554,15 @@ func buildZone(rz rawZone, where string) (*Zone, []error) {
 	if rz.Methods != nil {
 		zone.Methods = buildMethods(*rz.Methods, fail)
 	}
+	if rz.Baits != nil {
+		// Present: a list of strings (a JSON null is not a list either).
+		var baits []string
+		if err := json.Unmarshal(rz.Baits, &baits); err != nil || baits == nil {
+			fail(".baits: must be a non-empty list of bait ids when present")
+		} else {
+			zone.Baits = buildBaits(baits, fail)
+		}
+	}
 
 	if rz.World == nil {
 		fail(".world: is required")
@@ -579,6 +645,29 @@ func buildMethods(methods []string, fail func(format string, args ...any)) []Met
 		return nil
 	}
 	return out
+}
+
+// buildBaits checks the bait list of a zone: not empty, no empty or
+// duplicate id. Which ids exist, and that the first is the default bait, is
+// checked by Load, which knows the gear.
+func buildBaits(baits []string, fail func(format string, args ...any)) []string {
+	if len(baits) == 0 {
+		fail(".baits: must be a non-empty list of bait ids when present")
+		return nil
+	}
+	seen := make(map[string]bool, len(baits))
+	ok := true
+	for _, id := range baits {
+		if !isSnakeID(id) || seen[id] {
+			fail(".baits: has an invalid or duplicate entry %q", id)
+			ok = false
+		}
+		seen[id] = true
+	}
+	if !ok {
+		return nil
+	}
+	return append([]string(nil), baits...)
 }
 
 // buildZoneFishing reads the fishing fields of a zone. Once one of them is

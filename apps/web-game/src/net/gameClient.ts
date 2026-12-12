@@ -144,6 +144,11 @@ export interface GameClientOptions {
   /** Milliseconds on a monotonic clock. */
   now?: () => number;
   timers?: Timers;
+  /**
+   * Bait id sent with every CastRequest (intent; the server checks it against the zone's baits).
+   * Empty or absent: the zone's default bait. Only the development build sets it (`?bait=`, src/app/devBait.ts).
+   */
+  baitId?: string;
 }
 
 /** How many Ping round trips the displayed value is the minimum of. */
@@ -331,7 +336,7 @@ export class GameClient {
    */
   sendCast(yaw: number, power: number, method: FishingMethod = FishingMethod.UNSPECIFIED): void {
     if (this.view.state.kind !== 'joined') return;
-    this.send({ case: 'castRequest', value: { yaw, power, method } });
+    this.send({ case: 'castRequest', value: { yaw, power, method, baitId: this.options.baitId ?? '' } });
   }
 
   sendStrike(): void {

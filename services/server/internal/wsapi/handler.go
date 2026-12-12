@@ -427,6 +427,7 @@ func (c *conn) readLoop(ctx context.Context) (*session.Member, error) {
 				Yaw:    float64(req.GetYaw()),
 				Power:  float64(req.GetPower()),
 				Method: req.GetMethod(), // untrusted; the room checks it
+				BaitID: req.GetBaitId(), // untrusted; the room checks it
 			}) {
 				return member, nil
 			}

@@ -670,9 +670,9 @@ describe('GameClient fishing messages', () => {
     expect(fishing.map((payload) => payload.case)).toEqual(['castRequest', 'castRequest', 'strikeRequest', 'reelInput', 'retrieveRequest']);
     // `method` (Phase 6) is intent too, like the yaw: the chosen one goes with the cast.
     expect(fishing[0]?.value).toMatchObject({ yaw: 0.5, power: 0.75, method: FishingMethod.BOTTOM });
-    expect(Object.keys(fishing[0]!.value!).filter((key) => !key.startsWith('$')).sort()).toEqual(['method', 'power', 'yaw']);
-    // Without one it stays UNSPECIFIED, which the server reads as float.
-    expect(fishing[1]?.value).toMatchObject({ method: 0 });
+    expect(Object.keys(fishing[0]!.value!).filter((key) => !key.startsWith('$')).sort()).toEqual(['baitId', 'method', 'power', 'yaw']);
+    // Without one it stays UNSPECIFIED, which the server reads as float; without a bait option the bait id is empty (the default bait).
+    expect(fishing[1]?.value).toMatchObject({ method: 0, baitId: '' });
     fishing.splice(1, 1);
     expect(fishing[2]?.value).toMatchObject({ reeling: true, dragSteps: -2 });
     expect(Object.keys(fishing[2]!.value!).filter((key) => !key.startsWith('$')).sort()).toEqual(['dragSteps', 'reeling']);
@@ -683,6 +683,22 @@ describe('GameClient fishing messages', () => {
     offline.client.sendReel(true, 1);
     offline.client.sendRetrieve();
     expect(offline.link.sent).toHaveLength(0);
+  });
+
+  it('sends the bait id of its options with every cast (the dev ?bait= probe), and only with casts', () => {
+    const made = manualClient({ baitId: 'corn' });
+    made.client.connect();
+    made.link.handlers!.open();
+    made.link.handlers!.message(welcome());
+    const sent = () => made.link.sent.map((bytes) => fromBinary(ClientMessageSchema, bytes).payload);
+    const before = sent().length;
+    made.client.sendCast(0.5, 0.5);
+    made.client.sendCast(0.25, 0.75, FishingMethod.FLOAT);
+    made.client.sendStrike();
+    const out = sent().slice(before);
+    expect(out[0]).toMatchObject({ case: 'castRequest', value: { baitId: 'corn', yaw: 0.5 } });
+    expect(out[1]).toMatchObject({ case: 'castRequest', value: { baitId: 'corn', method: FishingMethod.FLOAT } });
+    expect(out[2]?.case).toBe('strikeRequest');
   });
 
   it('passes on the local player’s fishing entry of each snapshot, or null when there is none', () => {

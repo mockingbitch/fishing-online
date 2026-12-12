@@ -1,7 +1,7 @@
 {
   "balanceStatus": "assumed",
   "source": "prototypes/feel/src/config.ts, 2026-12-02. Not playtested.",
-  "note": "MVP uses five felt stats: rod power, max drag, breaking strength, hook size, bait type (PLAN.md 2.4). The other fields are model constants, not player-facing stats. hooks[].size and baits[].attraction are placeholders that did NOT come from the prototype: neither has a gameplay effect yet, and both need /content-design before they do.",
+  "note": "MVP uses five felt stats: rod power, max drag, breaking strength, hook size, bait type (PLAN.md 2.4). The other fields are model constants, not player-facing stats. hooks[].size is a placeholder that did NOT come from the prototype and has no gameplay effect yet. baits[].attraction (2026-12-12, docs/content/equipment/species-baits.md, rule B1') filters which species will go for a bait; it is assumed, in [0, 1], and the default bait must be 1 for every species, so the real data (default bait only) behaves exactly as before. Other baits exist only in the bait-probe fixture.",
   "rods": [
     {
       "id": "basic_rod",

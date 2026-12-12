@@ -437,19 +437,15 @@ func TestRefusalHeadsAway(t *testing.T) {
 }
 
 // fixtureTake returns the real config with every species' take chance set
-// so that the decision is certain: 1 always takes, 0 never (the smallest
-// chance, combined with a roll of at least that).
+// so that the decision is certain: 1 always takes, 0 never (a roll is never
+// below 0). The bait's attraction no longer enters B4 (it filters in B1'),
+// so the take chance itself is set.
 func fixtureTake(t *testing.T, chance float64) *Config {
 	t.Helper()
 	data := loadData(t)
 	for _, sp := range data.Species {
 		sp.AI.StillBait = nil
-		sp.AI.TakeChance = 1
-	}
-	if chance == 0 {
-		for id := range data.Gear.BaitAttraction {
-			data.Gear.BaitAttraction[id] = 0
-		}
+		sp.AI.TakeChance = chance
 	}
 	cfg, err := NewConfig(data, lakeID)
 	if err != nil {
@@ -486,7 +482,7 @@ func TestStillBaitFactor(t *testing.T) {
 			p.stay(nil)
 		}
 		still := ai.StillBait.MinFactor + (1-ai.StillBait.MinFactor)*math.Min(1, age/ai.StillBait.FullAfterS)
-		want := ai.TakeChance * cfg.attraction[grass] * still
+		want := ai.TakeChance * still // B4 has no attraction since B1'
 		if got := float64(took) / trials; math.Abs(got-want) > 0.015 {
 			t.Errorf("bait %v s old: %.3f of grass carp take it, want %.3f", age, got, want)
 		}

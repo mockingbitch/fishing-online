@@ -346,6 +346,8 @@ const (
 	CastRejected_REASON_TOO_SOON CastRejected_Reason = 5
 	// The zone does not offer the requested fishing method.
 	CastRejected_REASON_METHOD_NOT_ALLOWED CastRejected_Reason = 6
+	// The zone does not offer the requested bait (CastRequest.bait_id).
+	CastRejected_REASON_BAIT_NOT_ALLOWED CastRejected_Reason = 7
 )
 
 // Enum value maps for CastRejected_Reason.
@@ -358,6 +360,7 @@ var (
 		4: "REASON_INVALID_INPUT",
 		5: "REASON_TOO_SOON",
 		6: "REASON_METHOD_NOT_ALLOWED",
+		7: "REASON_BAIT_NOT_ALLOWED",
 	}
 	CastRejected_Reason_value = map[string]int32{
 		"REASON_UNSPECIFIED":        0,
@@ -367,6 +370,7 @@ var (
 		"REASON_INVALID_INPUT":      4,
 		"REASON_TOO_SOON":           5,
 		"REASON_METHOD_NOT_ALLOWED": 6,
+		"REASON_BAIT_NOT_ALLOWED":   7,
 	}
 )
 
@@ -975,7 +979,13 @@ type CastRequest struct {
 	// Fishing method chosen by the player. Intent, like the yaw: the server
 	// rejects a method the zone does not offer (REASON_METHOD_NOT_ALLOWED) and a
 	// value it does not know (REASON_INVALID_INPUT). UNSPECIFIED is read as FLOAT.
-	Method        FishingMethod `protobuf:"varint,3,opt,name=method,proto3,enum=ufj.v1.FishingMethod" json:"method,omitempty"`
+	Method FishingMethod `protobuf:"varint,3,opt,name=method,proto3,enum=ufj.v1.FishingMethod" json:"method,omitempty"`
+	// Bait for this cast, a gear.json bait id. Intent, like the method: the
+	// server rejects an id the zone does not offer in zones[].baits, or does not
+	// know at all (REASON_BAIT_NOT_ALLOWED). Empty is the zone's first bait, the
+	// default one. Phase 6 bait probe: only the dev build sends a value
+	// (?bait=<id>); the bait of a cast is not sent back.
+	BaitId        string `protobuf:"bytes,4,opt,name=bait_id,json=baitId,proto3" json:"bait_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1029,6 +1039,13 @@ func (x *CastRequest) GetMethod() FishingMethod {
 		return x.Method
 	}
 	return FishingMethod_FISHING_METHOD_UNSPECIFIED
+}
+
+func (x *CastRequest) GetBaitId() string {
+	if x != nil {
+		return x.BaitId
+	}
+	return ""
 }
 
 // Strike now. Judged against the server's own clock when it arrives: before
@@ -2913,11 +2930,12 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\x05dir_z\x18\x03 \x01(\x02R\x04dirZ\x12\x10\n" +
 	"\x03run\x18\x04 \x01(\bR\x03run\x12\x10\n" +
 	"\x03yaw\x18\x05 \x01(\x02R\x03yaw\"\x0e\n" +
-	"\fLeaveSession\"d\n" +
+	"\fLeaveSession\"}\n" +
 	"\vCastRequest\x12\x10\n" +
 	"\x03yaw\x18\x01 \x01(\x02R\x03yaw\x12\x14\n" +
 	"\x05power\x18\x02 \x01(\x02R\x05power\x12-\n" +
-	"\x06method\x18\x03 \x01(\x0e2\x15.ufj.v1.FishingMethodR\x06method\"\x0f\n" +
+	"\x06method\x18\x03 \x01(\x0e2\x15.ufj.v1.FishingMethodR\x06method\x12\x17\n" +
+	"\abait_id\x18\x04 \x01(\tR\x06baitId\"\x0f\n" +
 	"\rStrikeRequest\"D\n" +
 	"\tReelInput\x12\x18\n" +
 	"\areeling\x18\x01 \x01(\bR\areeling\x12\x1d\n" +
@@ -3016,9 +3034,9 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\n" +
 	"float_tilt\x18\x15 \x01(\x02R\tfloatTilt\x12-\n" +
 	"\x06method\x18\x16 \x01(\x0e2\x15.ufj.v1.FishingMethodR\x06method\x12\x15\n" +
-	"\x06tip_dy\x18\x17 \x01(\x02R\x05tipDy\"\x80\x02\n" +
+	"\x06tip_dy\x18\x17 \x01(\x02R\x05tipDy\"\x9d\x02\n" +
 	"\fCastRejected\x123\n" +
-	"\x06reason\x18\x01 \x01(\x0e2\x1b.ufj.v1.CastRejected.ReasonR\x06reason\"\xba\x01\n" +
+	"\x06reason\x18\x01 \x01(\x0e2\x1b.ufj.v1.CastRejected.ReasonR\x06reason\"\xd7\x01\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16REASON_ALREADY_FISHING\x10\x01\x12\x11\n" +
@@ -3026,7 +3044,8 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\x17REASON_TARGET_NOT_WATER\x10\x03\x12\x18\n" +
 	"\x14REASON_INVALID_INPUT\x10\x04\x12\x13\n" +
 	"\x0fREASON_TOO_SOON\x10\x05\x12\x1d\n" +
-	"\x19REASON_METHOD_NOT_ALLOWED\x10\x06\"N\n" +
+	"\x19REASON_METHOD_NOT_ALLOWED\x10\x06\x12\x1b\n" +
+	"\x17REASON_BAIT_NOT_ALLOWED\x10\a\"N\n" +
 	"\n" +
 	"BiteSignal\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\rR\bplayerId\x12\x1d\n" +

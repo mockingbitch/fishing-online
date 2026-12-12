@@ -110,6 +110,8 @@ SERVER_ADDR=127.0.0.1:18089 make server-short-day   # server với ngày 2 phút
 SERVER_ADDR=127.0.0.1:18096 make server-fixture FIXTURE=snakehead-lake[,ten-minute-day]   # server với fixture ghép được (database riêng ufj_fixture); cá lóc chỉ có trong hồ qua fixture cho tới sau playtest ba loài
 SERVER_ADDR=127.0.0.1:18099 WS_ALLOWED_ORIGINS=http://localhost:5216,http://127.0.0.1:5216 make server-fixture FIXTURE=flat-channel   # khu vực kênh phẳng (Bước 0 sông, chỉ có ở fixture); client dùng Vite alt với UFJ_GAME_DATA_DIR rồi mở ?zone=channel_flat_01
 cd apps/web-game && node scripts/smoke.mjs <url> --zone=channel_flat_01   # smoke một khu vực khác hồ
+SERVER_ADDR=127.0.0.1:18096 make server-fixture FIXTURE=bait-probe,long-day-clear   # Phase 6 thăm dò mồi (K6 của playtest): thêm ngô; client bản dev chọn bằng ?bait=corn (dữ liệu thật từ chối mồi khác mồi cám)
+cd services/server && go test -count=1 -timeout 240m ./internal/fish -run TestBaitMeasure -v -fish.bait=tb1,tb3,tb4,tb5 -fish.bait.blocks=10   # bài đo TB1–TB5 của mồi (docs/content/equipment/species-baits.md), không nằm trong make test
 cd services/server && go test -count=1 ./internal/fish -run TestMeasurements -v -data.fixture=snakehead-lake   # bài đo trên fixture; flag -data.fixture chỉ có ở các gói fishing, fish, session (không dùng với ./...)
 WS_ALLOWED_ORIGINS=http://localhost:5199,http://127.0.0.1:5199 SERVER_ADDR=127.0.0.1:18089 make server-short-day   # như trên, cho client tạm ở :5199 (thiếu biến này thì đăng nhập bị 403 origin_not_allowed)
 cd apps/web-game && UFJ_SERVER=http://127.0.0.1:18089 UFJ_PORT=5199 npx vite --config scripts/vite-alt.config.mjs   # Vite thứ hai trỏ vào server ngày ngắn, cache riêng

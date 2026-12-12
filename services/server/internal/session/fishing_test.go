@@ -45,7 +45,13 @@ type rig struct {
 
 func newRig(t *testing.T, firstSeed uint32, players int) *rig {
 	t.Helper()
-	g := &rig{t: t, r: newSeededRoom(t, firstSeed)}
+	return newRigData(t, loadData(t), firstSeed, players)
+}
+
+// newRigData is newRig on the given game data.
+func newRigData(t *testing.T, data *gamedata.Data, firstSeed uint32, players int) *rig {
+	t.Helper()
+	g := &rig{t: t, r: newSeededRoomData(t, data, firstSeed)}
 	for i := 0; i < players; i++ {
 		g.join()
 	}

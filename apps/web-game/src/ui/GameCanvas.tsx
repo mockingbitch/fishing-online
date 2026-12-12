@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { QualityLevel } from '../game/quality';
+import { devBaitFromSearch } from '../app/devBait';
 import { startGame, type GameHandle } from '../game/startGame';
 import type { AuthCheck } from '../net/reconnect';
 import type { TransportFactory } from '../net/transport';
@@ -65,6 +66,8 @@ export function GameCanvas({ hud, zoneId, quality, muted, transport, onGame, aut
         transport,
         authCheck,
         onLoggedOut,
+        // The bait probe (Phase 6): `?bait=<id>` in the development build only; a production build sends ''.
+        baitId: import.meta.env.DEV ? devBaitFromSearch(window.location.search) : '',
         fishingHud: Object.fromEntries(Object.entries(hud.fishing).map(([name, ref]) => [name, ref.current])),
         onFatal: (cause) => {
           if (mounted) setError({ phase: 'run', message: cause.message });

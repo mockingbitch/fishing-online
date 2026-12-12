@@ -277,6 +277,11 @@ export interface GameOptions {
   /** Connection to the server; defaults to a WebSocket to /ws on the page's origin. */
   transport?: TransportFactory;
   /**
+   * Bait id sent with every CastRequest (the Phase 6 bait probe, `?bait=` of the development build,
+   * src/app/devBait.ts). Empty or absent: the zone's default bait.
+   */
+  baitId?: string;
+  /**
    * Called once if the game hits an unrecoverable error while running. The game
    * has stopped rendering by then; the caller should tell the player and may dispose().
    */
@@ -371,6 +376,7 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
       snapshotTimeoutMs: gameClientConfig.snapshotTimeoutMs,
       pingIntervalMs: gameClientConfig.pingIntervalMs,
       housekeepingIntervalMs: gameClientConfig.housekeepingIntervalMs,
+      baitId: options.baitId ?? '',
     });
     cleanup.push(() => client.dispose());
     const visibilityListeners = new Set<() => void>();

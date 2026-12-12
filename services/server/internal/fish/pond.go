@@ -54,11 +54,16 @@ type Config struct {
 	zone    *gamedata.Zone
 	tune    gamedata.FishAI
 	species []*gamedata.Species
+	// The zone's baits (gamedata.Data.ZoneBaits): a bait's kind is its
+	// index here, 0 the default bait. appeal[kind][species] is the
+	// attraction of rule B1', in [0, 1]; kind 0 is 1 for every species
+	// (the loader requires it, NewConfig checks it again).
+	baitIDs []string
+	appeal  [][]float64
 	// Per species, in zone order.
-	attraction []float64
-	dmax       []float64
-	kinds      []SignKind
-	noticeP    []float64 // chance to notice in one step
+	dmax    []float64
+	kinds   []SignKind
+	noticeP []float64 // chance to notice in one step
 
 	// The densities of the day (docs/design/phase-6-day-night-weather.md
 	// section 2). sets[set][species][region] holds every density set of the
@@ -163,12 +168,65 @@ func NewConfig(data *gamedata.Data, zoneID string) (*Config, error) {
 			c.sets[set] = append(c.sets[set], row)
 		}
 		c.species = append(c.species, sp)
-		c.attraction = append(c.attraction, data.Gear.BaitAttraction[id])
 		c.dmax = append(c.dmax, zone.Habitats.MaxDensityAll(id))
 		c.kinds = append(c.kinds, kind)
 		c.noticeP = append(c.noticeP, 1-math.Pow(1-sp.AI.NoticeChancePerS, c.dt))
 	}
+	// Rule B1': the zone's baits and their appeal to each species.
+	for _, baitID := range data.ZoneBaits(zone) {
+		b := data.Gear.BaitByID(baitID)
+		if b == nil {
+			return nil, fmt.Errorf("fish: zone %q offers unknown bait %q", zoneID, baitID)
+		}
+		row := make([]float64, len(c.species))
+		for sp, species := range c.species {
+			a, ok := b.Attraction[species.ID]
+			// The loader keeps every value in [0, 1]; a NaN would make
+			// every draw false and the fish refuse it, which is what an
+			// unreadable value should do.
+			if !ok || !(a >= 0) {
+				a = 0
+			}
+			row[sp] = math.Min(1, a)
+			if len(c.baitIDs) == 0 && row[sp] < 1 {
+				return nil, fmt.Errorf("fish: zone %q: the first bait %q must have attraction 1 for %s", zoneID, baitID, species.ID)
+			}
+		}
+		c.baitIDs = append(c.baitIDs, baitID)
+		c.appeal = append(c.appeal, row)
+	}
+	if len(c.baitIDs) == 0 {
+		return nil, fmt.Errorf("fish: zone %q offers no bait", zoneID)
+	}
 	return c, nil
+}
+
+// BaitKind returns the kind of the bait with the given id in the zone (its
+// index among the zone's baits, 0 the default), and whether the zone
+// offers it. An empty id is the default bait.
+func (c *Config) BaitKind(id string) (kind int, ok bool) {
+	if id == "" {
+		return 0, true
+	}
+	for k, baitID := range c.baitIDs {
+		if baitID == id {
+			return k, true
+		}
+	}
+	return 0, false
+}
+
+// BaitCount returns how many baits the zone offers (1: the default bait
+// only, rule B1' then never draws).
+func (c *Config) BaitCount() int { return len(c.baitIDs) }
+
+// BaitID returns the id of a bait kind of the zone; kinds out of range are
+// the default bait.
+func (c *Config) BaitID(kind int) string {
+	if kind < 0 || kind >= len(c.baitIDs) {
+		kind = 0
+	}
+	return c.baitIDs[kind]
 }
 
 // DayLengthS returns the length of a day, seconds.
@@ -311,6 +369,7 @@ type Counters struct {
 
 type bait struct {
 	owner   uint32
+	kind    int // index into Config.baitIDs (rule B1')
 	x, z    float64
 	age     float64 // seconds since landing, in whole AI steps
 	feeding *fish
@@ -333,6 +392,11 @@ type fish struct {
 	bait    *bait
 	dead    bool
 	shared  bool // in the shared water of P8; set by sharedStep for its own use
+	// eats is rule B1': per bait kind, whether this fish has drawn for
+	// baits of that kind and with what result (eatsUnknown, eatsYes,
+	// eatsNo). Nil until the fish first draws; every fish starts without
+	// a draw, whichever rule (P1, P3, P7, P8) created it.
+	eats []int8
 
 	inspectLeft float64 // INSPECTING: seconds left
 	// Approach signs (G4).
@@ -340,6 +404,13 @@ type fish struct {
 	onceDist  float64
 	trailWait float64
 }
+
+// The values of fish.eats.
+const (
+	eatsUnknown int8 = iota
+	eatsYes
+	eatsNo
+)
 
 // Pond is the fish of one session. It is not safe for concurrent use.
 type Pond struct {
@@ -367,6 +438,7 @@ type Pond struct {
 	noNotice      bool
 	noSplash      bool
 	noShared      bool // P8 off: the rule before it (docs/content/fish-ai/crowding.md)
+	noBaitFilter  bool // B1' off: every fish eats every bait, nothing is drawn
 	onDecision    func(species int, baitAgeS float64, took bool)
 	onSharedBirth func(owner uint32, x, z float64) // a fish P8 created, and the bait it was drawn for
 }
@@ -394,6 +466,15 @@ func (p *Pond) BaitCount() int { return len(p.baits) }
 
 // HasBait reports whether the owner has a bait in the water.
 func (p *Pond) HasBait(owner uint32) bool { return p.baitOf(owner) != nil }
+
+// BaitKindOf returns the kind of the owner's bait in the water
+// (Config.BaitKind); ok is false when the owner has none.
+func (p *Pond) BaitKindOf(owner uint32) (kind int, ok bool) {
+	if b := p.baitOf(owner); b != nil {
+		return b.kind, true
+	}
+	return 0, false
+}
 
 func (p *Pond) baitOf(owner uint32) *bait {
 	for _, b := range p.baits {
@@ -538,13 +619,22 @@ func (p *Pond) spook(scared []*fish, x, z float64) {
 	p.compact()
 }
 
-// AddBait puts the owner's bait in the water at (x, z): the float has
-// landed. It samples the fish around it (P1) and scares the roaming ones
-// near the splash (S1). The returned signs are valid until the next call.
-func (p *Pond) AddBait(owner uint32, x, z float64) []Sign {
+// AddBait puts the owner's default bait (kind 0) in the water at (x, z):
+// see AddBaitKind.
+func (p *Pond) AddBait(owner uint32, x, z float64) []Sign { return p.AddBaitKind(owner, x, z, 0) }
+
+// AddBaitKind puts the owner's bait of the given kind (Config.BaitKind) in
+// the water at (x, z): the float has landed. It samples the fish around it
+// (P1) and scares the roaming ones near the splash (S1). A kind the zone
+// does not have is taken as the default bait. The returned signs are valid
+// until the next call.
+func (p *Pond) AddBaitKind(owner uint32, x, z float64, kind int) []Sign {
 	p.signs = p.signs[:0]
 	p.RemoveBait(owner)
-	b := &bait{owner: owner, x: x, z: z, cluster: -1}
+	if kind < 0 || kind >= len(p.cfg.baitIDs) {
+		kind = 0
+	}
+	b := &bait{owner: owner, kind: kind, x: x, z: z, cluster: -1}
 	p.baits = append(p.baits, b)
 	cfg := p.cfg
 
@@ -856,14 +946,19 @@ func (p *Pond) roam(f *fish, ai *gamedata.AI) {
 	if p.rng.Float64() < dt/60*ai.Signs.AmbientPerFishPerMin {
 		p.fishSign(f, cfg.kinds[f.sp], cfg.tune.Signs.NormalIntensity)
 	}
-	// B1: the nearest settled bait, whoever owns it.
+	// B1: the nearest settled bait, whoever owns it, among those the fish
+	// eats (B1').
 	if !p.noNotice {
 		best, tied := math.Inf(1), 0
 		for _, b := range p.baits {
 			if b.age < cfg.tune.LandingSettleS {
 				continue
 			}
-			switch d := math.Hypot(f.x-b.x, f.z-b.z); {
+			d := math.Hypot(f.x-b.x, f.z-b.z)
+			if !p.eatsBait(f, b, d, ai) {
+				continue
+			}
+			switch {
 			case d < best-tieEps:
 				best, tied = d, 1
 			case d <= best+tieEps:
@@ -877,7 +972,10 @@ func (p *Pond) roam(f *fish, ai *gamedata.AI) {
 		if tied > 0 {
 			skip := int(f.id % uint64(tied))
 			for _, b := range p.baits {
-				if b.age < cfg.tune.LandingSettleS || math.Abs(math.Hypot(f.x-b.x, f.z-b.z)-best) > tieEps {
+				if b.age < cfg.tune.LandingSettleS {
+					continue
+				}
+				if d := math.Hypot(f.x-b.x, f.z-b.z); math.Abs(d-best) > tieEps || !p.eatsBait(f, b, d, ai) {
 					continue
 				}
 				if skip == 0 {
@@ -912,6 +1010,41 @@ func (p *Pond) roam(f *fish, ai *gamedata.AI) {
 	} else {
 		f.heading = 2 * math.Pi * p.rng.Float64()
 	}
+}
+
+// eatsBait is rule B1' for a roaming fish and a settled bait at distance d:
+// whether the fish counts the bait in B1. A bait whose appeal to the fish's
+// species is 1 (the default bait, for every species) and a bait beyond the
+// notice radius count without a draw. Otherwise the first time the fish is
+// within the notice radius of a bait of that kind it draws once,
+// U < appeal, and keeps the answer for every bait of the kind.
+//
+// "Within" reaches tieEps past the radius: B1 takes the baits within tieEps
+// of the nearest one as tied, so a bait just past the radius can tie with
+// one just inside it and be picked. It must not be picked unflagged, or a
+// fish that refused its kind would lock to it. Baits further out never
+// tie with a noticed bait and keep counting without a draw.
+func (p *Pond) eatsBait(f *fish, b *bait, d float64, ai *gamedata.AI) bool {
+	cfg := p.cfg
+	appeal := cfg.appeal[b.kind][f.sp]
+	if p.noBaitFilter || appeal >= 1 || !(d < ai.NoticeRadiusM+tieEps) {
+		return true
+	}
+	if f.eats == nil {
+		f.eats = make([]int8, len(cfg.baitIDs))
+	}
+	switch f.eats[b.kind] {
+	case eatsYes:
+		return true
+	case eatsNo:
+		return false
+	}
+	if p.rng.Float64() < appeal {
+		f.eats[b.kind] = eatsYes
+		return true
+	}
+	f.eats[b.kind] = eatsNo
+	return false
 }
 
 // approach is one step of an APPROACHING fish: B3 and G4.
@@ -962,7 +1095,8 @@ func (p *Pond) decide(f *fish, ai *gamedata.AI) {
 	if s := ai.StillBait; s != nil {
 		still = s.MinFactor + (1-s.MinFactor)*math.Min(1, b.age/s.FullAfterS)
 	}
-	chance := math.Min(1, ai.TakeChance*cfg.attraction[f.sp]*still)
+	// The bait's attraction is not applied here: it filters in B1'.
+	chance := math.Min(1, ai.TakeChance*still)
 	took := p.rng.Float64() < chance
 	if p.onDecision != nil {
 		p.onDecision(f.sp, b.age, took)

@@ -310,6 +310,8 @@ export function installWireTap() {
         Object.assign(event, {
           yaw: one(body, 1),
           power: one(body, 2),
+          // CastRequest.bait_id (field 4, Phase 6 bait probe): '' when absent.
+          baitId: body[4] ? new TextDecoder().decode(body[4][0]) : '',
           stillMovesBefore: wire.stillMovesSince ?? null,
           msSinceDirectionalMove: wire.lastDirectionalMoveAt ? Math.round(now - wire.lastDirectionalMoveAt) : null,
           ticksSinceDirectionalMove: wire.lastDirectionalMoveTick ? wire.lastTick - wire.lastDirectionalMoveTick : null,

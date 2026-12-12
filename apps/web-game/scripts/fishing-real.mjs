@@ -69,7 +69,7 @@ const SIGN = ['UNSPECIFIED', 'DIMPLES', 'BUBBLES', 'SWIRL'];
 const PHASE = ['idle', 'CASTING', 'WAITING', 'BITING', 'FIGHTING'];
 const OUTCOME = ['UNSPECIFIED', 'LANDED', 'LINE_BREAK', 'HOOK_LOST', 'MISS_EARLY', 'MISS_LATE', 'BAIT_STOLEN', 'RETRIEVED', 'ABANDONED'];
 const CAUSE = ['-', 'OVERLOAD', 'WORN', 'SPOOL'];
-const REJECT = ['UNSPECIFIED', 'ALREADY_FISHING', 'MOVING', 'TARGET_NOT_WATER', 'INVALID_INPUT', 'TOO_SOON', 'METHOD_NOT_ALLOWED'];
+const REJECT = ['UNSPECIFIED', 'ALREADY_FISHING', 'MOVING', 'TARGET_NOT_WATER', 'INVALID_INPUT', 'TOO_SOON', 'METHOD_NOT_ALLOWED', 'BAIT_NOT_ALLOWED'];
 
 const browser = await puppeteer.launch({
   executablePath: chromePath,
@@ -170,7 +170,7 @@ try {
         const distance = (value) => (value === null || !Number.isFinite(value) ? '-' : `${value.toFixed(1)} m`);
         log(`  SIGN tick ${event.tick} (after snapshot ${event.afterSnapshotTick}, ${PHASE[event.phase]}): ${SIGN[event.signKind] ?? `kind ${event.signKind}`} intensity ${Number(event.intensity).toFixed(2)} at (${Number(event.x).toFixed(1)}, ${Number(event.z).toFixed(1)}); to player ${distance(event.toPlayerM)}, to float ${distance(event.toFloatM)}`, at);
       } else if (event.kind.startsWith('send:')) {
-        const detail = event.kind === 'send:cast' ? `yaw ${event.yaw.toFixed(3)} power ${event.power.toFixed(3)}; ${event.stillMovesBefore} still inputs sent since the last directional one (${event.msSinceDirectionalMove} ms, ${event.ticksSinceDirectionalMove} ticks ago)` : event.kind === 'send:reel' ? `reeling ${event.reeling} drag_steps ${event.dragSteps}` : '';
+        const detail = event.kind === 'send:cast' ? `yaw ${event.yaw.toFixed(3)} power ${event.power.toFixed(3)} bait_id "${event.baitId ?? ''}"; ${event.stillMovesBefore} still inputs sent since the last directional one (${event.msSinceDirectionalMove} ms, ${event.ticksSinceDirectionalMove} ticks ago)` : event.kind === 'send:reel' ? `reeling ${event.reeling} drag_steps ${event.dragSteps}` : '';
         log(`  SEND after snapshot ${event.afterSnapshotTick} (${PHASE[event.phaseBefore]}): ${event.kind.slice(5)}`, detail, at);
       } else {
         log(`  WIRE ${JSON.stringify(event)}`);

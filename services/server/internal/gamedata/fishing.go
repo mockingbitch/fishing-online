@@ -375,10 +375,33 @@ type Gear struct {
 	WearMinFishSpeedMs  float64
 	WornStrength        float64
 
-	// bait: how attractive it is to each species (multiplies the chance
-	// that a fish which inspected the bait takes it).
+	// bait: the default bait (defaultLoadout.bait) and how attractive it is
+	// to each species. The loader requires 1 for every species of every
+	// zone, so the default bait never filters a fish (rule B1' of
+	// docs/content/fish-ai/phase-3-fish-ai.md).
 	BaitID         string
 	BaitAttraction map[string]float64
+	// Baits is every bait of gear.json in file order, the default one
+	// included. A zone offers some of them (Data.ZoneBaits).
+	Baits []Bait
+}
+
+// Bait is one bait of gear.json. Attraction is, per species id, the chance
+// in [0, 1] that a fish of that species is willing to eat this kind of bait
+// (rule B1'): 1 means every fish is, and no number is drawn for it.
+type Bait struct {
+	ID         string
+	Attraction map[string]float64
+}
+
+// BaitByID returns the bait with the given id, or nil.
+func (g *Gear) BaitByID(id string) *Bait {
+	for i := range g.Baits {
+		if g.Baits[i].ID == id {
+			return &g.Baits[i]
+		}
+	}
+	return nil
 }
 
 // FightTuning holds the species-independent constants of the fight model.
@@ -721,9 +744,12 @@ func ParseGear(raw []byte, speciesIDs map[string]bool) (*Gear, error) {
 	file := newObject(p, "gear", doc)
 	file.header()
 
-	// collect reads one group, keyed by id, and reports duplicates.
+	// collect reads one group, keyed by id, and reports duplicates. order
+	// holds the ids of the valid entries in file order.
+	var order []string
 	collect := func(group string, read func(o *object) Gear) map[string]Gear {
 		items := map[string]Gear{}
+		order = order[:0]
 		for _, o := range file.list(group, "id", 1) {
 			id := o.id("id")
 			o.str("nameVi")
@@ -734,6 +760,8 @@ func ParseGear(raw []byte, speciesIDs map[string]bool) (*Gear, error) {
 			}
 			if _, dup := items[id]; dup && id != "" {
 				p.add("%s: duplicate id", o.where)
+			} else {
+				order = append(order, id)
 			}
 			items[id] = part
 		}
@@ -773,7 +801,8 @@ func ParseGear(raw []byte, speciesIDs map[string]bool) (*Gear, error) {
 		}
 	})
 	// Hooks have no gameplay effect yet; they are checked so the file stays
-	// valid, and only the id is kept (catch records store it). A bait contributes its attraction table.
+	// valid, and only the id is kept (catch records store it). A bait
+	// contributes its attraction table (rule B1').
 	hooks := collect("hooks", func(o *object) Gear {
 		o.integer("size", 1, 20)
 		return Gear{}
@@ -792,8 +821,8 @@ func ParseGear(raw []byte, speciesIDs map[string]bool) (*Gear, error) {
 				o.fail("attraction", "unknown species "+id)
 			}
 			weight, isNum := value.(float64)
-			if !isNum || weight < 0 {
-				o.fail("attraction."+id, "must be a number >= 0")
+			if !isNum || weight < 0 || weight > 1 {
+				o.fail("attraction."+id, "must be a number in [0, 1]")
 			} else {
 				attraction[id] = weight
 				if weight > 0 {
@@ -806,6 +835,7 @@ func ParseGear(raw []byte, speciesIDs map[string]bool) (*Gear, error) {
 		}
 		return Gear{BaitAttraction: attraction}
 	})
+	baitOrder := append([]string(nil), order...)
 
 	gear := &Gear{}
 	loadout := file.child("defaultLoadout")
@@ -839,6 +869,9 @@ func ParseGear(raw []byte, speciesIDs map[string]bool) (*Gear, error) {
 	gear.WearMinFishSpeedMs = line.WearMinFishSpeedMs
 	gear.WornStrength = line.WornStrength
 	gear.BaitID, gear.BaitAttraction = baitID, bait.BaitAttraction
+	for _, id := range baitOrder {
+		gear.Baits = append(gear.Baits, Bait{ID: id, Attraction: baits[id].BaitAttraction})
+	}
 	return gear, nil
 }
 

@@ -166,3 +166,42 @@ func TestFastBiteFixtureOnAChannel(t *testing.T) {
 		t.Fatalf("tilapia density mid channel %v, want 5", got)
 	}
 }
+
+// The bait probe (docs/content/equipment/species-baits.md section 12.1): K6 is
+// bait-probe then long-day-clear. Corn comes after the default bait in the
+// lake; the default bait, the species and the clock length of each fixture
+// are as on their own.
+func TestBaitProbeFixture(t *testing.T) {
+	real, err := gamedata.Load(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, names := range [][]string{{"bait-probe"}, {"bait-probe", "long-day-clear"}} {
+		data, err := gamedata.Load(FixtureDir(t, realDir, names...))
+		if err != nil {
+			t.Fatalf("%v is not valid game data: %v", names, err)
+		}
+		lake := data.Zones["freshwater_lake_01"]
+		if got := data.ZoneBaits(lake); !reflect.DeepEqual(got, []string{"basic_bait", "corn"}) {
+			t.Fatalf("%v: lake baits %v", names, got)
+		}
+		corn := data.Gear.BaitByID("corn")
+		want := map[string]float64{"tilapia": 0.4, "common_carp": 0.7, "grass_carp": 0.5, "snakehead": 0.1}
+		if corn == nil || !reflect.DeepEqual(corn.Attraction, want) {
+			t.Fatalf("%v: corn %+v", names, corn)
+		}
+		if data.Gear.BaitID != real.Gear.BaitID || !reflect.DeepEqual(data.Gear.BaitAttraction, real.Gear.BaitAttraction) {
+			t.Fatalf("%v: the default bait changed", names)
+		}
+		if !reflect.DeepEqual(lake.Fishing, real.Zones["freshwater_lake_01"].Fishing) || !reflect.DeepEqual(data.Species, real.Species) {
+			t.Fatalf("%v: species changed", names)
+		}
+		wantDay := real.Fishing.WorldClock.DayLengthS
+		if len(names) == 2 {
+			wantDay = 7200
+		}
+		if data.Fishing.WorldClock.DayLengthS != wantDay {
+			t.Fatalf("%v: day %d s, want %d", names, data.Fishing.WorldClock.DayLengthS, wantDay)
+		}
+	}
+}

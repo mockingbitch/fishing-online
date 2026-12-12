@@ -15,7 +15,9 @@ Dữ liệu game dùng chung cho server và client. Không con số cân bằng 
 
 Mỗi file có trường `balanceStatus`: `assumed` (giả định) hoặc `playtested`. Hiện tất cả là `assumed`; giá trị lấy từ prototype Phase −1 và chưa qua playtest. Khi chuyển sang `playtested` phải thêm `playtestedOn` dạng `YYYY-MM-DD`.
 
-Hai giá trị không đến từ prototype và chỉ là giữ chỗ: cỡ lưỡi (`hooks[].size`) và độ hấp dẫn của mồi (`baits[].attraction`). Cả hai chưa có tác động nào trong game.
+Cỡ lưỡi (`hooks[].size`) không đến từ prototype, chỉ là giữ chỗ và chưa có tác động nào trong game.
+
+Độ hấp dẫn của mồi (`baits[].attraction`, trong [0, 1]) là xác suất một con cá của loài đó chịu ăn loại mồi này (luật B1′, `docs/content/fish-ai/phase-3-fish-ai.md`). `zones[].baits` (tùy chọn) liệt kê mồi một lượt ném được mang ở khu vực; mồi đầu tiên phải là `defaultLoadout.bait` với hệ số 1 cho mọi loài, thiếu khóa thì chỉ có mồi mặc định. Dữ liệu thật chỉ có mồi cám (hệ số 1), nên luật không làm gì với hồ thật; ngô chỉ có trong fixture `bait-probe` (`docs/content/equipment/species-baits.md`).
 
 Thời gian chờ cá cắn không còn là dữ liệu: nó là kết quả của hành vi cá (khối `ai` của từng loài, `habitats` của khu vực, `fishAi` trong `fishing.json`), thiết kế ở `docs/content/fish-ai/phase-3-fish-ai.md`. Mục tiêu thời gian chờ được kiểm bằng bài đo tự động ở server.
 

@@ -539,11 +539,12 @@ export function validateGear(file, speciesIds) {
           problems.push(`${w}.attraction: must be an object of species id to weight`);
           return;
         }
+        // The chance that a fish of the species is willing to eat this bait (rule B1' of
+        // docs/content/fish-ai/phase-3-fish-ai.md): 1 lets every fish through.
         let attractsSomething = false;
         for (const [sp, weight] of Object.entries(item.attraction)) {
           if (!speciesIds.has(sp)) problems.push(`${w}.attraction: unknown species ${sp}`);
-          const error = nonNeg(weight);
-          if (error) problems.push(`${w}.attraction.${sp}: ${error}`);
+          if (!isNum(weight) || weight < 0 || weight > 1) problems.push(`${w}.attraction.${sp}: must be a number in [0, 1]`);
           else if (weight > 0) attractsSomething = true;
         }
         if (!attractsSomething) problems.push(`${w}.attraction: attracts no species`);
@@ -571,6 +572,9 @@ const zoneSpec = {
   // Upper bound follows the largest room in PLAN.md (24), with headroom.
   maxPlayers: intIn(1, 64),
   methods: SKIP,
+  // Optional (docs/content/equipment/species-baits.md section 4): the bait ids a cast may carry,
+  // the default bait first. Absent: the default bait only. Checked against gear in validateAll.
+  baits: SKIP,
   species: SKIP,
   castDistanceM: posRange,
   world: SKIP,
@@ -990,6 +994,7 @@ export function validateZones(file, speciesIds) {
     if (Array.isArray(zone.methods) && zone.methods.length > 0 && zone.methods[0] !== 'float') {
       problems.push(`${w}.methods: the first method must be "float", the default when a player joins`);
     }
+    if (zone.baits !== undefined) checkSet(zone.baits, 'baits', (b) => snakeId(b) === null);
     checkSet(zone.species, 'species', (s) => speciesIds.has(s));
     checkWorld(zone, w, problems);
     checkMovement(zone, w, problems);
@@ -1568,6 +1573,38 @@ export function bellCadenceProblems(b, bell) {
 }
 
 // ---------------------------------------------------------------- all
+/**
+ * The rest of rule 10 for one zone (docs/content/fish-ai/phase-3-fish-ai.md section 6): every bait
+ * the zone offers exists and attracts at least one of its species; the first is
+ * gear.defaultLoadout.bait with attraction 1 for every species of the zone, so that a cast
+ * without a bait id is never filtered by rule B1'. A zone without `baits` offers the default
+ * bait alone. Same rules and messages as the Go loader (checkZoneBaits).
+ */
+function zoneBaitProblems(zone, gear, baits) {
+  const problems = [];
+  const defaultBait = isObj(gear) && isObj(gear.defaultLoadout) ? gear.defaultLoadout.bait : undefined;
+  if (typeof defaultBait !== 'string') return problems;
+  const list = Array.isArray(zone.baits) && zone.baits.length > 0 ? zone.baits : [defaultBait];
+  const species = Array.isArray(zone.species) ? zone.species : [];
+  if (list[0] !== defaultBait) problems.push(`zones.${zone.id}.baits: the first bait must be gear.defaultLoadout.bait (${defaultBait})`);
+  list.forEach((id, i) => {
+    const bait = baits.find((b) => b.id === id);
+    if (!bait) {
+      problems.push(`zones.${zone.id}.baits: unknown bait ${JSON.stringify(id)}`);
+      return;
+    }
+    const table = isObj(bait.attraction) ? bait.attraction : {};
+    let attracts = false;
+    for (const sp of species) {
+      const v = isNum(table[sp]) ? table[sp] : 0;
+      if (v > 0) attracts = true;
+      if (i === 0 && v !== 1) problems.push(`zones.${zone.id}.baits: the first bait ${id} must have attraction 1 for ${sp}, has ${v}`);
+    }
+    if (!attracts) problems.push(`zones.${zone.id}.baits: ${id} attracts no species of the zone`);
+  });
+  return problems;
+}
+
 export function validateAll(data) {
   if (!isObj(data)) return ['data: must be an object with species, gear, zones, fishing and progression'];
   const speciesList = isObj(data.species) && Array.isArray(data.species.species) ? data.species.species : [];
@@ -1605,11 +1642,13 @@ export function validateAll(data) {
       if (isNum(inspectDistM) && isObj(approach) && approach.mode === 'once' && Array.isArray(approach.distM) && isNum(approach.distM[0]) && approach.distM[0] < inspectDistM) {
         cross.push(`species.${id}.ai.signs.approach.distM: must start at or beyond fishing.fishAi.inspectDistM`);
       }
+      // Rule 10: every bait says how attractive it is to every species of every zone, in [0, 1].
       for (const bait of baits) {
         const value = isObj(bait.attraction) ? bait.attraction[id] : undefined;
-        if (!isNum(value) || value < 0 || value > 2) cross.push(`gear.baits.${bait.id}.attraction.${id}: must be a number in [0, 2]`);
+        if (!isNum(value) || value < 0 || value > 1) cross.push(`gear.baits.${bait.id}.attraction.${id}: must be a number in [0, 1]`);
       }
     }
+    cross.push(...zoneBaitProblems(zone, data.gear, baits));
   }
   // Density sets (rules 2 and 4 of docs/content/world/day-night-weather.md section 4): a period
   // names base or a set some zone defines, and every set some zone defines is used by a period.

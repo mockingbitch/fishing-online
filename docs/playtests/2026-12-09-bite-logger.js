@@ -6,6 +6,8 @@
 // One record per cast that ends in a result (catch, loss, miss, stolen bait, retrieve), in
 // window.__ptlog.casts; phase changes in window.__ptlog.events; every 5 s the player's position,
 // phase, period and weather in window.__ptlog.track (for who stands where at dusk, and recasts).
+// Every record (casts, events, track) carries `bait`, the page's ?bait= (null: none, the default bait; part I, K6). It is
+// what the page asked for; what the server used is in its log (msg="cast accepted", msg=bite).
 // At the end of a part:   copy(JSON.stringify(window.__ptlog, null, 1))
 // then paste into docs/playtests/2026-12-09-results/<session>/<player>-<part>.json. Stop with window.__ptlog.stop().
 (() => {
@@ -15,7 +17,8 @@
   const OUTCOME = ['UNSPECIFIED', 'LANDED', 'LINE_BREAK', 'HOOK_LOST', 'MISS_EARLY', 'MISS_LATE', 'BAIT_STOLEN', 'RETRIEVED', 'ABANDONED'];
   const t0 = performance.now();
   const ms = () => Math.round(performance.now() - t0);
-  const log = { startedAt: new Date().toISOString(), player: null, part: null, events: [], casts: [], track: [] };
+  const bait = () => new URLSearchParams(location.search).get('bait');
+  const log = { startedAt: new Date().toISOString(), player: null, part: null, bait: bait(), events: [], casts: [], track: [] };
   let lastTrack = -Infinity;
   let last = null;
   let cast = null;
@@ -57,10 +60,10 @@
     const now = ms();
     if (now - lastTrack >= 5000) {
       lastTrack = now;
-      log.track.push({ t: now, phase: s.phase, method: s.method, x: s.player?.x ?? null, z: s.player?.z ?? null, period: s.period, dayFrac: s.dayFrac, weather: s.weather, fps: s.fps });
+      log.track.push({ t: now, bait: bait(), phase: s.phase, method: s.method, x: s.player?.x ?? null, z: s.player?.z ?? null, period: s.period, dayFrac: s.dayFrac, weather: s.weather, fps: s.fps });
     }
     if (!last || s.phase !== last.phase) {
-      log.events.push({ t: now, phase: s.phase, method: s.method, inset: s.inset, tipInView: s.tipInView, period: s.period, weather: s.weather });
+      log.events.push({ t: now, bait: bait(), phase: s.phase, method: s.method, inset: s.inset, tipInView: s.tipInView, period: s.period, weather: s.weather });
       if (s.phase === 'WAITING' && (!last || last.phase !== 'BITING')) {
         cast = { tCast: now, method: s.method, period: s.period, dayFrac: s.dayFrac, weather: s.weather, player: s.player, fps: s.fps, muted: s.muted };
       }
@@ -85,7 +88,7 @@
     const key = s.result ? JSON.stringify(s.result) : null;
     if (key && key !== lastResult) {
       const r = s.result;
-      const rec = { ...(cast ?? { tCast: null }), tResult: now, outcome: OUTCOME[r.outcome] ?? String(r.outcome), speciesId: r.speciesId || null, missedSpeciesId: r.missedSpeciesId || null, weightG: r.weightG || null };
+      const rec = { ...(cast ?? { tCast: null }), bait: bait(), tResult: now, outcome: OUTCOME[r.outcome] ?? String(r.outcome), speciesId: r.speciesId || null, missedSpeciesId: r.missedSpeciesId || null, weightG: r.weightG || null };
       if (rec.tFirstHeavy !== undefined && rec.tStrike !== undefined) rec.heavyToStrikeMs = rec.tStrike - rec.tFirstHeavy;
       if (rec.tSurface !== undefined && rec.tStrike !== undefined) rec.surfaceToStrikeMs = rec.tStrike - rec.tSurface;
       if (rec.tBite !== undefined) rec.waitS = Math.round((rec.tBite - rec.tCast) / 100) / 10;
@@ -97,7 +100,7 @@
   };
   const timer = setInterval(tick, 30);
   log.stop = () => clearInterval(timer);
-  log.summary = () => log.casts.map((c) => `${c.method ?? '?'} ${c.outcome} ${c.speciesId ?? c.missedSpeciesId ?? ''} wait=${c.waitS ?? '-'}s inset=${c.insetAtStrike ?? '-'} tip=${c.tipInViewAtStrike ?? '-'} keng->strike=${c.heavyToStrikeMs ?? '-'}ms ${c.period ?? ''}/${c.weather ?? ''}`).join('\n');
+  log.summary = () => log.casts.map((c) => `${c.method ?? '?'} bait=${c.bait ?? '-'} ${c.outcome} ${c.speciesId ?? c.missedSpeciesId ?? ''} wait=${c.waitS ?? '-'}s inset=${c.insetAtStrike ?? '-'} tip=${c.tipInViewAtStrike ?? '-'} keng->strike=${c.heavyToStrikeMs ?? '-'}ms ${c.period ?? ''}/${c.weather ?? ''}`).join('\n');
   window.__ptlog = log;
   console.info('[ptlog] logging; window.__ptlog.summary() for a table, copy(JSON.stringify(window.__ptlog, null, 1)) to save');
 })();

@@ -136,7 +136,12 @@ func countingStreams(first uint32) func() fishing.Rand {
 // firstSeed, firstSeed+1, ... in join order: fully deterministic.
 func newSeededRoom(t *testing.T, firstSeed uint32) *room {
 	t.Helper()
-	data := loadData(t)
+	return newSeededRoomData(t, loadData(t), firstSeed)
+}
+
+// newSeededRoomData is newSeededRoom on the given game data.
+func newSeededRoomData(t *testing.T, data *gamedata.Data, firstSeed uint32) *room {
+	t.Helper()
 	cfg := DefaultConfig()
 	cfg.NewRand = countingStreams(firstSeed)
 	fishCfg, err := fishing.NewConfig(data, lakeID, cfg.TickRateHz)

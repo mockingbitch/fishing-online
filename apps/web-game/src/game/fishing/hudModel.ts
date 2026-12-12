@@ -188,6 +188,8 @@ export function noticeText(notice: CastNotice): string {
       return 'The server could not read that cast. Try again.';
     case CastRejected_Reason.METHOD_NOT_ALLOWED:
       return 'That fishing method is not allowed here. Press B to switch.';
+    case CastRejected_Reason.BAIT_NOT_ALLOWED:
+      return 'That bait is not offered here.';
     default:
       return 'The server refused the cast.';
   }

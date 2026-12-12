@@ -530,10 +530,10 @@ func TestFishAICrossChecks(t *testing.T) {
 		}, "tilapia.ai.signs.approach.distM: must start at or beyond fishing.fishAi.inspectDistM"},
 		{"bait says nothing about a species", "gear.json", func(r map[string]any) {
 			delete(r["baits"].([]any)[0].(map[string]any)["attraction"].(map[string]any), "grass_carp")
-		}, "basic_bait.attraction.grass_carp: must be a number in [0, 2]"},
-		{"bait attraction above 2", "gear.json", func(r map[string]any) {
-			r["baits"].([]any)[0].(map[string]any)["attraction"].(map[string]any)["tilapia"] = 2.5
-		}, "basic_bait.attraction.tilapia"},
+		}, "basic_bait.attraction.grass_carp: must be a number in [0, 1]"},
+		{"bait attraction above 1", "gear.json", func(r map[string]any) {
+			r["baits"].([]any)[0].(map[string]any)["attraction"].(map[string]any)["tilapia"] = 1.5
+		}, "basic_bait.attraction.tilapia: must be a number in [0, 1]"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

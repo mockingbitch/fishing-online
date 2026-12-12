@@ -48,7 +48,8 @@ Nếu playtest P2 cho thấy người chơi chỉ dùng một kỹ thuật, ho�
 - **Không loãng:** cá không có cờ không bao giờ tới hay thử lại mồi đáy, nên mật độ hiệu dụng nhân đúng với hệ số.
 - **Hệ số chỉ ≤ 1:** câu đáy lọc bớt loài, không đẩy nhanh loài nào. Số chép mỗi giờ gần bằng câu phao.
 - **Câu phao giữ bit-for-bit:** chỉ rút số khi hồ có mồi đáy.
-- **Dấu hiệu:** cá không có cờ vẫn lượn và phát G3 quanh mồi đáy.
+- **Dấu hiệu:** cá không có cờ vẫn lượn và phát G3, nhưng không tới mồi nên không có G4 sát mồi. Đo với luật B1′ của mồi (2026-12-12): lăn tăn của loài bị lọc trong 2 m quanh mồi chỉ còn khoảng 0,3–0,4 lần, tức mặt nước quanh mồi yên hơn, không có cảnh "lượn mà không ăn".
+- **Cơ chế chung với mồi (2026-12-12):** luật B1′ của mồi theo loài (`docs/content/equipment/species-baits.md`) là cùng cơ chế, cờ theo loại mồi. Nếu sau này làm C+ thì dùng chung cơ chế đó. Mồi không thay được C+, vì mồi áp như nhau cho phao và đáy; điều kiện để làm C+ dưới đây giữ nguyên.
 - **Ước lượng thô:** muốn bến còn khoảng 60/40 thì hệ số rô phi khoảng 0,2. Tốc độ cắn ở bến khi đó còn khoảng 30 %, trung vị chờ khoảng 50 s. Đây là cái giá thật, phải đo.
 - **Chi phí:** 0,5–1 ngày code, 1–2 ngày đo theo buổi và chạy lại D3, cộng `/decision` sửa B1.
 - **Điều kiện để làm:**

@@ -114,13 +114,15 @@ Lý do: trước P8, cú cắn, S1 và S2 rút cá khỏi nước chung mà dòn
 
 **B1. Để ý.** Mỗi bước AI, mỗi cá thể ROAMING xét mồi **đã lắng gần nó nhất** (của bất kỳ ai). Nếu khoảng cách < `notice.radiusM` thì với xác suất `notice.chancePerS` mỗi giây nó chuyển sang APPROACHING, khóa vào mồi đó.
 
+**B1′. Mồi theo loài (thêm 2026-12-12, `docs/content/equipment/species-baits.md`).** Mỗi lượt ném mang một loại mồi k. Lần đầu một cá thể ROAMING ở trong `notice.radiusM` của một mồi đã lắng loại k mà `attraction[k][loài] < 1`, nó rút một lần `U(0,1) < attraction` và nhớ kết quả theo loại mồi (không theo từng mồi). Cá không chịu ăn loại k bỏ qua mọi mồi loại k. B1 xét mồi đã lắng gần nhất mà cá chịu ăn. Hệ số 1 thì không rút số nào, nên với dữ liệu thật (chỉ có mồi cám, hệ số 1 với mọi loài) B1 không đổi từng bit.
+
 **Mồi trùng điểm (thêm sau review ngày 2026-12-02).** Khi nhiều mồi cách đều một con cá (hai phao rơi đúng một tọa độ), cá chọn theo `id mod số mồi hòa`, theo thứ tự rơi, không rút thêm số ngẫu nhiên. Ở P3, điểm dòng vào nằm trên biên chung của nhiều đĩa chỉ tính một lần, cho phao rơi trước. Nhờ đó hai phao trùng điểm không làm tăng quần thể và không phao nào bị bỏ đói.
 
 **B2. Khóa.** Cá thể đã khóa chỉ theo mồi của nó; mồi khác rơi gần hơn không đổi được điều đó.
 
 **B3. Tiếp cận.** Mỗi bước AI, cá thể APPROACHING tiến thẳng về mồi `approachSpeedMs × dt`. Khi khoảng cách còn lại ≤ `inspectDistM` nó đứng ở cách mồi `inspectDistM` và chuyển sang INSPECTING với thời lượng `U(inspect.durationS)`.
 
-**B4. Quyết định.** Khi hết thời lượng: `p = min(1, inspect.takeChance × attraction × still)`. `attraction` là số của mồi cho loài đó trong `gear.json`. `still` = 1 nếu loài không có `inspect.stillBait`; nếu có: `still = minFactor + (1 − minFactor) × min(1, tuổi mồi / fullAfterS)`.
+**B4. Quyết định.** Khi hết thời lượng: `p = min(1, inspect.takeChance × still)`. Từ 2026-12-12 `attraction` không còn nhân ở đây mà lọc ở B1′ (nhân ở B4 bị loãng vì cá chê rồi thử lại). `still` = 1 nếu loài không có `inspect.stillBait`; nếu có: `still = minFactor + (1 − minFactor) × min(1, tuổi mồi / fullAfterS)`.
 
 **B5. Ăn.** Với xác suất p, và nếu mồi chưa có cá thể FEEDING: chuyển sang FEEDING và bắt đầu tín hiệu phao hiện có của loài đó với cân nặng của con cá đó. Nếu mồi đã có cá thể FEEDING thì coi như B6.
 
@@ -365,7 +367,7 @@ Xóa `zones[].biteWaitS` và `species[].spawnWeight`. Phải sửa trong cùng t
 7. `ai`: `cruiseSpeedMs`, `approachSpeedMs` trong (0, 2]; `notice.radiusM` trong (0, `activeRadiusM`); `notice.chancePerS` trong (0, 1]; `inspect.durationS` có 0 < min ≤ max ≤ 30; `takeChance` trong (0, 1]; `stillBait.minFactor` trong (0, 1], `stillBait.fullAfterS` trong (0, 300]; `splashRadiusM`, `strikeRadiusM` trong [0, 25]; `ambientPerFishPerMin` trong [0, 2]; `signs.kind` thuộc `dimples`, `bubbles`, `swirl`; `signs.approach` có đúng các khóa của `mode` của nó, `chance` trong [0, 1], `distM` và `everyS` có 0 ≤ min ≤ max, `everyS` min ≥ 1; với `mode` `once`, `distM` min ≥ `fishAi.inspectDistM` (thêm ngày 2026-12-02: cá dừng ở `inspectDistM` nên ngưỡng gần hơn không bao giờ thỏa và `chance` không còn đúng nghĩa).
 8. Với mỗi loài: `spook.splashRadiusM` < `notice.radiusM` (nếu không, cá sống sót sau phao rơi không bao giờ đủ gần để thấy mồi); `signs.approach.distM` max < `notice.radiusM`.
 9. Các loài của một khu vực có `signs.kind` đôi một khác nhau.
-10. Mọi loài của khu vực có khối `ai`; mọi mồi trong `gear.json` có `attraction` cho mọi loài đó, trong [0, 2].
+10. Mọi loài của khu vực có khối `ai`; mọi mồi trong `gear.json` có `attraction` cho mọi loài đó, trong [0, 1] (từ 2026-12-12; trước là [0, 2]). Mồi đầu tiên trong `zones[].baits` (thiếu khóa này thì là `defaultLoadout.bait`) phải bằng `defaultLoadout.bait` và có hệ số 1 với mọi loài.
 11. `fishAi`: `stepHz` nguyên trong [1, 10]; `activeRadiusM` trong [8, 25]; `maxFishPerBait` nguyên trong [8, 500]; `landingSettleS` trong [0, 15]; `inspectDistM` trong (0, 2]; `roamTurnEveryS` trong [1, 60]; `viewM` trong [10, 100]; `floatViewM` trong [0, 15]; `jitterM` trong [0, 3]; hai `intensity` trong (0, 1] và `normalIntensity` < `spookIntensity`; `maxSpookSignsPerEvent` nguyên trong [0, 4].
 12. `biteWaitS` và `spawnWeight` bị từ chối như khóa lạ.
 

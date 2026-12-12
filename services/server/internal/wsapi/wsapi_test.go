@@ -1400,3 +1400,24 @@ func TestCastMethodReachesTheRoom(t *testing.T) {
 		t.Fatalf("cast shows method %v, want BOTTOM", fs.GetMethod())
 	}
 }
+
+// TestCastBaitReachesTheRoom: the bait id of a CastRequest goes through the
+// handler unchanged: on the real data the lake refuses corn
+// (REASON_BAIT_NOT_ALLOWED) and accepts its default bait by name.
+func TestCastBaitReachesTheRoom(t *testing.T) {
+	s := newTestServer(t, nil, nil)
+	cl := s.dial()
+	id := cl.join().GetPlayerId()
+	cl.send(&ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_CastRequest{CastRequest: &ufjv1.CastRequest{Power: 0.5, BaitId: "corn"}}})
+	rej := cl.recvUntil("CastRejected", func(m *ufjv1.ServerMessage) bool { return m.GetCastRejected() != nil }).GetCastRejected()
+	if rej.GetReason() != ufjv1.CastRejected_REASON_BAIT_NOT_ALLOWED {
+		t.Fatalf("corn on the real data: %v, want BAIT_NOT_ALLOWED", rej)
+	}
+	cl.send(&ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_CastRequest{CastRequest: &ufjv1.CastRequest{Power: 0.5, BaitId: "basic_bait"}}})
+	cl.recvUntil("snapshot with the cast", func(m *ufjv1.ServerMessage) bool {
+		if r := m.GetCastRejected(); r != nil {
+			t.Fatalf("default bait cast rejected: %v", r)
+		}
+		return m.GetSnapshot() != nil && fishingOf(m.GetSnapshot(), id) != nil
+	})
+}
