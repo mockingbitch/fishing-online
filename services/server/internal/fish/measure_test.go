@@ -272,6 +272,17 @@ func measurePeriod(t *testing.T, period string, tg periodTargets) {
 
 	mix := func(id, from string, sp int, name string) {
 		r := tg.mix[id]
+		if id == "T10e" && hasSnakehead(cfg) {
+			// With the snakehead in the zone the grass carp's bound is the
+			// one of docs/content/species/snakehead.md section 5, as in
+			// TestSnakeheadMeasurements, not the three-species one. The
+			// snakehead takes its share from the three species in proportion
+			// (measured: grass and carp both keep about 1 - snakehead share),
+			// so T10e2 keeps the three-species bound, which the
+			// specification does not change; at dusk it is near its floor.
+			r = snakeheadTargets[period].grass
+			name += " (snakehead in the zone)"
+		}
 		rep.between(id, name, first[from].signals, pct(first[from].share(sp)), r[0], r[1], "%")
 	}
 	mix("T10a", "T1", tilapia, "bay: first signal is tilapia")
@@ -288,6 +299,18 @@ func measurePeriod(t *testing.T, period string, tg periodTargets) {
 	mix("T10f", "T10f", carp, "beyond the reeds: first signal is carp")
 	mix("T10f2", "T10f", grass, "beyond the reeds: first signal is grass carp")
 	mix("T10g", "T6", carp, "open water: first signal is carp")
+	if hasSnakehead(cfg) {
+		// Reported only: the reed-edge shares with the snakehead taken out,
+		// against the three-species T10e/T10e2 bounds. A drop here with the
+		// snakehead's share unchanged is a grass carp or carp regression that
+		// the snakehead's wide T10e bound would not catch.
+		reed := first["T5"]
+		rest := 1 - reed.share(snake)
+		if rest > 0 {
+			t.Logf("T10e without the snakehead (report only): grass %.1f %% (three-species %v), carp %.1f %% (%v); snakehead %.1f %%",
+				pct(reed.share(grass)/rest), tg.mix["T10e"], pct(reed.share(carp)/rest), tg.mix["T10e2"], pct(reed.share(snake)))
+		}
+	}
 
 	// ---- T8, T9: a beginner at the bay who strikes and recasts.
 	{
