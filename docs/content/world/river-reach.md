@@ -147,6 +147,7 @@
 | R11 | Trường dòng trên lưới | Mọi đường trôi kết thúc trong nước và trong thời gian giới hạn; 0 lần đứng ở nước chạy khi chưa có cắn; 0 lần kẹt |
 | R12 | Sổ chỗ ngồi | Join khi đang chơi, khi giữ chỗ, khi tab ẩn; Leave tới muộn; hai Join song song; khi đang fight; `no_takeover`: luôn đúng một chỗ |
 | R13 | Tick FIGHTING đầu tiên | `fish_x/z` cách phao < 0,5 m; \|Phi\| ≤ `maxPhiRad` |
+| R13b | Mọi tick FIGHTING, chép, trắm và rô phi, ở mọi chỗ phao dừng | `fish_x/z` trong nước ở 100 % tick; trên vùng nước lồi, độ dời mỗi tick của điểm hiển thị ≤ độ dời của điểm thô; gần khối rắn, độ dời có giới hạn theo cỡ khối; lực căng, stamina và kết quả trùng từng bit với bản không chiếu |
 | R14 | Chuông khi ngọn cần cong sẵn | 0 tiếng |
 | R15 | Dấu hiệu mỗi phút với phao trôi | Báo cáo, so với 8–12/phút ở hồ |
 
@@ -309,7 +310,7 @@ Phân quyền:
 
 Không đổi ở bản nhỏ nhất. Dòng chảy kéo cá để sau playtest fight.
 
-**Còn mở (review đối kháng đề xuất suối, 2026-12-12):** mô hình fight một chiều đưa cá ra khỏi nước trên kênh 28 m. Phao dừng gần bờ mình (ds 24, n 3) thì 90 % trận chép và 92–95 % trận trắm có lúc cá ở ngoài nước, vượt tới 31 m. Phải quyết trước graybox Bước 1 (PLAN.md mục 16.1, dòng "Fight ở nước hẹp"); R13 hiện chỉ xét tick đầu nên không bắt được lỗi này.
+**Đã chốt 2026-12-14 (PLAN.md mục 16, dòng "Fight ở nước hẹp"):** mô hình fight một chiều đưa cá ra khỏi nước trên kênh 28 m (review đối kháng đề xuất suối, 2026-12-12: phao dừng gần bờ mình thì 90 % trận chép và 92–95 % trận trắm có lúc cá ở ngoài nước, vượt tới 31 m). Cách xử lý: mô hình và kết quả giữ nguyên, `FishX/FishZ` được chiếu về điểm nước gần điểm thô nhất trên server (không giữ `D`), cá trượt dọc bờ. Kiểm bằng R13b. Fight biết bờ để sau playtest fight.
 
 ### 4.5. Chọn và đổi khu vực
 

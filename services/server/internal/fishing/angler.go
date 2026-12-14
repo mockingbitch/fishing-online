@@ -173,7 +173,10 @@ type View struct {
 	TipDy float64
 
 	// The fields below are zero outside PhaseFighting.
-	// FishX, FishZ: where the line enters the water above the fish.
+	// FishX, FishZ: where the line enters the water above the fish. For
+	// display only: origin + D·(sin, cos)(yaw + Phi) when that is water,
+	// otherwise the water point nearest to it (fishview.go). Not finite
+	// when the fight is not (the session then resets the angler).
 	FishX, FishZ   float64
 	TensionN       float64
 	BreakN         float64
@@ -550,9 +553,7 @@ func (a *Angler) View() View {
 	}
 	if a.phase == PhaseFighting {
 		f := &a.fight
-		angle := a.yaw + f.Phi
-		v.FishX = a.originX + float64(f.D*math.Sin(angle))
-		v.FishZ = a.originZ + float64(f.D*math.Cos(angle))
+		v.FishX, v.FishZ, _ = a.fishOnWater()
 		v.TensionN = f.Tension
 		v.BreakN = f.BreakN
 		v.LineOutM = f.LineOut
@@ -569,6 +570,22 @@ func (a *Angler) View() View {
 		v.Thrashing = f.Behavior.Name == gamedata.BehaviorTell
 	}
 	return v
+}
+
+// rawFish is where the fight puts the fish: origin + D·(sin, cos)(yaw + Phi),
+// computed exactly as View always has.
+func (a *Angler) rawFish() (x, z float64) {
+	f := &a.fight
+	angle := a.yaw + f.Phi
+	return a.originX + float64(f.D*math.Sin(angle)), a.originZ + float64(f.D*math.Cos(angle))
+}
+
+// fishOnWater is where View shows the fish of the fight: rawFish, or the
+// water nearest to it when it is not water (fishview.go). It reads the
+// angler and changes nothing.
+func (a *Angler) fishOnWater() (x, z float64, how fishPlacement) {
+	rx, rz := a.rawFish()
+	return fishOnWater(a.cfg.world, rx, rz, a.floatX, a.floatZ)
 }
 
 func (a *Angler) enter(phase Phase) {

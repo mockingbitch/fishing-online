@@ -1,10 +1,12 @@
 {
- "comment": "Golden trace of float fishing through a real room (M0 of docs/design/phase-6-bottom-fishing.md). Recorded from the code before bottom fishing; regenerated 2026-12-12 for fish AI rule P8 (docs/content/fish-ai/crowding.md), whose previous total c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb was reproduced exactly with P8 switched off. Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
+ "comment": "Golden trace of float fishing through a real room (M0 of docs/design/phase-6-bottom-fishing.md). Recorded from the code before bottom fishing; regenerated 2026-12-12 for fish AI rule P8 (docs/content/fish-ai/crowding.md), whose previous total c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb was reproduced exactly with P8 switched off; regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 6a6026b0a99dd923f5055c241b67d12e8d9221feff7e4c7c81e7f3b307df80cc was reproduced exactly with the raw point in View. Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
  "regenerate": "cd services/server \u0026\u0026 GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/session -run TestFloatGoldenRoom",
  "seeds": 6,
  "ticks": 9000,
- "total": "6a6026b0a99dd923f5055c241b67d12e8d9221feff7e4c7c81e7f3b307df80cc",
+ "total": "a314a97cba743d726e422a6b8eff03afbe36151e944829da78f7ae9ad020c508",
  "coverage": [
+  "bait:",
+  "bait:basic_bait",
   "bite",
   "catch",
   "fight:frozen",
@@ -45,7 +47,7 @@
   {
    "seed": 1,
    "lines": 9310,
-   "sha256": "007373a1e9b8d2d0664d1fda572a7d16307c2f210d376b44ecfbaa19feff3af2",
+   "sha256": "348ac12f99fb45fd03ba67bc558aeb29dc6decbb160b21b69eba9058e1826859",
    "outcomes": {
     "OUTCOME_ABANDONED": 1,
     "OUTCOME_BAIT_STOLEN": 3,
@@ -59,7 +61,7 @@
   {
    "seed": 2,
    "lines": 9336,
-   "sha256": "8f392e74f27ea41ef4384c0ac1b931a4602e2d3ab1111a0f5d928f41b14a7349",
+   "sha256": "93055e17211a7c676ae1ba005968204e2eecec1fc301ec9a925061c49bcbe33d",
    "outcomes": {
     "OUTCOME_ABANDONED": 1,
     "OUTCOME_BAIT_STOLEN": 2,
@@ -73,7 +75,7 @@
   {
    "seed": 3,
    "lines": 9272,
-   "sha256": "718543e97732130907f49e32782a5489e7582c6984bc1edbddf68d02cb9d481f",
+   "sha256": "94f645d71a6c92941abcce8bb40dcdd71a485749e892dd20a031131ec83eae92",
    "outcomes": {
     "OUTCOME_BAIT_STOLEN": 2,
     "OUTCOME_HOOK_LOST": 1,
@@ -86,7 +88,7 @@
   {
    "seed": 4,
    "lines": 9249,
-   "sha256": "f32d5c3614cc4ba51fb4af3060979c5ab5cd9c038eb5c902163898217224cda3",
+   "sha256": "d020111de3c3be487933a1b240ec6b3faef81d3d45b399f48e292a0a568deae0",
    "outcomes": {
     "OUTCOME_ABANDONED": 1,
     "OUTCOME_BAIT_STOLEN": 2,
@@ -101,7 +103,7 @@
   {
    "seed": 5,
    "lines": 9291,
-   "sha256": "a71a9910c1fdba79729ff3153a8bc2c731c88569537c0d77ede47100f5cc6494",
+   "sha256": "67e15b70fc6cbbb37845ef5ee28619bdb93e23a2af5f8b5586794846f84695e1",
    "outcomes": {
     "OUTCOME_ABANDONED": 1,
     "OUTCOME_BAIT_STOLEN": 3,
@@ -115,7 +117,7 @@
   {
    "seed": 6,
    "lines": 9221,
-   "sha256": "4acfd0057049df8e115eca18838370a8a8e51f968c41a1fe3b436475b60a8696",
+   "sha256": "b88bbcdf57b99cb2c79c65aa52fc4fa9be363fcb148981fdc7fb51ed3436c24d",
    "outcomes": {
     "OUTCOME_ABANDONED": 1,
     "OUTCOME_BAIT_STOLEN": 2,

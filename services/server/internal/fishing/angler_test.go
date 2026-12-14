@@ -762,10 +762,16 @@ func TestViewDuringFight(t *testing.T) {
 				break
 			}
 			v, f := a.View(), a.fight
+			// The fish is shown at origin + D·(sin, cos)(yaw + Phi) when that
+			// is water, and moved onto the water otherwise (fishview.go).
 			wantX := bankX + f.D*math.Sin(yaw+f.Phi)
 			wantZ := bankZ + f.D*math.Cos(yaw+f.Phi)
-			if math.Abs(v.FishX-wantX) > 1e-9 || math.Abs(v.FishZ-wantZ) > 1e-9 {
-				t.Fatalf("fish at (%v, %v), want (%v, %v)", v.FishX, v.FishZ, wantX, wantZ)
+			if cfg.world.InWater(wantX, wantZ) {
+				if math.Abs(v.FishX-wantX) > 1e-9 || math.Abs(v.FishZ-wantZ) > 1e-9 {
+					t.Fatalf("fish at (%v, %v), want (%v, %v)", v.FishX, v.FishZ, wantX, wantZ)
+				}
+			} else if !cfg.world.InWater(v.FishX, v.FishZ) {
+				t.Fatalf("fish shown out of the water at (%v, %v)", v.FishX, v.FishZ)
 			}
 			if v.TensionN != f.Tension || v.BreakN != f.BreakN || v.LineOutM != f.LineOut || v.SpoolCapacityM != cfg.gear.SpoolCapacityM ||
 				v.SlipSpeedMs != f.SlipSpeed || v.ReelSpeedMs != f.ReelSpeed || v.Wearing != f.Wearing || v.Exhausted != f.Exhausted ||

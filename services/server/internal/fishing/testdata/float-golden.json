@@ -1,8 +1,8 @@
 {
- "comment": "Golden trace of float fishing at the Angler level (M0 of docs/design/phase-6-bottom-fishing.md). Recorded from the code before bottom fishing. Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
+ "comment": "Golden trace of float fishing at the Angler level (M0 of docs/design/phase-6-bottom-fishing.md). Recorded from the code before bottom fishing; regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 925acf7238244034253e883077ae2d04bb6adadb785e32a5bd8b1370288b35bc was reproduced exactly with the raw point in View. Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
  "regenerate": "cd services/server \u0026\u0026 GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/fishing -run TestFloatGolden",
  "seeds": 64,
- "total": "925acf7238244034253e883077ae2d04bb6adadb785e32a5bd8b1370288b35bc",
+ "total": "bf2b01c4587b117a4691399d35cb37549a0cb3995e10a2634fb348639176837e",
  "coverage": [
   "break:overload",
   "break:spool",
@@ -34,7 +34,7 @@
   {
    "seed": 1,
    "lines": 25585,
-   "sha256": "4c5858433eb3ba492773ae0316a016cae65494c07d9dc1a4724c26adc21f9f3a",
+   "sha256": "7dca7a6d546076a06b1bbf3671fa760fc5d685c6d11139d84af484d88078b6f0",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -49,7 +49,7 @@
   {
    "seed": 2,
    "lines": 27188,
-   "sha256": "5a8d148f4a7054f85d6e82365edab70c2467180744637335d220de066e6afbc0",
+   "sha256": "544aae4db56593084974d3a0b166f79b34f42f12500b772f89da5adea8a580c7",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -64,7 +64,7 @@
   {
    "seed": 3,
    "lines": 17643,
-   "sha256": "09ff3c2a23a23a63fc1d6d1948e44e1967746145c9bd5742cb5b53d3b0fa81c3",
+   "sha256": "ad414d0d3172b8c1afe2d85ca477db5770a5851fe130cf756e557307bf485c43",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -79,7 +79,7 @@
   {
    "seed": 4,
    "lines": 24258,
-   "sha256": "6164035b974522707f148616864824b6074d321f2604afa51e05a4901d21d37c",
+   "sha256": "22a4f4906d0d2c3d77773e6282e7318766486864ee4e22cb81840cf71d0c7987",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -94,7 +94,7 @@
   {
    "seed": 5,
    "lines": 27782,
-   "sha256": "246079dd956040ed61f3780a8bc7a4d4eecb9e2d5b023958131426f1528e84f9",
+   "sha256": "ec83df8c964ce6ea964c25757eafb72ba65d26b26a2d04f450037d1714ef476c",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -109,7 +109,7 @@
   {
    "seed": 6,
    "lines": 19270,
-   "sha256": "84f8eaa6af1b086aeb663618da5e8034b62b76d96ddeafdd70229ddb3c815167",
+   "sha256": "592b2c2cdd0b7e8c388fb0de44c34271063f4ea41420b71da809d5e264f34627",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -124,7 +124,7 @@
   {
    "seed": 7,
    "lines": 24009,
-   "sha256": "64893405176693ff09cae5ed3d30ffae0d00de9d33e736e9330617ce089588aa",
+   "sha256": "7a8807a2d4d33d32ff9fddc1f3cb047c1bb0803d829e425bf0193fb64f36a047",
    "outcomes": {
     "ABANDONED": 2,
     "BAIT_STOLEN": 3,
@@ -139,7 +139,7 @@
   {
    "seed": 8,
    "lines": 21275,
-   "sha256": "d9bb129ca044e1ac0a52ae04e17dfb22b0dbc2406f22db885b174107abf4a92a",
+   "sha256": "c822cf2daf4c0043481ef4684258bcbb8be04ab2b7cffcf09108b365fd083185",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -154,7 +154,7 @@
   {
    "seed": 9,
    "lines": 17209,
-   "sha256": "46fa82b97dbe9700569d2f0e5142226ff885bf6a69564655dcd19f39d3a83b61",
+   "sha256": "c1374b142ac24bd477c00b124b3b8a6e2af8d168e4f9309df2af033640085c7e",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -169,7 +169,7 @@
   {
    "seed": 10,
    "lines": 29086,
-   "sha256": "7a964c718d4579fc9750958dfe71db2088cf312eb1743812fb8c19778f1f50b3",
+   "sha256": "851d472ae79e5d3e71556c91b9d5b078e1d7048b5707d01001b9a7534d2684ee",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -184,7 +184,7 @@
   {
    "seed": 11,
    "lines": 25623,
-   "sha256": "fc7b2b82d4236d5166262fc1c97718818586a505670e166cce10f0ab0e4edfb4",
+   "sha256": "47ae3663f7716e27f8344a3b0f3b9689e518c09a3b55de8736fed93c97c32ff7",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -199,7 +199,7 @@
   {
    "seed": 12,
    "lines": 18467,
-   "sha256": "40cc8575b1613081aa4563ce4aeabf83e490704f9e732f0d750d664df08cbde9",
+   "sha256": "737f26308adae642914eea0e4901a72fe81486dae07376f787856c1535c90301",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -214,7 +214,7 @@
   {
    "seed": 13,
    "lines": 23871,
-   "sha256": "22eb85b22dd58460d129c2f65db35905e18eea80dd5e28c611582333c7fae2bf",
+   "sha256": "f3e748e623e4169f69458e76f7af0ff24f5dcbd050424ad62b2d5f074237dff9",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -229,7 +229,7 @@
   {
    "seed": 14,
    "lines": 24046,
-   "sha256": "b116904642018c6303b58ba1a2c16e7a4cf9867fd4ee30ea545bcf75e984ce9e",
+   "sha256": "b773d302601d18dba83604c2e9ccc1fc4ad5bfdd510e9eb3c778da2513a69e6a",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -244,7 +244,7 @@
   {
    "seed": 15,
    "lines": 18013,
-   "sha256": "96a6f31bc46459972bb5a1a88b0aeb857176d34a9a3e07ff301072cfcc4e0a23",
+   "sha256": "ce643c1bbc9adc0a41709ea10ffcd90a01c610e93cff113810618da581afcd99",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -259,7 +259,7 @@
   {
    "seed": 16,
    "lines": 28588,
-   "sha256": "e8fb383e10a2428db5078c2777fa75e501e639a13d855aa25590c904c73c428e",
+   "sha256": "fa6489a4206e91d5c5840bf0ce4a823c270ee3afdd1680d3529c7649269b1fca",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -274,7 +274,7 @@
   {
    "seed": 17,
    "lines": 38489,
-   "sha256": "7ea716d0a57f7ddfdee80a9907e9328071922006ce1a6590849d2819da5f5cba",
+   "sha256": "86257475eb2b23850872532ec058e45981eaec561696f8494fc445979e317af4",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -289,7 +289,7 @@
   {
    "seed": 18,
    "lines": 16822,
-   "sha256": "e5b588277f585a8d22d9aff346daaf5674954ca792404aa954de31a7bd4daaac",
+   "sha256": "6c6ac3b5caf37af6b933d2ca293882f9b479f56ecddddf330a53e7316c97f485",
    "outcomes": {
     "ABANDONED": 2,
     "BAIT_STOLEN": 3,
@@ -304,7 +304,7 @@
   {
    "seed": 19,
    "lines": 25973,
-   "sha256": "f67802678347fedf284145381420a5e0a238c2a55a38af6f334ce5cd1fa776eb",
+   "sha256": "1fb7834f493912d638405b35ac43b3325e1d00eb5e61f0861153057c17a22976",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -319,7 +319,7 @@
   {
    "seed": 20,
    "lines": 23777,
-   "sha256": "436c552bd8cc5250952bba91030295bd7a4b34e732974023feda1a492fd80a59",
+   "sha256": "5fcecc985194ef4ebf21a4b4e358dfb492e790cca6303b0d8f2269e6769fe0d4",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -334,7 +334,7 @@
   {
    "seed": 21,
    "lines": 14992,
-   "sha256": "d728f0639167f2187ebc409fc5f00ce37cec7b5a75c821c81a2454bcc735e1cf",
+   "sha256": "70ae0a4238fd0a5cd06dc977e50d542cfa6a8f107974e67f1045eb15e2413208",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -349,7 +349,7 @@
   {
    "seed": 22,
    "lines": 21839,
-   "sha256": "718bf793947554a4de60f454a6baa1aac0db181b7fac6b44344105c049a770e7",
+   "sha256": "d2a0cd6636ed46ebe0fdaec2c74305001bdb0fa0ff035ca2f43e5d87196b6c82",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -364,7 +364,7 @@
   {
    "seed": 23,
    "lines": 29584,
-   "sha256": "cd23ce5b0e93738584c114b30056b3509f833f8446e74a6cfe971c376aa36cea",
+   "sha256": "2ad4962c1c2651521edf647d2ae9bce7a78c6ea6d1982ee1d01d70d9472a7fa3",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -379,7 +379,7 @@
   {
    "seed": 24,
    "lines": 16948,
-   "sha256": "09585c8df1462d4468fb75f119506e4c48cf6aa34193d7739b4f247e127c60c8",
+   "sha256": "4ad1d747c80ff51d53989082aea5686a7e50f376cd51eaaac1343298395a4b9f",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -394,7 +394,7 @@
   {
    "seed": 25,
    "lines": 25163,
-   "sha256": "216aec62ce24ca6a9577dc50ade5aff038683484c37f65641aafa502e1684a5b",
+   "sha256": "dbd7ea732c8adee01ddc245e987581db10e3d71fa0064553edcfb0b6f4408944",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -409,7 +409,7 @@
   {
    "seed": 26,
    "lines": 24812,
-   "sha256": "6246ff6ea68869e9dfa38d6a17a1a9e199f884e42cf390b9a5302de2d52e7388",
+   "sha256": "c8c457b06537e89d5b4f2b9ff8fec7bb1f3a7e9c7e92d5ad8cb15d9a66caea4d",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -424,7 +424,7 @@
   {
    "seed": 27,
    "lines": 17016,
-   "sha256": "9b2adb4d301edc80c84b622283d42fb6e1b559349547bbca4963205bb5a98c60",
+   "sha256": "7683e857fb35eb91d7878e47862372a562e031d2302883139926fecc112b9ee3",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -439,7 +439,7 @@
   {
    "seed": 28,
    "lines": 21220,
-   "sha256": "ccdba2d1afcd3d1be59fb0b09bfc95ed3956709b820901a10b8f9b2d2aef401c",
+   "sha256": "b08863d885d1c40add1443f899c6b423570bf0997f7b659b39560599d074274c",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -454,7 +454,7 @@
   {
    "seed": 29,
    "lines": 19335,
-   "sha256": "3d20dff36e9555b003b0ff31606dbd94558fbd549de76239ae5f4cf9085ced12",
+   "sha256": "382e01ccb5d7542ba51fd82ed32b3361d45bfb6437709d9ba707eb0edf40904b",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -469,7 +469,7 @@
   {
    "seed": 30,
    "lines": 21516,
-   "sha256": "33659315ccd788722cda748f60c2777e49d66751cc9c7d905059c364243cff2d",
+   "sha256": "9278c0b1b764301aec7e4cf2b0aecb4b9f852b9d5dbeee5e9428692ba147697c",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -484,7 +484,7 @@
   {
    "seed": 31,
    "lines": 21642,
-   "sha256": "def0d49a354a275f3e1f915b42d591628b56e2470b4e5f5d74a9e1feb43d335b",
+   "sha256": "0b8c86972b612abe16318c269224210a638ac5f95208b9ee6caddb3a85f31a4d",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -499,7 +499,7 @@
   {
    "seed": 32,
    "lines": 44437,
-   "sha256": "baaf6cabe461be6a4c9efbd7eb3a77c10de8892f2dd1a68e262ff3c65c5f28bc",
+   "sha256": "e1732e0a98838b061770c9d02c3bd4246211f9bf106c48535c3d5ec55f188f74",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -514,7 +514,7 @@
   {
    "seed": 33,
    "lines": 17654,
-   "sha256": "6c506914eceb749d11f06563dc293232954a046fe6ea8f974858f6a9be24c250",
+   "sha256": "31dc427a0d2065fcc9bef4ac74dbbecbe7ab2634700138a296fea093d589563b",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -529,7 +529,7 @@
   {
    "seed": 34,
    "lines": 27689,
-   "sha256": "436e160dba4e9bf2f50d548bf2fd99b7b98f74dd48fe2be3806a0cc519d403a3",
+   "sha256": "3305e2d82e6ab7093ce10c7aa7ab3d4ba5987f588144505d0960bdea48ef00a0",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -544,7 +544,7 @@
   {
    "seed": 35,
    "lines": 29132,
-   "sha256": "132660b60136c6cc489e2a0bd6942ad9fb98a784037c986d74a86fd4140ee810",
+   "sha256": "fc98eae07e49fa4365424cf23a3985a500aed72ea25c550fc7a0e23fbbffd575",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -559,7 +559,7 @@
   {
    "seed": 36,
    "lines": 18894,
-   "sha256": "3b8030b76abcfb40583550289f861e1842ce893918a52afc4f738955d6444b93",
+   "sha256": "a09a2aa342a7be750aebcdfb1e47dfddbe44ffd82630472f04bc84eedf3fb8c8",
    "outcomes": {
     "ABANDONED": 2,
     "BAIT_STOLEN": 3,
@@ -574,7 +574,7 @@
   {
    "seed": 37,
    "lines": 22284,
-   "sha256": "b7793e72a80e556b29484280f6d173b54d00356d5935df3a18c967826f860efa",
+   "sha256": "81e76ba74562e0d284acee13a6dd0e68ca2e98f796df6da834424b54f778af2a",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -589,7 +589,7 @@
   {
    "seed": 38,
    "lines": 30751,
-   "sha256": "515cece1312ccdc7534dc474a795fc424e2235edf0e96a8b27416af5f73d6344",
+   "sha256": "3eca5ae4591c637537f4f4a0c0b70df61fdf85eabbe57bd89be212a83c8e248e",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -604,7 +604,7 @@
   {
    "seed": 39,
    "lines": 16833,
-   "sha256": "cd2fc52fe020d297e511e4815beb258d1e4403d5479529560cf02cc68c02b3f1",
+   "sha256": "690ec75f4aa3f10f5f319e88d372eb6eefec73c4dee784291c644dc8e4b66d68",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -619,7 +619,7 @@
   {
    "seed": 40,
    "lines": 25711,
-   "sha256": "33e6d23eb4623b8d56c20528c4afc62a9c0b5096272095529e8c3ceff47badba",
+   "sha256": "4cfd51cf54bec546aae9f0cae880b987860b9e4d02f329b93765bc6d0cad72bc",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -634,7 +634,7 @@
   {
    "seed": 41,
    "lines": 21573,
-   "sha256": "fd48fe5ae93f0cb740dfae12e9bbbc75e51d266370bd4e5f99f63d28f84aa141",
+   "sha256": "827406dc440bb2900bf7801927048abc5ed8aa54ba2ce8b67edec986c3df49b1",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -649,7 +649,7 @@
   {
    "seed": 42,
    "lines": 21507,
-   "sha256": "2ef0838f4dc557a86fc4ad315018c701b18023a36d0fdf236145e6e6b8d70029",
+   "sha256": "628624140177339fec56dd1d4bc591708b5233f3fe2d65e7b706eb74dca9dd41",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -664,7 +664,7 @@
   {
    "seed": 43,
    "lines": 22146,
-   "sha256": "e56c4ee7b5af0a4124a20cb05f18ddcc7c087bce1ce7f8363c9c5baf50c2bb9a",
+   "sha256": "ddbfcb5179cbbe681329117e0b2a7bace17231cf29bf095773c9c5ce8485fc2c",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -679,7 +679,7 @@
   {
    "seed": 44,
    "lines": 19973,
-   "sha256": "85cbf00a1411b6c928f513873d0bc1f0162d7d2a1741096963994ea2ecf17de5",
+   "sha256": "9ade2ed41bd0964de1b5c8edd5a87a39af37cf1d39f0a964ea2e30e549f77e17",
    "outcomes": {
     "ABANDONED": 2,
     "BAIT_STOLEN": 3,
@@ -694,7 +694,7 @@
   {
    "seed": 45,
    "lines": 18255,
-   "sha256": "a634272570ea2690d608eaef16953d39f4d430c86ef788d93ead8b138c46f90d",
+   "sha256": "b13cc3ab8dbc600b79077fa7fc8783b9eb30961726cf1c811b7c063b05785056",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -709,7 +709,7 @@
   {
    "seed": 46,
    "lines": 25907,
-   "sha256": "998ff06bfaecbaebe44e1fc9766e8529c696189bd5a0f781e05d1626e91a1ce8",
+   "sha256": "d5b8755bb605eb83dc66991a545439b2cc6831677273bb5c87014473d64adcd6",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -724,7 +724,7 @@
   {
    "seed": 47,
    "lines": 21530,
-   "sha256": "20a0d0a05d61f61cfc89d3ccdea3bd894946602ad03b33da4c16dcba9996b037",
+   "sha256": "b0e182f95224a5680f671a2981660434dcc0cb022c936ba8fd726d3eaa0c0934",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -739,7 +739,7 @@
   {
    "seed": 48,
    "lines": 28680,
-   "sha256": "c06c9541b6472613589cf41c0f673942c87fd0e897f6c090c4d81419c3a61da4",
+   "sha256": "b5093a34d8e660c730f2e58f1f65fe545d12ba6e6c96f4e00020012dbc7676c7",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -754,7 +754,7 @@
   {
    "seed": 49,
    "lines": 26158,
-   "sha256": "47bf3ac2cc7a8bcea1a9c30bb6319dc88e1f4aeb6aac0cd44f5fbf2ffe395ae1",
+   "sha256": "aaeffdc6a65ddf05ef0628f63f2c7f141b9e8fef6b8abdf5edb72e417b9d8652",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -769,7 +769,7 @@
   {
    "seed": 50,
    "lines": 23665,
-   "sha256": "1957826e8563eee621e965e296bf2977f86e9b073dcf1f0d412c7c156cfef9cc",
+   "sha256": "f726507315ec6a8968a9d6393a677f11d66452548c59ca2ab386ffd5909561e8",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -784,7 +784,7 @@
   {
    "seed": 51,
    "lines": 20467,
-   "sha256": "d825bbb7861c53e7b7d8861cfaac88a7c20443c1602af8e26360e94a82bcd823",
+   "sha256": "c20dce8c39edb28ea57ea6ec2d54c17a7bae961c8a7d9371210609fad11f70b6",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -799,7 +799,7 @@
   {
    "seed": 52,
    "lines": 24492,
-   "sha256": "cb6b2d73047314279bacce33ade5eb56cd046d74184e753ae43ae54cf1d21d82",
+   "sha256": "058eb21f08b3757cb115e00942e2d9faf775d3a12ec0ee4706d0bb43984da0d5",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -814,7 +814,7 @@
   {
    "seed": 53,
    "lines": 29988,
-   "sha256": "418d2150f65b00b3192137c92ce3ed87cc6e86cc26ee0fd8b39db232e0a9ccc6",
+   "sha256": "32187cb665d05a36375940100d71e6c830382d3a2afede3fb55fd56d95fd5b46",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -829,7 +829,7 @@
   {
    "seed": 54,
    "lines": 17364,
-   "sha256": "e265aa6a20b689d60dc357b6c6555565d495dec8c2ce7efc57b56ef5b502e6c9",
+   "sha256": "c46b24952e4e565a2e72bb9383367eaef23a343377135521a6f977e065db87a0",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -844,7 +844,7 @@
   {
    "seed": 55,
    "lines": 24618,
-   "sha256": "f5594b886fb41f913435835bcbd8dcecc11cb78a97d71250306101ffc9b4dbe5",
+   "sha256": "60cea6b7fb74c540b9f2987ebdacbd933aa8f71a809e60956dd6d36711abc1a4",
    "outcomes": {
     "ABANDONED": 2,
     "BAIT_STOLEN": 3,
@@ -859,7 +859,7 @@
   {
    "seed": 56,
    "lines": 26802,
-   "sha256": "89d353fa16e51d469e1d3471251ba27ca7d256bdd7a9ca47c70cd85d3172d546",
+   "sha256": "b613e99a8d7fd5a00ab266b598c3d0ff597ada3897f186a203cec56a42987ca0",
    "outcomes": {
     "ABANDONED": 2,
     "BAIT_STOLEN": 3,
@@ -874,7 +874,7 @@
   {
    "seed": 57,
    "lines": 19489,
-   "sha256": "2114936eda417d1d7c46ca792954b04979da7af93b6e9dd086f8dc5cb58a42bf",
+   "sha256": "7749134f673508ae88fd6188365c07ad1a33a38ed8534d5b2cb729beb82ac4cb",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -889,7 +889,7 @@
   {
    "seed": 58,
    "lines": 20691,
-   "sha256": "14e9217fb2b56b951959f870c8c065dd5993728c0609cedd0f874c4448215099",
+   "sha256": "f42626595ff7e2f5c74f5f51ac7f85e1aad1baf211aac1aca8952aad9760e44a",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -904,7 +904,7 @@
   {
    "seed": 59,
    "lines": 22342,
-   "sha256": "9e3dddc918292d9ca0060b5b63070b1fcf2910a70e0f5c7d3adeffc8b9e641fd",
+   "sha256": "36e0125434836f0af60edc37d554f89e0a27fc6e16ef163789966082977d944a",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -919,7 +919,7 @@
   {
    "seed": 60,
    "lines": 19001,
-   "sha256": "95b43e1df1ef53616b2b90990d1c98e26e67ed899ea49e668fa534b94e7244e8",
+   "sha256": "60d4332c0d178befec7a19253fe19b1d0be114149b1379a898e9a8150f4c3d09",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -934,7 +934,7 @@
   {
    "seed": 61,
    "lines": 22914,
-   "sha256": "d6b515257ed3e5f735850a29b5f1c98b57cd735dbd76a5f133a8c082e950c7ba",
+   "sha256": "d5fedffa7a6c373b2183b13fe200a1983f5f1dbf742fe28ea05660287257b4be",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -949,7 +949,7 @@
   {
    "seed": 62,
    "lines": 31943,
-   "sha256": "8ec19ddf9cc6b08095b7d30fdc189176c21f0fe798dafa741e2699b96d37c8d4",
+   "sha256": "7fbad7d47568918db12fb8121ab0cf6d263db46748390584c09efeda866249b0",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -964,7 +964,7 @@
   {
    "seed": 63,
    "lines": 17419,
-   "sha256": "10f271f8f30d6c26772948e09c3af3c85859d7dcee5b230a363f7671b77c0b75",
+   "sha256": "9003ecff187387435ae3485d6eefc3dbdf3a214476de21da84d1a937e3d29514",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,
@@ -979,7 +979,7 @@
   {
    "seed": 64,
    "lines": 28566,
-   "sha256": "23d1ee1cf02f94700e91f5e280be2d0cfdde16ac6ac3334faf0cf7286557962c",
+   "sha256": "a887f65b1e58994f43119d2264a80a941252b2f59b8469fa8c5d1df4d28ac00a",
    "outcomes": {
     "ABANDONED": 3,
     "BAIT_STOLEN": 3,

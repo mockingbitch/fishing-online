@@ -290,6 +290,17 @@ func TestBaitFollowsTheCast(t *testing.T) {
 // stays deterministic run after run, and catches any later change of how
 // corn fishes.
 //
+// Regenerated on 2026-12-14 for the fish shown on the water (PLAN.md
+// section 16, "Fight ở nước hẹp (Phase 6)"; fishing/fishview.go): View
+// now shows the water point nearest to origin + D·(sin, cos)(yaw + Phi)
+// when that point is on land. The total before it,
+// 5219f662b73fc2ad0236e81999bfb05646b785460b41a84cfe04eaa2ab0af1da (HEAD 50c1cbc),
+// was checked to be reproduced exactly by putting the raw point back in View
+// (v.FishX, v.FishZ = a.rawFish()); a field-by-field comparison of the full
+// traces showed that only fish_x/fish_z changed, only on the 2268 of 32621 FIGHTING
+// states whose raw point was dry, and that every new point is water. The new
+// total is 9a6666ce05fbd4823d236910d90efa12d511b5b9651f2fda0a4124c0ed1607e2.
+//
 // Generate (only when a change of corn fishing is intended):
 //
 //	cd services/server && GEN_BAIT_GOLDEN=1 go test -count=1 ./internal/session -run TestBaitProbeGoldenRoom
@@ -306,7 +317,8 @@ func baitProbeSpec(t *testing.T) roomGoldenSpec {
 			return defaultBaits(b)
 		},
 		comment: "Golden trace of float fishing through a real room on the bait-probe fixture (TB9 of docs/content/equipment/species-baits.md section 12.3): " +
-			"player 0 casts the default bait (bait_id empty or basic_bait), player 1 corn. First recorded 2026-12-12. " +
+			"player 0 casts the default bait (bait_id empty or basic_bait), player 1 corn. First recorded 2026-12-12; " +
+			"regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 5219f662b73fc2ad0236e81999bfb05646b785460b41a84cfe04eaa2ab0af1da was reproduced exactly with the raw point in View. " +
 			"Do not regenerate to make a failure go away: a mismatch means fishing with corn (rule B1') changed.",
 		regenerate: "cd services/server && GEN_BAIT_GOLDEN=1 go test -count=1 ./internal/session -run TestBaitProbeGoldenRoom",
 	}

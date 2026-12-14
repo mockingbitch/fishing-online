@@ -1,9 +1,9 @@
 {
- "comment": "Golden trace of float fishing through a real room on the bait-probe fixture (TB9 of docs/content/equipment/species-baits.md section 12.3): player 0 casts the default bait (bait_id empty or basic_bait), player 1 corn. First recorded 2026-12-12. Do not regenerate to make a failure go away: a mismatch means fishing with corn (rule B1') changed.",
+ "comment": "Golden trace of float fishing through a real room on the bait-probe fixture (TB9 of docs/content/equipment/species-baits.md section 12.3): player 0 casts the default bait (bait_id empty or basic_bait), player 1 corn. First recorded 2026-12-12; regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 5219f662b73fc2ad0236e81999bfb05646b785460b41a84cfe04eaa2ab0af1da was reproduced exactly with the raw point in View. Do not regenerate to make a failure go away: a mismatch means fishing with corn (rule B1') changed.",
  "regenerate": "cd services/server \u0026\u0026 GEN_BAIT_GOLDEN=1 go test -count=1 ./internal/session -run TestBaitProbeGoldenRoom",
  "seeds": 6,
  "ticks": 9000,
- "total": "5219f662b73fc2ad0236e81999bfb05646b785460b41a84cfe04eaa2ab0af1da",
+ "total": "9a6666ce05fbd4823d236910d90efa12d511b5b9651f2fda0a4124c0ed1607e2",
  "coverage": [
   "bait:",
   "bait:basic_bait",
@@ -46,7 +46,7 @@
   {
    "seed": 1,
    "lines": 9157,
-   "sha256": "e28b4c9e6ee92a7d7c802ae9536fff8a7b5941a6930b5d15cc261c85e364c0ee",
+   "sha256": "2edeabc4a6db3c5beeed3f3cfa8f3fd888765ce3f4918d374171e8c1898282de",
    "outcomes": {
     "OUTCOME_BAIT_STOLEN": 1,
     "OUTCOME_HOOK_LOST": 2,
@@ -59,7 +59,7 @@
   {
    "seed": 2,
    "lines": 9169,
-   "sha256": "ad4bcff7187cbcf3be32b2e10522ac7016e994d68d41e897b51de838bb28fdc3",
+   "sha256": "526f712ceee06fea701f3220906ddbeeefd4018c162dd0c9900e78069496b03c",
    "outcomes": {
     "OUTCOME_BAIT_STOLEN": 1,
     "OUTCOME_HOOK_LOST": 2,
@@ -72,7 +72,7 @@
   {
    "seed": 3,
    "lines": 9194,
-   "sha256": "fd791c1a751db625894733bb9b7bb41b6d6ed6c38fb5ac1a63f6f7759f90ee95",
+   "sha256": "5ae90a466efb797f2f5bdc0e884bc8895d710971c270c41f42d872bb02557ada",
    "outcomes": {
     "OUTCOME_BAIT_STOLEN": 1,
     "OUTCOME_HOOK_LOST": 1,
@@ -85,7 +85,7 @@
   {
    "seed": 4,
    "lines": 9144,
-   "sha256": "27fc2db5e0d3385ef459b153d97ac9da327ab30842e3ee01415751c75dd378cf",
+   "sha256": "7f4a24d73d9e54022dc811026dc7c7c7297cf29d2ab4bdbba0dfa9bec07c0d84",
    "outcomes": {
     "OUTCOME_BAIT_STOLEN": 1,
     "OUTCOME_HOOK_LOST": 2,
@@ -98,7 +98,7 @@
   {
    "seed": 5,
    "lines": 9180,
-   "sha256": "770ae0b81d97f485887c12bbec558962a917b0f76fa2690613aa7d6aaeaf5b93",
+   "sha256": "6705352f9f6d6b74c75f4f0586325bb097a113b30c9fbde725aede6a42c7fd83",
    "outcomes": {
     "OUTCOME_BAIT_STOLEN": 1,
     "OUTCOME_HOOK_LOST": 1,
@@ -112,7 +112,7 @@
   {
    "seed": 6,
    "lines": 9181,
-   "sha256": "45ff094fd982faa5c72b830191e1a04db587cb18ee2981c4d492df6f13fc381b",
+   "sha256": "bceb0dc93a88d6b1a044f8934fb5169945e5fc60db500d55607b6e5778052997",
    "outcomes": {
     "OUTCOME_BAIT_STOLEN": 2,
     "OUTCOME_HOOK_LOST": 1,

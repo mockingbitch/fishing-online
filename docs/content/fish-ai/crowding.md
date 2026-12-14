@@ -254,3 +254,34 @@ ZZ_BALANCE=1 go test -count=1 ../session -run TestFloatGoldenRoom   # FAIL, như
 | CPU | Fish AI một phòng, kênh 24 mồi / 12 cặp rải xa | p99 mỗi bước ≤ 2 ms | 0,35–0,90 ms (max 2,2 ms) | đủ |
 
 Người câu một mình giữ từng bit: TestJourneyMeasure trùng từng dòng, mọi T trừ T33/T34 trùng luật cũ (T35: hai đĩa cách ≥ 35 m, không có O, trùng từng bit), test `TestSharedWaterNeedsTwoSettledDiscs` so hash bật/tắt P8.
+
+## Đuôi chờ khi đông: thử sửa 2026-12-14 (chưa đạt, không cài)
+
+Mục tiêu: hai đuôi trong backlog ("Fish AI P8: đuôi chờ ở hàng 24 người"). Mọi số là bot giật hoàn hảo, 48 seed, ngày / chạng vạng / đêm, trừ khi ghi khác.
+
+**Nguyên nhân (đo bằng instrumentation, `TestTailInstr`):** P8 bù vùng nước chung với một τ = 20 s, bất kể bao nhiêu mồi cùng rút cá ở đó. Chỗ 3–24 đĩa chồng nhau bị rút nhanh hơn chỗ một cặp nhiều lần nhưng bù không nhanh hơn, nên mức cá quanh mỗi ghế thấp và cả phân bố thời gian chờ giãn khoảng 2 lần (kênh 14 m, 24 người: q50 / q90 là 98 / 255 s, một mình 48 / 118 s). Thêm vào đó: lúc thả mồi giữa đám đông không có mẫu P1 (điểm nằm trong đĩa người khác bị bỏ); khoảng 40 % cá trong vùng để ý của một ghế bị khóa vào mồi bên cạnh; khi cả hàng ném lại, S1 của hàng xóm đuổi 0,8 chép/phút khỏi vùng để ý. Hố sau cú giật của hàng xóm không phải nguyên nhân (cá hồi gần đủ sau 45 s). Phản biện ghi chú: chênh C/E gần phao và xa phao ở kênh 14 m nhỏ (0,72 so với 0,84) trong khi kênh 4 m cạn hơn mà đuôi chỉ 1,5 %, nên đòn bẩy thật là "bù nhanh hơn", không phải "nước dưới nhiều đĩa bị cạn".
+
+**Ứng viên "nước sâu"** (`crowdDeepDiscs` 3, `crowdDeepTauS` 7: nước dưới ≥ 3 đĩa được cân bằng riêng với τ 7 s; cặp và người phụ giữ từng bit):
+
+| | Luật đang chạy | Nước sâu τ 7 |
+|---|---|---|
+| Kênh 14 m, 24 người, ghế trong > 180 s | 22,0 / 21,1 / 22,8 % | 13,7 / 13,1 / 14,5 % |
+| Hồ 12 m, 8 người ném lại sau 45 s | 27,1 / 23,7 / 33,3 % | 15,7 / 14,0 / 20,7 % |
+| Hồ 12 m, 8 người ném lại sau 60 s | 21,0 / 16,0 / 23,7 % | 10,2 / 8,7 / 12,9 % |
+
+Đổi τ toàn cục cho kết quả đuôi tương tự (τ 5: kênh 13,4 / 13,1 / 14,9 %) nhưng phá C3, C4, T34.
+
+**Review đối kháng 2026-12-14 (hai người): chặn.**
+
+| Phát hiện | Mức | Phán quyết |
+|---|---|---|
+| Golden phòng 3 người không còn chạm `OUTCOME_LINE_BREAK`, `make test` đỏ kể cả khi sinh lại | BLOCKER | Xác nhận (sửa được: đổi kịch bản hoặc seed) |
+| C2 vế "loài đông nhất vẫn đông nhất" hỏng: C1 đêm 6 m, 8 người: rô phi / chép / trắm 52/42/6 (một mình 42/50/7; luật đang chạy 44/47/9); 4 người 49/48/3. Đứng vững qua 3 offset seed; mọi τ sâu 4–8 đều đảo | BLOCKER | Xác nhận (đối chiếu log gate). Bù nhanh hơn có lợi cho rô phi vì vùng để ý 4 m của nó ít bị chia với hàng xóm |
+| Bơm cá theo nhóm: 3–4 tài khoản đứng cách nhau 10–12 m (hàng hoặc hình vuông) câu nhanh hơn mỗi người một mình: tỉ số chờ 0,94–0,96 (luật đang chạy 1,00–1,02). Lý do: nước sâu hồi với τ 7 s, đĩa một mình chỉ hồi qua P3 với τ khoảng 37–55 s | MAJOR | Xác nhận theo cơ chế; số của reviewer, 48 seed |
+| Mục tiêu đặt sau khi đo: τ 7 là giá trị nhanh nhất còn qua C2 ≤ 10 điểm; kênh đêm 14,5 % so với mục tiêu ≤ 15 %; hồ ném lại sau 45 s phải đặt mục tiêu ≤ 22 % (trái tiêu chí playtest "ghế giữa > 180 s ≤ 12 %") | MAJOR | Xác nhận |
+| Chưa có `/decision`, P8 trong `phase-3-fish-ai.md` và PLAN.md mục 16 chưa sửa | MAJOR | Xác nhận (không cài nên không phát sinh) |
+| Trong đám đông 6 m, chen thêm người không còn chậm hơn (1,21 / 1,26 / 1,20 lần với 2 / 4 / 8 người); thêm phao ở xa 10–16 m làm cặp nhanh hơn; số cá sinh và xóa ngầm tăng gấp đôi; test "cặp không đổi" không so với luật đang chạy | MINOR | Ghi lại |
+
+Phần đứng vững: tất định; không có nước sâu thì trùng từng bit với luật đang chạy (một người, cặp, người phụ, hai cặp xa nhau); CPU p99 ≤ 0,85 ms; ném lại giữa đám đông vẫn không có lợi (C5 ≥ 105 %).
+
+**Kết luận:** chỉ đổi tốc độ bù thì không gỡ được đuôi mà không tạo đường bơm cá theo nhóm và không làm rô phi lấn chép ban đêm. Hướng tiếp, nếu làm: chặn tốc độ bù không vượt dòng vào P3 của một đĩa đứng một mình, và bù trung tính theo loài; hoặc đổi mục tiêu đuôi bằng dữ liệu chu kỳ ném lại thật từ playtest. Diff và log của lần thử nằm ở scratchpad của phiên (`p8tail/deep-water.diff`, `p8tail/runs/`), có thể đã bị dọn.

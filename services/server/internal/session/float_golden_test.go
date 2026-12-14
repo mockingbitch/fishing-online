@@ -29,6 +29,17 @@ import (
 // checked to be reproduced exactly with P8 switched off; the new total is
 // 6a6026b0a99dd923f5055c241b67d12e8d9221feff7e4c7c81e7f3b307df80cc.
 //
+// Regenerated on 2026-12-14 for the fish shown on the water (PLAN.md
+// section 16, "Fight ở nước hẹp (Phase 6)"; fishing/fishview.go): View
+// now shows the water point nearest to origin + D·(sin, cos)(yaw + Phi)
+// when that point is on land. The total before it,
+// 6a6026b0a99dd923f5055c241b67d12e8d9221feff7e4c7c81e7f3b307df80cc (HEAD 50c1cbc),
+// was checked to be reproduced exactly by putting the raw point back in View
+// (v.FishX, v.FishZ = a.rawFish()); a field-by-field comparison of the full
+// traces showed that only fish_x/fish_z changed, only on the 3865 of 42005 FIGHTING
+// states whose raw point was dry, and that every new point is water. The new
+// total is a314a97cba743d726e422a6b8eff03afbe36151e944829da78f7ae9ad020c508.
+//
 // Three scripted players fish the same lake, with the shared fish AI, for a
 // fixed number of ticks per seed. Each tick records what reaches the wire
 // about float fishing: every FishingState of the snapshot (and the player
@@ -474,7 +485,8 @@ func floatGoldenSpec(t *testing.T) roomGoldenSpec {
 		bait:    defaultBaits,
 		comment: "Golden trace of float fishing through a real room (M0 of docs/design/phase-6-bottom-fishing.md). " +
 			"Recorded from the code before bottom fishing; regenerated 2026-12-12 for fish AI rule P8 (docs/content/fish-ai/crowding.md), " +
-			"whose previous total c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb was reproduced exactly with P8 switched off. " +
+			"whose previous total c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb was reproduced exactly with P8 switched off; " +
+			"regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 6a6026b0a99dd923f5055c241b67d12e8d9221feff7e4c7c81e7f3b307df80cc was reproduced exactly with the raw point in View. " +
 			"Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
 		regenerate: "cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/session -run TestFloatGoldenRoom",
 	}

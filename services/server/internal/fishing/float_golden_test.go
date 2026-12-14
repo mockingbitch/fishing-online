@@ -32,6 +32,17 @@ import (
 // The trace also depends on packages/game-data: a deliberate balance change
 // regenerates it in the same change, and says so.
 //
+// Regenerated on 2026-12-14 for the fish shown on the water (PLAN.md
+// section 16, "Fight ở nước hẹp (Phase 6)"; fishing/fishview.go): View
+// now shows the water point nearest to origin + D·(sin, cos)(yaw + Phi)
+// when that point is on land. The total before it,
+// 925acf7238244034253e883077ae2d04bb6adadb785e32a5bd8b1370288b35bc (HEAD 50c1cbc),
+// was checked to be reproduced exactly by putting the raw point back in View
+// (v.FishX, v.FishZ = a.rawFish()); a field-by-field comparison of the full
+// traces showed that only fish_x/fish_z changed, only on the 85030 of 1035301 FIGHTING
+// states whose raw point was dry, and that every new point is water. The new
+// total is bf2b01c4587b117a4691399d35cb37549a0cb3995e10a2634fb348639176837e.
+//
 // Regenerate (only when a change of float behaviour is intended):
 //
 //	cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/fishing -run TestFloatGolden
@@ -478,7 +489,9 @@ func goldenRegenerate() string {
 func runFloatGolden(t *testing.T) floatGoldenFile {
 	cfg := testConfig(t)
 	comment := "Golden trace of float fishing at the Angler level (M0 of docs/design/phase-6-bottom-fishing.md). " +
-		"Recorded from the code before bottom fishing. Do not regenerate to make a failure go away: a mismatch means float fishing changed."
+		"Recorded from the code before bottom fishing; regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), " +
+		"whose previous total 925acf7238244034253e883077ae2d04bb6adadb785e32a5bd8b1370288b35bc was reproduced exactly with the raw point in View. " +
+		"Do not regenerate to make a failure go away: a mismatch means float fishing changed."
 	if f := gamedatatest.Fixtures(); f != "" {
 		comment = "Golden trace of float fishing at the Angler level on the game data with fixture(s) " + f + " applied " +
 			"(docs/design/phase-6-snakehead.md section 3: the second golden, recorded once the snakehead numbers were settled). " +
