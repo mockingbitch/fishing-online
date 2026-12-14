@@ -106,8 +106,8 @@ Từ sát mép nước, lực 0–0,73 rơi vào `shelf`; lực tối đa rơi c
     - **Các bài đo khác:**
       - Dữ liệu thật đạt hết: T1–T16 ở ba buổi, D3, D4/D5, J1, `TestJourneyMeasure`.
       - Fixture cá lóc: T12d xa ngưỡng hơn (xem `docs/content/species/snakehead.md`), danh sách known gap của T12d và D5 đã cập nhật.
-      - Bài đo đông người: tài khoản phụ C4 từ ×0,897 thành ×0,857 (xem `crowding.md`).
-      - Bài đo mồi: TB3 còn biên mỏng hơn (xem `species-baits.md`).
+      - Bài đo đông người: tài khoản phụ C4 từ ×0,897 thành ×0,857 (xem `crowding.md`; người dùng chấp nhận 2026-12-14).
+      - Bài đo mồi: TB3 thành biên mỏng (xem `species-baits.md`; người dùng chấp nhận 2026-12-14).
 
 **P5. Xóa.** Cuối mỗi bước AI, cá thể ROAMING không nằm trong đĩa của mồi nào đang ở dưới nước bị xóa. Hệ quả: khi mồi rời nước, cá thể quanh nó (không nằm trong đĩa mồi khác) biến mất trong vòng một bước AI.
 
@@ -496,7 +496,7 @@ Thiết kế không giải bài toán bot (PLAN.md mục 12.4).
 | Thả mồi chưa lắng cạnh phao người khác để "che" | B1 chỉ xét mồi đã lắng | Đóng |
 | Kết thúc cú cắn để xóa cá quanh người khác (S2) | Phải có cú cắn của chính mình, tức không spam được; rô phi có bán kính 0 | Người câu sát bên vẫn làm mất chép trong 8 m và trắm trong 12 m của nhau mỗi lần có cú cắn. Là tương tác chủ đích, không phải lỗ hổng |
 | Ném đi ném lại để gieo cá mới | P6; T12 cho thấy ném lại không nhanh hơn để yên quá 1–2 % (ở ven bờ gần như hòa: 99–100 %; ở thềm và mép sậy chậm hơn 3–16 %) | Đóng |
-| Tài khoản phụ hoặc bot ném lại liên tục cạnh người câu để kích P8 | Mồi phải lắng (6 s) mới tạo O; ném lại không có lợi cho chính người ném (C5 trong `crowding.md`) | Người được giúp nhanh hơn khoảng 10 % (đo trên code thật 2026-12-12: nhỏ nhất 0,897 lần; lúc chốt ước 11–13 %) theo trung bình. Người dùng chấp nhận 2026-12-12 vì chưa có kinh tế hay bảng xếp hạng; xem lại khi làm các phần đó (backlog) |
+| Tài khoản phụ hoặc bot ném lại liên tục cạnh người câu để kích P8 | Mồi phải lắng (6 s) mới tạo O; ném lại không có lợi cho chính người ném (C5 trong `crowding.md`) | Người được giúp nhanh hơn khoảng 14 % theo trung bình (đo sau bản sửa P4 ngày 2026-12-14: nhỏ nhất 0,857 lần; ngày 2026-12-12 là 0,897, lúc chốt ước 11–13 %). Người dùng chấp nhận 2026-12-12, chấp nhận lại mức mới 2026-12-14, vì chưa có kinh tế hay bảng xếp hạng; xem lại khi làm các phần đó (backlog) |
 | Bot thu cần khi thấy dấu hiệu của loài không muốn (G7) | Cái giá: thời gian ném lại cộng 6 giây lắng | Nợ bot, chấp nhận |
 | Bot đọc dấu hiệu xa mồi | Chúng chỉ là bản đồ loài | Không đáng kể |
 | Đứng xa đọc mặt nước của người khác | G1: ngoài 30 m không nhận | Đóng |
