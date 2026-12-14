@@ -26,6 +26,14 @@ export type FishingInputEvent =
 export interface FishingIntents {
   /** Events since the session last looked, oldest first. The session empties it. */
   readonly events: FishingInputEvent[];
+  /**
+   * When each event of `events` happened, same index: the DOM event's `timeStamp`, on the
+   * performance.now() clock, in ms. NaN when unknown. Cast power is the real time between a
+   * press and its release, whatever the frame rate; see `eventTime`. Fill both with
+   * `pushIntent` and empty both with `clearIntents`. A queue whose two arrays differ in length
+   * (events pushed by hand) has no times: every event counts as happening when it is read.
+   */
+  readonly eventTimes: number[];
   /** Left button is down, whether or not the press became a drag. */
   mouseDown: boolean;
   spaceDown: boolean;
@@ -38,6 +46,7 @@ export interface FishingIntents {
 export function createIntents(): FishingIntents & { dragSteps: number } {
   return {
     events: [],
+    eventTimes: [],
     mouseDown: false,
     spaceDown: false,
     wheelAdjustsDrag: false,
@@ -50,13 +59,37 @@ export function createIntents(): FishingIntents & { dragSteps: number } {
   };
 }
 
+/** Queue length past which the oldest event is dropped: nothing reads the queue while the game is stopped. */
+const MAX_QUEUED_EVENTS = 32;
+
+/** Adds an event, and when it happened (performance.now() ms; NaN: when it is read). */
+export function pushIntent(intents: FishingIntents, event: FishingInputEvent, atMs = Number.NaN): void {
+  const { events, eventTimes } = intents;
+  if (eventTimes.length !== events.length) eventTimes.length = 0;
+  if (events.length >= MAX_QUEUED_EVENTS) {
+    events.shift();
+    eventTimes.shift();
+  }
+  events.push(event);
+  if (eventTimes.length === events.length - 1) eventTimes.push(atMs);
+}
+
+export function clearIntents(intents: FishingIntents): void {
+  intents.events.length = 0;
+  intents.eventTimes.length = 0;
+}
+
+/** When `events[index]` happened, or NaN when the queue carries no time for it. */
+export function eventTime(intents: FishingIntents, index: number): number {
+  const { events, eventTimes } = intents;
+  return eventTimes.length === events.length ? (eventTimes[index] ?? Number.NaN) : Number.NaN;
+}
+
 /** The part of the canvas this needs. */
 export interface PointerEventSource {
   addEventListener(type: string, listener: (event: Event) => void, options?: AddEventListenerOptions): void;
   removeEventListener(type: string, listener: (event: Event) => void): void;
 }
-
-const MAX_QUEUED_EVENTS = 32;
 
 function isTextEntry(target: unknown): boolean {
   if (typeof target !== 'object' || target === null) return false;
@@ -90,9 +123,14 @@ export class FishingInput {
   private pointerId: number | null = null;
   private wheelPixels = 0;
 
+  /**
+   * @param now The clock event timestamps are on (performance.now()). Stands in for an event
+   *   that carries no usable `timeStamp`, and bounds one that lies in the future.
+   */
   constructor(
     private readonly canvas: PointerEventSource,
     private readonly keys: KeyEventSource,
+    private readonly now: () => number = () => performance.now(),
   ) {
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('wheel', this.onWheel, { passive: false });
@@ -115,14 +153,19 @@ export class FishingInput {
     keys.removeEventListener('keyup', this.onKeyUp);
     keys.removeEventListener('blur', this.onBlur);
     this.onBlur();
-    this.intents.events.length = 0;
+    clearIntents(this.intents);
   }
 
-  private push(event: FishingInputEvent): void {
-    const events = this.intents.events;
-    // Nothing reads the queue while the game is stopped; it must not grow without bound.
-    if (events.length >= MAX_QUEUED_EVENTS) events.shift();
-    events.push(event);
+  /**
+   * @param source The DOM event behind it. Its `timeStamp` is on the performance.now() clock in
+   *   every browser the game supports; one that is missing, not a number, or later than now
+   *   (an old browser's epoch time) is replaced by now.
+   */
+  private push(event: FishingInputEvent, source?: Event): void {
+    const now = this.now();
+    const stamp = source?.timeStamp;
+    const atMs = typeof stamp === 'number' && Number.isFinite(stamp) && stamp > 0 && stamp <= now ? stamp : now;
+    pushIntent(this.intents, event, atMs);
   }
 
   private addDragSteps(steps: number): void {
@@ -136,13 +179,13 @@ export class FishingInput {
     this.pointerId = event.pointerId;
     this.gesture.begin(event.clientX, event.clientY);
     this.intents.mouseDown = true;
-    this.push('mouse-down');
+    this.push('mouse-down', raw);
   };
 
   private readonly onPointerMove = (raw: Event): void => {
     const event = raw as PointerEvent;
     if (event.pointerId !== this.pointerId) return;
-    if (this.gesture.move(event.clientX, event.clientY)) this.push('mouse-drag');
+    if (this.gesture.move(event.clientX, event.clientY)) this.push('mouse-drag', raw);
   };
 
   private readonly onPointerUp = (raw: Event): void => {
@@ -150,7 +193,7 @@ export class FishingInput {
     if (event.pointerId !== this.pointerId || event.button !== 0) return;
     this.pointerId = null;
     this.intents.mouseDown = false;
-    this.push(this.gesture.end() === 'click' ? 'mouse-click' : 'mouse-up');
+    this.push(this.gesture.end() === 'click' ? 'mouse-click' : 'mouse-up', raw);
   };
 
   private readonly onPointerCancel = (raw: Event): void => {
@@ -188,7 +231,7 @@ export class FishingInput {
         event.preventDefault();
         if (event.repeat || this.intents.spaceDown) return;
         this.intents.spaceDown = true;
-        this.push('space-down');
+        this.push('space-down', raw);
         return;
       case 'KeyE':
         this.addDragSteps(1);
@@ -197,14 +240,14 @@ export class FishingInput {
         this.addDragSteps(-1);
         return;
       case 'KeyR':
-        if (!event.repeat) this.push('retrieve');
+        if (!event.repeat) this.push('retrieve', raw);
         return;
       case 'KeyZ':
-        if (!event.repeat) this.push('toggle-zoom');
+        if (!event.repeat) this.push('toggle-zoom', raw);
         return;
       case 'KeyB':
         // Not Ctrl/Cmd+B (the browser's bookmarks) nor Alt+B.
-        if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) this.push('toggle-method');
+        if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) this.push('toggle-method', raw);
         return;
     }
   };
@@ -212,7 +255,7 @@ export class FishingInput {
   private readonly onKeyUp = (raw: Event): void => {
     if ((raw as KeyboardEvent).code !== 'Space' || !this.intents.spaceDown) return;
     this.intents.spaceDown = false;
-    this.push('space-up');
+    this.push('space-up', raw);
   };
 
   /** The release of anything held while the window loses focus never arrives. */

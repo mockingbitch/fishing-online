@@ -3,7 +3,7 @@ import { FishingPhase } from '@ufj/game-protocol';
 import type { FishingEvent, GameClient } from '../../net/gameClient';
 import type { GameSystem } from '../engine/GameLoop';
 import { fishingConfig } from './fishingConfig';
-import type { FishingIntents } from './fishingInput';
+import { clearIntents, eventTime, pushIntent, type FishingIntents } from './fishingInput';
 import { BellTrack } from './bellTrack';
 import { FloatCueTrack } from './floatCueTrack';
 import { interpolateFloatPose, interpolateTipDy, snapshotAlpha } from './floatPose';
@@ -27,7 +27,10 @@ export interface FishingSessionOptions {
    * (PlayerSimulation.stillInputsAcknowledged). Absent: a cast never waits.
    */
   stillInputsAcknowledged?: () => number;
-  /** Milliseconds on the same monotonic clock the GameClient stamps snapshots with. */
+  /**
+   * Milliseconds on the same monotonic clock the GameClient stamps snapshots with, and the
+   * input events are stamped with (FishingIntents.eventTimes): performance.now() in the game.
+   */
   now?: () => number;
   /** Fishing methods the zone offers (zones.json), the default first. Absent: float only. */
   methods?: readonly MethodId[];
@@ -45,6 +48,10 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
  * hooks, the line holds: each of those is read from a server message. The only
  * things decided here are input matters: how long the button was held (cast power),
  * and when a request is worth sending.
+ *
+ * Cast power is the real time between the press and the release, from the input events'
+ * timestamps, not counted in fixed steps: at a low frame rate a press and its release are
+ * read in the same step, and the loop drops time beyond `maxFrameSeconds` per frame.
  *
  * Movement: `movementLocked` is true from the moment a cast is released until the
  * server says the player is idle again; PlayerSimulation sends inputs without a
@@ -74,7 +81,8 @@ export class FishingSession implements GameSystem {
 
   private chargeSource: 'mouse' | 'space' | null = null;
   private chargePower = 0;
-  private chargeSeconds = 0;
+  /** When the press that winds the cast up happened, on the `now` clock. */
+  private chargeStartMs = 0;
   private castYaw: number | null = null;
   /** A released cast waiting for the player to have stood still long enough for the server. Keeps the method chosen at release. */
   private heldCast: { yaw: number; power: number; method: MethodId } | null = null;
@@ -130,7 +138,13 @@ export class FishingSession implements GameSystem {
   }
 
   private get chargeVisible(): boolean {
-    return this.chargeSource !== null && this.chargeSeconds >= fishingConfig.input.chargeShowAfterSeconds;
+    return this.chargeSource !== null && this.now() - this.chargeStartMs >= fishingConfig.input.chargeShowAfterSeconds * 1000;
+  }
+
+  /** Power of a cast released at `atMs`: the real time held, over the time to full power. */
+  private chargePowerAt(atMs: number): number {
+    const heldMs = Math.max(0, atMs - this.chargeStartMs);
+    return Math.min(1, heldMs / (fishingConfig.input.castChargeSeconds * 1000));
   }
 
   /**
@@ -170,12 +184,12 @@ export class FishingSession implements GameSystem {
 
   /** The reel-in button of the HUD. Same as pressing R. */
   requestRetrieve(): void {
-    this.options.intents.events.push('retrieve');
+    pushIntent(this.options.intents, 'retrieve', this.now());
   }
 
   /** The method button of the HUD. Same as pressing B. */
   requestToggleMethod(): void {
-    this.options.intents.events.push('toggle-method');
+    pushIntent(this.options.intents, 'toggle-method', this.now());
   }
 
   /** The method the next cast asks for. */
@@ -210,7 +224,7 @@ export class FishingSession implements GameSystem {
     this.wasIdle = true;
     this.reel.reset();
     this.options.intents.wheelAdjustsDrag = false;
-    this.options.intents.events.length = 0;
+    clearIntents(this.options.intents);
     this.options.intents.takeDragSteps();
   }
 
@@ -224,7 +238,7 @@ export class FishingSession implements GameSystem {
         this.stop();
       }
       // Input from before the join must not fire the moment the session starts.
-      intents.events.length = 0;
+      clearIntents(intents);
       intents.takeDragSteps();
       return;
     }
@@ -253,20 +267,24 @@ export class FishingSession implements GameSystem {
       this.noticeAge += stepSeconds;
     }
 
+    const stepNowMs = this.now();
     for (let i = 0; i < intents.events.length; i++) {
+      // An event without a time happened as far as anyone knows when it is read.
+      const stamp = eventTime(intents, i);
+      const atMs = Number.isFinite(stamp) ? Math.min(stamp, stepNowMs) : stepNowMs;
       switch (intents.events[i]) {
         case 'mouse-down':
-          this.beginCharge('mouse');
+          this.beginCharge('mouse', atMs);
           break;
         case 'space-down':
-          if (!this.beginCharge('space')) this.strike();
+          if (!this.beginCharge('space', atMs)) this.strike();
           break;
         case 'mouse-click':
-          if (this.chargeSource === 'mouse') this.releaseCast();
+          if (this.chargeSource === 'mouse') this.releaseCast(atMs);
           else this.strike();
           break;
         case 'space-up':
-          if (this.chargeSource === 'space') this.releaseCast();
+          if (this.chargeSource === 'space') this.releaseCast(atMs);
           break;
         case 'mouse-drag':
         case 'mouse-cancel':
@@ -293,15 +311,12 @@ export class FishingSession implements GameSystem {
           break;
       }
     }
-    intents.events.length = 0;
+    clearIntents(intents);
 
     if (this.chargeSource !== null) {
       // The server may have put the player into a cast meanwhile (see viewState: late answer).
       if (view.status !== 'idle') this.cancelCharge();
-      else {
-        this.chargeSeconds += stepSeconds;
-        this.chargePower = Math.min(1, this.chargeSeconds / fishingConfig.input.castChargeSeconds);
-      }
+      else this.chargePower = this.chargePowerAt(stepNowMs);
     }
 
     // A cast released right after walking waits here, a few ticks, until the server will take it.
@@ -362,6 +377,8 @@ export class FishingSession implements GameSystem {
     f.connected = joined && this.wasJoined;
     f.status = view.status;
     f.phase = view.phase;
+    // The bar and the rod follow the real time held, between fixed steps as well.
+    if (this.chargeSource !== null) this.chargePower = this.chargePowerAt(nowMs);
     f.charging = this.chargeVisible;
     f.castPower = this.chargePower;
     f.facingYaw = this.facingYaw;
@@ -503,30 +520,34 @@ export class FishingSession implements GameSystem {
     inbox.length = 0;
   }
 
-  /** @returns whether a cast is now being wound up */
-  private beginCharge(source: 'mouse' | 'space'): boolean {
+  /**
+   * @param atMs When the press happened, on the `now` clock.
+   * @returns whether a cast is now being wound up
+   */
+  private beginCharge(source: 'mouse' | 'space', atMs: number): boolean {
     if (this.chargeSource !== null) return true;
     if (this.view.status !== 'idle' || this.heldCast !== null) return false;
     // Walking and orbiting the camera with the same button must not wind up a cast.
     if (this.options.movementKeysHeld?.()) return false;
     if (this.idleSeconds < this.castCooldownSeconds) return false;
     this.chargeSource = source;
+    this.chargeStartMs = atMs;
     this.chargePower = 0;
-    this.chargeSeconds = 0;
     return true;
   }
 
   private cancelCharge(): void {
     this.chargeSource = null;
     this.chargePower = 0;
-    this.chargeSeconds = 0;
+    this.chargeStartMs = 0;
   }
 
-  private releaseCast(): void {
+  /** @param atMs When the button was released, on the `now` clock. */
+  private releaseCast(atMs: number): void {
     // float32, because that is what CastRequest carries: the character faces exactly what was sent.
     const cameraYaw = this.options.cameraYaw();
     const yaw = Math.fround(wrapYaw(cameraYaw));
-    const power = Math.fround(this.chargePower);
+    const power = Math.fround(this.chargePowerAt(atMs));
     this.cancelCharge();
     if (this.view.status !== 'idle') return;
     // The server refuses non-finite values (REASON_INVALID_INPUT); never send them, and never

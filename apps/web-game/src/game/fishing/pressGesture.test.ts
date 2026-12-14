@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fishingConfig } from './fishingConfig';
-import { createIntents, FishingInput, type FishingInputEvent } from './fishingInput';
+import { clearIntents, createIntents, eventTime, FishingInput, pushIntent, type FishingInputEvent } from './fishingInput';
 import { PressGesture } from './pressGesture';
 
 const T = fishingConfig.input.dragThresholdPx;
@@ -199,6 +199,45 @@ describe('FishingInput: keys and wheel', () => {
     expect(i.canvas.count() + i.win.count()).toBe(0);
     expect(i.fishing.intents.mouseDown).toBe(false);
     expect(i.fishing.intents.events).toEqual([]);
+  });
+
+  it('records when each event happened from the DOM timeStamp, aligned with the events', () => {
+    const { canvas, win } = sources();
+    let nowMs = 5000;
+    const fishing = new FishingInput(canvas, win, () => nowMs);
+    canvas.fire('pointerdown', { pointerId: 1, button: 0, clientX: 0, clientY: 0, timeStamp: 1200 });
+    win.fire('pointerup', { pointerId: 1, button: 0, timeStamp: 1600 });
+    win.fire('keydown', { code: 'Space', timeStamp: 1700 });
+    win.fire('keyup', { code: 'Space', timeStamp: 2100 });
+    expect(fishing.intents.events).toEqual(['mouse-down', 'mouse-click', 'space-down', 'space-up']);
+    expect(fishing.intents.eventTimes).toEqual([1200, 1600, 1700, 2100]);
+    expect([0, 1, 2, 3].map((i) => eventTime(fishing.intents, i))).toEqual([1200, 1600, 1700, 2100]);
+    clearIntents(fishing.intents);
+    // No timeStamp, one in the future (an epoch time), and a blur, which has no event of its own: now.
+    nowMs = 6000;
+    canvas.fire('pointerdown', { pointerId: 2, button: 0, clientX: 0, clientY: 0 });
+    win.fire('pointerup', { pointerId: 2, button: 0, timeStamp: 1.7e12 });
+    win.fire('keydown', { code: 'Space', timeStamp: 5900 });
+    nowMs = 6100;
+    win.fire('blur', {});
+    expect(fishing.intents.events).toEqual(['mouse-down', 'mouse-click', 'space-down', 'space-cancel']);
+    expect(fishing.intents.eventTimes).toEqual([6000, 6000, 5900, 6100]);
+  });
+
+  it('keeps the times aligned when the queue overflows, and has none when events were pushed by hand', () => {
+    const intents = createIntents();
+    for (let i = 0; i < 40; i++) pushIntent(intents, i % 2 === 0 ? 'mouse-down' : 'mouse-click', i);
+    expect(intents.events).toHaveLength(32);
+    expect(intents.eventTimes).toHaveLength(32);
+    expect(eventTime(intents, 0)).toBe(8);
+    expect(intents.events[0]).toBe('mouse-down');
+    intents.events.push('retrieve');
+    pushIntent(intents, 'toggle-zoom', 99);
+    expect(eventTime(intents, 0)).toBeNaN();
+    expect(eventTime(intents, intents.events.length - 1)).toBeNaN();
+    clearIntents(intents);
+    pushIntent(intents, 'space-down', 7);
+    expect(eventTime(intents, 0)).toBe(7);
   });
 
   it('createIntents gives an empty, inert source', () => {

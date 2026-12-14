@@ -15,7 +15,7 @@ import { sessionTiming } from '../../net/sessionTiming';
 import { reelTurning } from '../remote/remoteFishing';
 import { fishingConfig } from './fishingConfig';
 import { fightHint } from './hudModel';
-import { createIntents } from './fishingInput';
+import { createIntents, pushIntent } from './fishingInput';
 import { FishingSession } from './fishingSession';
 import { loadDefaultGear } from './gear';
 
@@ -918,6 +918,138 @@ describe('FishingSession: movement lock', () => {
     w.release('mouse');
     w.run(STEP_MS);
     expect(w.fishingSent(from)).toHaveLength(1);
+  });
+});
+
+describe('FishingSession: cast power is the real time held, whatever the frame rate', () => {
+  const FULL_MS = fishingConfig.input.castChargeSeconds * 1000;
+  const castPowers = (w: ReturnType<typeof world>) => w.server.fishingReceived.filter((message) => message.case === 'castRequest').map((message) => message.power);
+
+  /** Joined and standing still long enough for a cast to go out in the step it is released. */
+  const ready = () => {
+    const w = world();
+    w.join();
+    w.run(500);
+    return w;
+  };
+
+  it('a press and its release read in the same step, 400 ms apart, cast with 400 ms of power', () => {
+    const w = ready();
+    const t = w.net.nowMs;
+    pushIntent(w.intents, 'mouse-down', t + 100);
+    pushIntent(w.intents, 'mouse-click', t + 500);
+    // One frame of 1.67 FPS: both events are read in its first fixed step.
+    w.slowFrame(600);
+    const expected = Math.fround(Math.min(1, 400 / FULL_MS));
+    expect(expected).toBeGreaterThan(0.3);
+    expect(w.fishingSent()).toContain(`cast yaw=0 power=${expected.toFixed(3)}`);
+    for (let i = 0; i < 4; i++) w.slowFrame(400);
+    expect(castPowers(w)).toEqual([expected]);
+  });
+
+  it('the same press and release with Space', () => {
+    const w = ready();
+    const t = w.net.nowMs;
+    pushIntent(w.intents, 'space-down', t + 50);
+    pushIntent(w.intents, 'space-up', t + 450);
+    w.slowFrame(500);
+    for (let i = 0; i < 4; i++) w.slowFrame(400);
+    expect(castPowers(w)).toEqual([Math.fround(400 / FULL_MS)]);
+  });
+
+  it('a hold longer than castChargeSeconds read in one step is capped at 1', () => {
+    const w = ready();
+    const t = w.net.nowMs;
+    pushIntent(w.intents, 'mouse-down', t + 10);
+    pushIntent(w.intents, 'mouse-click', t + 10 + FULL_MS + 700);
+    w.slowFrame(FULL_MS + 800);
+    for (let i = 0; i < 4; i++) w.slowFrame(400);
+    expect(castPowers(w)).toEqual([1]);
+  });
+
+  it('a 1000 ms hold across 400 ms frames (each clamped to 250 ms of simulation) casts with 1000 ms of power, and the bar follows real time', () => {
+    const w = ready();
+    const t = w.net.nowMs;
+    pushIntent(w.intents, 'mouse-down', t + 50);
+    w.intents.mouseDown = true;
+    w.slowFrame(400);
+    expect(w.frame.charging).toBe(true);
+    expect(w.frame.castPower).toBeCloseTo(350 / FULL_MS, 6);
+    w.slowFrame(400);
+    // Counted in fixed steps this would be 500 ms; the hold is 750 ms.
+    expect(w.frame.castPower).toBeCloseTo(750 / FULL_MS, 6);
+    w.intents.mouseDown = false;
+    pushIntent(w.intents, 'mouse-click', t + 1050);
+    w.slowFrame(400);
+    for (let i = 0; i < 4; i++) w.slowFrame(400);
+    expect(castPowers(w)).toEqual([Math.fround(Math.min(1, 1000 / FULL_MS))]);
+  });
+
+  it('events without a time count from when they are read: a press read in one frame and released in a later one still casts', () => {
+    const w = ready();
+    w.press('mouse');
+    w.slowFrame(400);
+    w.slowFrame(400);
+    w.release('mouse');
+    w.slowFrame(400);
+    for (let i = 0; i < 4; i++) w.slowFrame(400);
+    // Read at the end of the first frame, released at the end of the third: 800 ms.
+    expect(castPowers(w)).toEqual([Math.fround(Math.min(1, 800 / FULL_MS))]);
+  });
+
+  it('a press that became a camera drag, or was interrupted, casts nothing even when everything is read in one step', () => {
+    for (const events of [
+      ['mouse-down', 'mouse-drag', 'mouse-up'],
+      ['mouse-down', 'mouse-cancel'],
+      ['space-down', 'space-cancel'],
+    ] as const) {
+      const w = ready();
+      const t = w.net.nowMs;
+      events.forEach((event, i) => pushIntent(w.intents, event, t + 100 + 300 * i));
+      w.slowFrame(1000);
+      for (let i = 0; i < 4; i++) w.slowFrame(400);
+      expect(castPowers(w)).toEqual([]);
+      expect(w.fishingSent().filter((line) => line.startsWith('cast'))).toEqual([]);
+      expect(w.view.status).toBe('idle');
+    }
+  });
+
+  it('refuses a timed press during the cast cooldown and while a movement key is held', () => {
+    const w = waiting();
+    w.server.fishing.castCooldownS = gear.castCooldownSeconds;
+    w.intents.events.push('retrieve');
+    w.runUntil(() => w.view.status === 'idle');
+    const t = w.net.nowMs;
+    pushIntent(w.intents, 'mouse-down', t + 10);
+    pushIntent(w.intents, 'mouse-click', t + 400);
+    w.slowFrame(450);
+    expect(castPowers(w)).toHaveLength(1);
+    w.run(COOLDOWN_MS);
+    w.keys.back = true;
+    const t2 = w.net.nowMs;
+    pushIntent(w.intents, 'space-down', t2 + 10);
+    pushIntent(w.intents, 'space-up', t2 + 400);
+    w.slowFrame(450);
+    w.keys.back = false;
+    w.run(500);
+    expect(castPowers(w)).toHaveLength(1);
+    expect(w.view.status).toBe('idle');
+  });
+
+  it('a timed tap right after walking is held until the server will take it, with its real power', () => {
+    const w = world();
+    w.join();
+    w.keys.back = true;
+    w.run(500);
+    w.keys.back = false;
+    const t = w.net.nowMs;
+    pushIntent(w.intents, 'mouse-down', t + 5);
+    pushIntent(w.intents, 'mouse-click', t + 305);
+    w.slowFrame(310);
+    expect(w.session.movementLocked).toBe(true);
+    w.runUntil(() => w.view.status === 'fishing');
+    expect(w.view.notice).toBeNull();
+    expect(castPowers(w)).toEqual([Math.fround(300 / FULL_MS)]);
   });
 });
 
