@@ -242,6 +242,8 @@ try {
     castIndex++;
     const cast = { n: castIndex, policy, notes: [] };
     summary.casts.push(cast);
+    // Where this cast's wire events start: its FishingResult is read from there when the HUD no longer has it.
+    const wireFrom = await page.evaluate(() => window.__wire.events.length);
     log(`=== cast ${castIndex}: plan "${policy}"`);
     if (policy === 'journal') {
       // Not a cast: open the journal (J), photograph it and list its cells and stamps, close it.
@@ -581,6 +583,19 @@ try {
             cast.photoMs = await shot(`cast${castIndex}-bottom-tipbite`);
           }
           else await sleep(policy === 'early' ? 0 : 180);
+          // On a slow page the picture or the reaction delay can outlast the bite: the server has sent
+          // its result and the client is idle, where the same press would cast again. A player who
+          // pressed that late would cast; this script would then count a cast it did not plan.
+          const still = await page.evaluate(() => window.__ufjDebug.game().fishing.status);
+          if (still === 'idle') {
+            cast.strikeTooLate = `the cast had ended before the strike (${why}); not pressed`;
+            log(`no strike: ${cast.strikeTooLate}`);
+            struckAt = Date.now();
+            cast.trigger = trigger;
+            continue;
+          }
+          const castsBefore = s.sent.cast;
+          const strikesBefore = s.sent.strike;
           // Strike: Space on even casts, a mouse click on odd ones.
           if (castIndex % 2 === 0 || policy === 'early') {
             await page.keyboard.down('Space');
@@ -595,6 +610,26 @@ try {
           struckAt = Date.now();
           log(`strike: float ${why}; drawn pose dy ${dy.toFixed(3)} dx ${dx.toFixed(3)} tilt ${tilt.toFixed(2)}; wire tick ${s.wire.tick}`);
           cast.trigger = trigger;
+          // The cast can still end between that check and the press: then the press was a cast.
+          // The client may handle the press only at its next frame: wait for a send, up to 1.5 s.
+          let afterPress = await look();
+          for (const until1500 = Date.now() + 1500; afterPress.sent.strike === strikesBefore && afterPress.sent.cast === castsBefore && Date.now() < until1500; ) {
+            await sleep(50);
+            afterPress = await look();
+          }
+          if (afterPress.sent.cast > castsBefore) {
+            cast.unplannedCast = 'the strike arrived after the cast had ended and cast again; reeled back in';
+            log(`UNPLANNED CAST: ${cast.unplannedCast}`);
+            await until('the unplanned cast to land', (x) => x.phase >= 2 || x.status === 'idle', 20000);
+            await page.keyboard.press('KeyR');
+            await until('idle after reeling the unplanned cast in', (x) => x.status === 'idle', 15000);
+            hooked = await look();
+            break;
+          }
+          if (afterPress.sent.strike === strikesBefore) {
+            cast.strikeNotSent = 'the press sent no StrikeRequest: the cast ended as it was pressed';
+            log(`no strike sent: ${cast.strikeNotSent}`);
+          }
         }
       }
       await sleep(40);
@@ -611,7 +646,10 @@ try {
       const done = await until('the result', (s) => s.result !== null || s.status === 'idle', 8000);
       await sleep(600);
       const end = await look();
-      cast.outcome = end.result ? OUTCOME[end.result.outcome] : 'no result';
+      // The first FishingResult of this cast on the wire is its outcome (after an unplanned cast the HUD
+      // shows that one's instead); the HUD's is used when the wire has none.
+      const wired = await page.evaluate((from) => window.__wire.events.slice(from).find((e) => e.kind === 'result') ?? null, wireFrom);
+      cast.outcome = wired ? OUTCOME[wired.outcome] : end.result ? OUTCOME[end.result.outcome] : 'no result';
       cast.card = end.hud.result;
       log(`cast ended without a fight: ${cast.outcome}; card: "${end.hud.result}"`);
       await shot(`cast${castIndex}-result-${cast.outcome}`);
