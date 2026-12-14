@@ -99,7 +99,8 @@
               "hintVi": "Rỉa ven bờ chỗ nước lặng",
               "hintEn": "Nibbles in the slack water by the bank",
               "region": "slack_margin",
-              "periodHintVi": "Ban đêm ít ăn"
+              "periodHintVi": "Ban đêm ít ăn",
+              "periodHintEn": "Feeds little at night"
             },
             "common_carp": {
               "hintVi": "Nằm sau kè và dọc đường ranh nước",

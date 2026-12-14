@@ -18,7 +18,7 @@ Không đổi quyết định nào ở PLAN mục 16.
 - **`fishing.json`:** thêm `worldClock` và `weather` theo đặc tả mục 4, và thêm hai khóa này vào danh sách khóa được phép của `validateFishing`.
 - **`zones.json`:**
   - `regions[].densityAt` ghi đè mật độ theo từng bộ; loài nào không có trong bộ thì dùng `density` gốc.
-  - `journalHints[loài].periodHintVi` là trường tùy chọn; nếu có thì không được rỗng.
+  - `journalHints[loài].periodHintVi` và `periodHintEn` là cặp trường tùy chọn: có cả hai hoặc không có trường nào, và không được rỗng. `periodHintEn` thêm ngày 2026-12-14 vì UI là tiếng Anh.
 
 ### Kiểu Go (`internal/gamedata`)
 
@@ -189,7 +189,7 @@ Thêm `@babylonjs/materials` `^9.38.0`, khớp với core 9.38.1. Có test kiể
 - **Dấu hiệu mặt nước:** vật liệu có chiếu sáng, không emissive (spec v2.3 mục 7).
 - **Âm thanh nền:** `audio/ambience.ts` tổng hợp bằng WebAudio (chim, ve, ếch, dế, mưa, gió), dùng chung `AudioContext` và `master` của `FishingAudio`.
 - **Fake server:** gửi đồng hồ và thời tiết; nhận tham số URL `&dayFrac=`, `&weather=`, `&rain=`.
-- **Journal:** hiện thêm `periodHintVi`.
+- **Journal:** hiện thêm `periodHintEn` (trước 2026-12-14 hiện nhầm `periodHintVi`).
 
 ### Đo tương phản: `scripts/contrast-shots.mjs`
 

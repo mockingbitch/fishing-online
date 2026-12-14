@@ -95,7 +95,7 @@ Xác nhận bởi hai vòng review đối kháng của Phase 2, ngày 2026-12-02
 | Ghi buổi vào `catch_records` | Sửa schema, `/decision` | Sổ cá ghi "bắt lúc chạng vạng" |
 | Dự báo thời tiết | Lịch phải bí mật nếu thời tiết tác động lên cá | |
 | Mây thể tích, hạt mưa ở Low, âm thanh thu thật, pha mặt trăng, đèn đội đầu | | Ngoài bản nhỏ của v1 |
-| Gợi ý buổi trong sổ cá lẫn tiếng Việt ("Ban đêm ít ăn") giữa UI tiếng Anh | Chọn: thêm `periodHintEn` hoặc đổi ngôn ngữ UI; sửa `validate.mjs`, `journalModel` | Thấy trên trình duyệt 2026-12-14 (phase-5-journal.md mục 13); chưa sửa |
+| ~~Gợi ý buổi trong sổ cá lẫn tiếng Việt giữa UI tiếng Anh~~ | | **Đã sửa 2026-12-14:** thêm `periodHintEn` (đi cặp với `periodHintVi`, như `earlyMissVi/En`), client hiện bản tiếng Anh; đã xem trên trình duyệt với server thật. Đề xuất nháp sông, suối, biển còn ghi `periodHintVi` một mình; thêm bản tiếng Anh khi đưa vào dữ liệu |
 
 ## Từ review đối kháng cổng đọc được (Phase 6, 2026-12-08)
 

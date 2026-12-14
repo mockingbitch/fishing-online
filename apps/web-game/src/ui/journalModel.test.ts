@@ -10,9 +10,9 @@ describe('journal model', () => {
     expect(hints.map((h) => h.speciesId)).toEqual(['tilapia', 'common_carp', 'grass_carp']);
     const model = buildJournalModel(empty);
     expect(model.cells).toEqual(hints.map((h) => ({ speciesId: h.speciesId, caught: false, hint: h.hintEn, periodHint: h.periodHint })));
-    // When in the day each species bites differently comes from game-data (periodHintVi); not every species has one.
-    expect(hints.find((h) => h.speciesId === 'common_carp')?.periodHint).toBe('Chạng vạng và ban đêm hay vào sát bờ');
-    expect(hints.find((h) => h.speciesId === 'tilapia')?.periodHint).toBe('Ban đêm ít ăn');
+    // When in the day each species bites differently comes from game-data (periodHintEn: the UI is English); not every species has one.
+    expect(hints.find((h) => h.speciesId === 'common_carp')?.periodHint).toBe('Comes close to the bank at dusk and at night');
+    expect(hints.find((h) => h.speciesId === 'tilapia')?.periodHint).toBe('Feeds little at night');
     expect(hints.find((h) => h.speciesId === 'grass_carp')?.periodHint).toBeNull();
     expect(model.cells[2]).toMatchObject({ caught: false, hint: 'Cruises along the reed edge; drags the float sideways' });
     expect(model.stamps.every((s) => !s.earned && s.at === null)).toBe(true);

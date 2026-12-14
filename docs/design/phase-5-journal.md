@@ -289,4 +289,4 @@ type JournalSource interface {
   - sau: chép có 1 con 3,32 kg, nhận dấu "First Common Carp", có dòng Recent.
 - Kết quả xem bằng ảnh chụp. Phần script đọc DOM của sổ cá lần đầu trả về 0 ô do thời điểm, nhưng ảnh đúng.
 - Còn nợ: người thật thấy và nghe.
-- Lỗi phát hiện: gợi ý theo buổi hiện bằng tiếng Việt trong giao diện tiếng Anh. Nguyên nhân: `zones.json` chỉ có `periodHintVi`, mà UI tiếng Anh theo mục 2. Đã ghi vào backlog.
+- Lỗi phát hiện: gợi ý theo buổi hiện bằng tiếng Việt trong giao diện tiếng Anh. Nguyên nhân: `zones.json` chỉ có `periodHintVi`, mà UI tiếng Anh theo mục 2. Đã sửa cùng ngày: thêm `periodHintEn`, sổ cá hiện "Feeds little at night".

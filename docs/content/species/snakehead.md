@@ -189,7 +189,7 @@ Luật validator cho `plunge`:
   | Khóa | Tiếng Việt | Tiếng Anh |
   |---|---|---|
   | `hintVi/En` | "Rình sát bãi sậy; phao bị lôi tuột không báo trước" | "Lurks by the reeds; the float is dragged under without warning" |
-  | `periodHintVi` | "Ra ăn lúc chạng vạng và rạng sáng, đêm thưa" | |
+  | `periodHintVi/En` | "Ra ăn lúc chạng vạng và rạng sáng, đêm thưa" | "Feeds at dusk and dawn; few at night" |
   | `earlyMissVi/En` | "Giật sớm: cá lóc chưa nuốt mồi" | "Too early: the snakehead had not swallowed yet" |
 
 - Gợi ý trong sổ cá không còn đọc to lời giải; lời giải đến qua ghi chú khi giật trượt.

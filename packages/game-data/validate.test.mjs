@@ -865,7 +865,12 @@ accepts('blends of one tick', (d) => {
 });
 // periodHintVi.
 rejects('empty period hint', (d) => (zoneOf(d).journalHints.tilapia.periodHintVi = ' '), 'journalHints.tilapia.periodHintVi');
-accepts('no period hint for a species', (d) => delete zoneOf(d).journalHints.common_carp.periodHintVi);
+rejects('empty English period hint', (d) => (zoneOf(d).journalHints.tilapia.periodHintEn = ' '), 'journalHints.tilapia.periodHintEn');
+rejects('periodHintVi without periodHintEn', (d) => delete zoneOf(d).journalHints.tilapia.periodHintEn, 'journalHints.tilapia', 'periodHintVi and periodHintEn');
+accepts('no period hint for a species', (d) => {
+  delete zoneOf(d).journalHints.common_carp.periodHintVi;
+  delete zoneOf(d).journalHints.common_carp.periodHintEn;
+});
 
 // ---- fixtures
 test('short-day fixture is valid and only shortens the clock and the weather', async () => {
@@ -918,7 +923,7 @@ test('snakehead-lake fixture is valid and only adds the snakehead to the lake, a
   }
   assert.equal(densityIn(region('reed_edge'), 'night', 'grass_carp'), 2.4);
   const hint = z.journalHints.snakehead;
-  for (const key of ['hintVi', 'hintEn', 'periodHintVi', 'earlyMissVi', 'earlyMissEn']) assert.equal(typeof hint[key], 'string', key);
+  for (const key of ['hintVi', 'hintEn', 'periodHintVi', 'periodHintEn', 'earlyMissVi', 'earlyMissEn']) assert.equal(typeof hint[key], 'string', key);
   assert.equal(hint.region, 'reed_edge');
   assert.deepEqual(lake.species, real.species);
   assert.deepEqual(lake.fishing, real.fishing);

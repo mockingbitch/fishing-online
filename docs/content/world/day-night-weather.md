@@ -154,9 +154,9 @@ Phần lệch còn lại khi có P7 là sai số tĩnh ở ranh vùng, đã ghi 
 "open_water":  { "densityAt": { "night": { "tilapia": 0.015, "common_carp": 0.2 } } }
 ```
 
-`journalHints[loài].periodHintVi`:
-- Chép: "Chạng vạng và ban đêm hay vào sát bờ".
-- Rô phi: "Ban đêm ít ăn".
+`journalHints[loài].periodHintVi` và `periodHintEn` (thêm 2026-12-14; UI hiện bản tiếng Anh):
+- Chép: "Chạng vạng và ban đêm hay vào sát bờ" / "Comes close to the bank at dusk and at night".
+- Rô phi: "Ban đêm ít ăn" / "Feeds little at night".
 
 **Tổng số cá trên cả hồ** (đo):
 

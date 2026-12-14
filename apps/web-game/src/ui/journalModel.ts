@@ -10,7 +10,7 @@ export interface JournalHint {
   speciesId: string;
   hintEn: string;
   region: string;
-  /** When in the day the species behaves differently (game-data periodHintVi), or null. */
+  /** When in the day the species behaves differently (game-data periodHintEn; the UI is English), or null. */
   periodHint: string | null;
 }
 
@@ -42,11 +42,11 @@ export interface JournalModel {
 export function zoneHints(zoneId: string = DEFAULT_ZONE_ID): JournalHint[] {
   const zone = zonesFile.zones.find((z) => z.id === zoneId);
   if (!zone) return [];
-  const hints = zone.journalHints as Record<string, { hintEn: string; region: string; periodHintVi?: string } | undefined>;
+  const hints = zone.journalHints as Record<string, { hintEn: string; region: string; periodHintEn?: string } | undefined>;
   const out: JournalHint[] = [];
   for (const speciesId of zone.species) {
     const hint = hints[speciesId];
-    if (hint) out.push({ speciesId, hintEn: hint.hintEn, region: hint.region, periodHint: hint.periodHintVi ?? null });
+    if (hint) out.push({ speciesId, hintEn: hint.hintEn, region: hint.region, periodHint: hint.periodHintEn ?? null });
   }
   return out;
 }

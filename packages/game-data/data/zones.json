@@ -114,13 +114,15 @@
           "hintVi": "Ăn rỉa quanh bến, phao nhấp liên tục",
           "hintEn": "Nibbles around the landing bay; the float bobs again and again",
           "region": "landing_bay",
-          "periodHintVi": "Ban đêm ít ăn"
+          "periodHintVi": "Ban đêm ít ăn",
+          "periodHintEn": "Feeds little at night"
         },
         "common_carp": {
           "hintVi": "Thích thềm dốc, nâng phao lên rồi kéo đi",
           "hintEn": "Keeps to the drop-off shelf; lifts the float, then pulls it away",
           "region": "shelf",
-          "periodHintVi": "Chạng vạng và ban đêm hay vào sát bờ"
+          "periodHintVi": "Chạng vạng và ban đêm hay vào sát bờ",
+          "periodHintEn": "Comes close to the bank at dusk and at night"
         },
         "grass_carp": {
           "hintVi": "Lảng vảng trước bãi sậy, kéo phao trôi ngang",

@@ -601,11 +601,15 @@ function checkJournalHints(zone, w, problems) {
   }
   for (const [id, hint] of Object.entries(zone.journalHints)) {
     if (!zoneSpecies.includes(id)) problems.push(`${hw}: ${id} is not a species of this zone`);
-    // periodHintVi (Phase 6, docs/content/world/day-night-weather.md section 4) is optional; when present it is not empty.
+    // periodHintVi/En (Phase 6, docs/content/world/day-night-weather.md section 4) are optional, both
+    // or neither (the UI is English, docs/design/phase-5-journal.md section 2); when present not empty.
     const optionalStr = (v) => (v === undefined ? null : str(v));
     // earlyMissVi/En (Phase 6, docs/design/phase-6-snakehead.md section 2): the note shown when a
     // strike came too early for this species; optional, both or neither.
-    if (!checkObject(hint, `${hw}.${id}`, { hintVi: str, hintEn: str, region: snakeId, periodHintVi: optionalStr, earlyMissVi: optionalStr, earlyMissEn: optionalStr }, problems)) continue;
+    if (!checkObject(hint, `${hw}.${id}`, { hintVi: str, hintEn: str, region: snakeId, periodHintVi: optionalStr, periodHintEn: optionalStr, earlyMissVi: optionalStr, earlyMissEn: optionalStr }, problems)) continue;
+    if ((hint.periodHintVi === undefined) !== (hint.periodHintEn === undefined)) {
+      problems.push(`${hw}.${id}: periodHintVi and periodHintEn come together or not at all`);
+    }
     if ((hint.earlyMissVi === undefined) !== (hint.earlyMissEn === undefined)) {
       problems.push(`${hw}.${id}: earlyMissVi and earlyMissEn come together or not at all`);
     }
