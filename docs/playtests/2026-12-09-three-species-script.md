@@ -78,6 +78,12 @@ P5 và P6 làm được nhưng cỡ mẫu nhỏ (khoảng 8–10 cú mỗi ngư�
 - Người dùng chấp nhận dòng này và để buổi thử quyết định có cần bóng cá đậm hơn không (`phase-6-readability.md`, "Bóng cá, sửa và đo lại 2026-12-09").
 - Câu hỏi: lúc kéo cá ban ngày âm u và mưa, nhất là buổi sáng, người chơi có thấy lưng cá tối dưới nước không? Có cần thấy không?
 
+### Cá lúc kéo vào bờ (thêm 2026-12-14)
+
+- Từ 2026-12-14 cá không còn được vẽ trên cạn. Khi người chơi đứng lùi khỏi mép nước, cuối trận cá vẽ ra đứng ở mép nước trong lúc vẫn thu dây (trung vị khoảng 0,5 s, có lúc 10–17 s), rồi mới lên tay. Mọi điểm xuất hiện của hồ cách mép nước 4–5 m, nên đa số người chơi sẽ gặp (PLAN.md mục 16.1, dòng "Cá vẽ ra đứng im ở bờ").
+- Không nhắc trước. Người điều phối ghi lại nếu người chơi tự nói gì về lúc cá tới bờ ("cá kẹt", "lag", "sao không vào"), hoặc đi sát mép nước để kéo.
+- Câu hỏi sau lượt 1 (mục 5, cuối câu 6): "Lúc cá tới gần bờ, có chỗ nào trông lạ không?"
+
 ### Âm thanh (nghe lần đầu)
 
 Chưa ai từng nghe âm thanh của game. Gồm:
@@ -402,7 +408,7 @@ Sau lượt 1:
 3. Thời gian chờ cá cắn: quá lâu, vừa, hay quá nhanh?
 4. Bạn có thấy gì trên mặt nước ngoài phao không? Những thứ đó cho bạn biết điều gì? Mặt nước có quá nhiều chuyển động, hay quá ít?
 5. Bạn chọn chỗ ném dựa vào đâu?
-6. Bạn biết cá sắp đứt dây nhờ đâu? Biết cá đang kéo dây ra nhờ đâu? Có lần nào mất cá mà không hiểu vì sao không?
+6. Bạn biết cá sắp đứt dây nhờ đâu? Biết cá đang kéo dây ra nhờ đâu? Có lần nào mất cá mà không hiểu vì sao không? Lúc cá tới gần bờ, có chỗ nào trông lạ không?
 7. Câu phao và câu đáy: bạn thích cái nào hơn, lúc nào dùng cái nào, vì sao? Có dùng góc nhìn thứ nhất không, vì sao?
 
 Cuối buổi:
@@ -519,6 +525,7 @@ Chốt trước buổi (mục 0).
    - cá lóc có vào `zones.json` thật không (nhánh a);
    - có làm C+ không (P2);
    - bóng cá có cần đậm hơn không;
+   - có sửa lúc cá đứng ở mép nước không, và theo hướng nào (PLAN.md mục 16.1);
    - mục tiêu đuôi chờ khi đông của P8: người chơi thật ném lại sau bao lâu và chịu chờ tới đâu (backlog "Fish AI P8: đuôi chờ ở hàng 24 người");
    - các cổng Phase 2–3 và Phase 6.
 3. Sau đó mới chạy buổi cá lóc.
