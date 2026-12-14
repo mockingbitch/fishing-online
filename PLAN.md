@@ -1608,6 +1608,7 @@ Các điểm sau chưa được chốt và cần quyết định trước phase 
 | Câu đáy C+: lọc loài theo cá thể ở B1 | Sau playtest ba loài và P1, P2 câu đáy | Chỉ làm nếu P2 cho thấy C′ thiếu lý do chọn; hệ số ≤ 1, đo theo buổi, chạy lại D3 và `TestJourneyMeasure` (`docs/content/techniques/bottom-fishing.md` mục 0.3) |
 | Cổng "cắn ở cảnh chính" của câu đáy | Trước khi xong câu đáy | Nếu framing "chờ đáy" không đạt ≥ 20 px: đếm cả chuông đang lắc, hay coi chuông là kênh thay cho gate hình ở cảnh chính (đề xuất mục 3.4) |
 | Tên game | Trước khi công bố | Tên gần với một game câu cá đã phát hành; cần kiểm tra nhãn hiệu |
+| Fight ở nước hẹp: cá ra khỏi nước trên sông và suối | Trước graybox sông Bước 1 | Fight là mô hình một chiều (`D`, `Phi`); `FishX/FishZ` chỉ để vẽ. Đo 2026-12-12: kênh 28 m, phao dừng gần bờ mình thì 90 % trận chép và 92–95 % trận trắm có lúc cá ở ngoài nước. Kế hoạch sông (mục 16 dòng "Khu vực sông") ghi fight không đổi. Chọn: chiếu vị trí cá dọc bờ ở lớp hiển thị (rẻ, không đổi kết quả, chưa biết trông có tự nhiên không), fight biết bờ (đổi mô hình, chờ playtest fight), hay chấp nhận. Review đối kháng đề xuất suối 2026-12-12; `docs/content/world/stream.md` |
 
 ---
 

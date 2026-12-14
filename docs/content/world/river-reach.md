@@ -309,6 +309,8 @@ Phân quyền:
 
 Không đổi ở bản nhỏ nhất. Dòng chảy kéo cá để sau playtest fight.
 
+**Còn mở (review đối kháng đề xuất suối, 2026-12-12):** mô hình fight một chiều đưa cá ra khỏi nước trên kênh 28 m. Phao dừng gần bờ mình (ds 24, n 3) thì 90 % trận chép và 92–95 % trận trắm có lúc cá ở ngoài nước, vượt tới 31 m. Phải quyết trước graybox Bước 1 (PLAN.md mục 16.1, dòng "Fight ở nước hẹp"); R13 hiện chỉ xét tick đầu nên không bắt được lỗi này.
+
 ### 4.5. Chọn và đổi khu vực
 
 - **Client:**
