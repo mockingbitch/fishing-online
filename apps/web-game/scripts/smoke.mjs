@@ -982,8 +982,10 @@ async function firstPersonCase(browser, url, screenshotPath, failures) {
 
 
 /**
- * Phase 6, --bottom: one bottom-fishing cast against the real server (docs/design/phase-6-bottom-fishing.md).
- * The player reacts only to what is drawn: the rod tip.
+ * Phase 6, --bottom: bottom fishing against the real server (docs/design/phase-6-bottom-fishing.md).
+ * The player reacts only to what is drawn: the rod tip. Casts again after a cast that ends without a
+ * strike or after a missed strike, until a fight or 300 s; without a fight the OK line says what was
+ * not checked.
  */
 async function bottomCase(browser, url, screenshotPath, failures) {
   const fail = (text) => failures.push(`bottom: ${text}`);
@@ -1052,46 +1054,71 @@ async function bottomCase(browser, url, screenshotPath, failures) {
     if (!(f.bottom.waitView.active && f.bottom.waitView.blend > 0.5)) fail(`the "waiting on the bottom" framing is not applied: ${JSON.stringify(f.bottom.waitView)}`);
     await shot('waiting');
 
-    // The bite: a player watching the rod tip strikes when it is pulled well down.
-    let biting = null;
+    // The bite: a player watching the rod tip strikes when it is pulled well down. A cast can end
+    // before a pulled-down tip is seen (a slow page misses a short bite, which then ends BAIT_STOLEN;
+    // or the fish refused), and a strike can miss: the bottom rod is cast again, until a fight or the
+    // deadline.
     let minTip = 0;
-    const deadline = Date.now() + 150000;
-    while (Date.now() < deadline) {
+    const ended = [];
+    const strikes = [];
+    const waitS = 300;
+    const deadline = Date.now() + waitS * 1000;
+    let fought = false;
+    while (!fought && Date.now() < deadline) {
       const g = await game();
-      if (g.fishing.status === 'idle' || g.fishing.phase === 4) break;
-      if (g.fishing.phase === 3) {
-        minTip = Math.min(minTip, g.fishing.bottom.tipDy);
-        if (g.fishing.bottom.tipDy < -0.035) {
-          biting = g;
-          break;
-        }
+      if (g.fishing.phase === 4) {
+        fail('a fish was on before the script struck');
+        break;
       }
-      await sleep(30);
-    }
-    if (!biting) {
-      result.noBite = `no pulled-down tip within 150 s (lowest seen ${minTip})`;
-      console.log(`NOTE: bottom: ${result.noBite}; the strike and fight were NOT checked`);
-    } else {
+      if (g.fishing.status === 'idle') {
+        ended.push(g.fishing.result?.outcome ?? null);
+        await sleep(1500);
+        const before = g.fishing.sent.cast;
+        await page.mouse.down();
+        await sleep(800);
+        await page.mouse.up();
+        const again = await until('the next bottom cast to reach WAITING', (x) => x.fishing.phase === 2 || (x.fishing.status === 'idle' && x.fishing.sent.cast > before && x.fishing.noticeKind), 20000);
+        if (!again || again.fishing.phase !== 2) break;
+        continue;
+      }
+      if (g.fishing.phase !== 3) {
+        await sleep(30);
+        continue;
+      }
+      minTip = Math.min(minTip, g.fishing.bottom.tipDy);
+      if (g.fishing.bottom.tipDy >= -0.035) {
+        await sleep(30);
+        continue;
+      }
       await page.keyboard.down('Space');
       await sleep(60);
       await page.keyboard.up('Space');
-      result.bite = { tipDy: biting.fishing.bottom.tipDy, bellRung: biting.fishing.bottom.bellRung, bellPlayed: biting.fishing.bottom.bellPlayed, bellDropped: biting.fishing.bottom.bellDropped, bellAngle: biting.fishing.drawn.bottom.bellAngle };
-      const rung = biting.fishing.bottom.bellRung;
+      const rung = g.fishing.bottom.bellRung;
+      const bite = { tipDy: g.fishing.bottom.tipDy, bellRung: rung, bellPlayed: g.fishing.bottom.bellPlayed, bellDropped: g.fishing.bottom.bellDropped, bellAngle: g.fishing.drawn.bottom.bellAngle };
       if (rung.light + rung.heavy + rung.clunk === 0) fail('the tip moved but the bell rang no stroke');
-      const after = await until('the strike to be answered', (g) => g.fishing.phase === 4 || g.fishing.status === 'idle', 8000);
-      result.strike = after ? { phase: after.fishing.phase, result: after.fishing.result } : null;
-      if (after?.fishing.phase === 4) {
+      const after = await until('the strike to be answered', (x) => x.fishing.phase === 4 || x.fishing.status === 'idle', 8000);
+      if (!after) break;
+      strikes.push({ bite, phase: after.fishing.phase, result: after.fishing.result });
+      if (after.fishing.phase === 4) {
+        fought = true;
         await shot('fight');
         // Reel it in: hold Space with the drag as it is, until a result.
         await page.keyboard.down('Space');
-        const done = await until('the fight to end', (g) => g.fishing.status === 'idle' && g.fishing.result !== null, 180000);
+        const done = await until('the fight to end', (x) => x.fishing.status === 'idle' && x.fishing.result !== null, 180000);
         await page.keyboard.up('Space');
         result.outcome = done?.fishing.result ?? null;
+        await sleep(800);
+        await shot('result');
       } else {
-        result.outcome = after?.fishing.result ?? null;
+        // The strike missed: the loop sees the idle rod (and records that outcome) and casts again.
+        await shot(`missed-${strikes.length}`);
       }
-      await sleep(800);
-      await shot('result');
+    }
+    result.castsWithoutFight = ended;
+    result.strikes = strikes;
+    if (!fought) {
+      result.noFight = `no fight in ${waitS} s over ${ended.length + 1} casts and ${strikes.length} strikes (lowest tip seen ${minTip}; casts ended ${JSON.stringify(ended)})`;
+      console.log(`NOTE: bottom: ${result.noFight}; ${strikes.length ? 'the fight was' : 'the strike and fight were'} NOT checked`);
     }
     result.consoleErrors = unexpectedErrors(errors);
     if (result.consoleErrors.length > 0) fail(`console errors: ${result.consoleErrors.join(' | ')}`);
@@ -1107,8 +1134,9 @@ async function bottomCase(browser, url, screenshotPath, failures) {
  * (scripts/vite-alt.config.mjs with UFJ_GAME_DATA_DIR): the page opens `?zone=<id>`, joins that zone
  * (the client refuses a Welcome for another), and is drawn. On a channel: walks to the water's edge and
  * to both ends of the reach and stays on the bank; a cast onto the first solid (the groyne) is refused
- * as not water; one float cast and one bottom cast are fished (the bite and fight depend on the fish:
- * a cast without a bite is reported, not failed). With more than one zone the "Change spot" button
+ * as not water; float and then bottom are fished, casting again after a cast without a strike or a
+ * missed strike, until a fight or 300 s each (a method without a fight is reported in the OK line, not
+ * failed: the bite depends on the fish). With more than one zone the "Change spot" button
  * shows, and choosing the default zone reloads the page there; a second tab back in <id> takes the seat
  * and the first tab is closed with 4004. With one zone the button must be absent.
  */
@@ -1272,39 +1300,61 @@ async function zoneCase(browser, url, zoneId, screenshotPath, failures) {
       if (waiting.fishing.bottom.method !== method) fail(`the server's method is ${waiting.fishing.bottom.method}, not ${method}`);
       await sleep(1500);
       await shot(`${method}-waiting`);
-      const deadline = Date.now() + 150000;
-      let biting = null;
-      while (Date.now() < deadline) {
+      // A cast that ends before a bite is seen (refused, or a short bite missed by a slow page and
+      // then stolen), or a strike that misses, is followed by another cast, until a fight or the
+      // deadline.
+      const waitS = 300;
+      const deadline = Date.now() + waitS * 1000;
+      const ended = [];
+      const strikes = [];
+      let fought = false;
+      while (!fought && Date.now() < deadline) {
         const x = await game();
-        if (x.fishing.status === 'idle' || x.fishing.phase === 4) break;
-        if (x.fishing.phase === 3 && (method === 'float' || x.fishing.bottom.tipDy < -0.035)) {
-          biting = x;
+        if (x.fishing.phase === 4) {
+          fail(`${method}: a fish was on before the script struck`);
           break;
         }
-        await sleep(30);
-      }
-      if (!biting) {
-        out.noBite = 'no bite within 150 s';
-        console.log(`NOTE: zone ${zoneId}: ${method}: ${out.noBite}; strike and fight NOT checked`);
-        await page.keyboard.press('KeyR');
-        await sleep(3000);
-        return out;
-      }
-      await page.keyboard.down('Space');
-      await sleep(60);
-      await page.keyboard.up('Space');
-      const after = await until('the strike to be answered', (x) => x.fishing.phase === 4 || x.fishing.status === 'idle', 8000);
-      if (after?.fishing.phase === 4) {
-        await shot(`${method}-fight`);
+        if (x.fishing.status === 'idle') {
+          ended.push(x.fishing.result?.outcome ?? null);
+          await sleep(1500);
+          const before = x.fishing.sent.cast;
+          await page.mouse.down();
+          await sleep(600);
+          await page.mouse.up();
+          const again = await until(`the next ${method} cast to reach WAITING`, (y) => y.fishing.phase === 2 || (y.fishing.sent.cast > before && y.fishing.noticeKind !== null), 20000);
+          if (!again || again.fishing.phase !== 2) break;
+          continue;
+        }
+        // Strike on what a player would: the float pulled under, or the rod tip pulled well down.
+        if (!(x.fishing.phase === 3 && (method === 'float' ? x.fishing.float.dy < -0.1 : x.fishing.bottom.tipDy < -0.035))) {
+          await sleep(30);
+          continue;
+        }
         await page.keyboard.down('Space');
-        const done = await until('the fight to end', (x) => x.fishing.status === 'idle' && x.fishing.result !== null, 180000);
+        await sleep(60);
         await page.keyboard.up('Space');
-        out.result = done?.fishing.result ?? null;
-      } else {
-        out.result = after?.fishing.result ?? null;
+        const after = await until('the strike to be answered', (y) => y.fishing.phase === 4 || y.fishing.status === 'idle', 8000);
+        if (!after) break;
+        strikes.push({ phase: after.fishing.phase, result: after.fishing.result });
+        if (after.fishing.phase === 4) {
+          fought = true;
+          await shot(`${method}-fight`);
+          await page.keyboard.down('Space');
+          const done = await until('the fight to end', (y) => y.fishing.status === 'idle' && y.fishing.result !== null, 180000);
+          await page.keyboard.up('Space');
+          out.result = done?.fishing.result ?? null;
+          await sleep(1000);
+          await shot(`${method}-result`);
+        }
       }
-      await sleep(1000);
-      await shot(`${method}-result`);
+      out.castsWithoutFight = ended;
+      out.strikes = strikes;
+      if (!fought) {
+        out.noFight = `no fight in ${waitS} s over ${ended.length + 1} casts and ${strikes.length} strikes (casts ended ${JSON.stringify(ended)})`;
+        out.struck = strikes.length > 0;
+        console.log(`NOTE: zone ${zoneId}: ${method}: ${out.noFight}; ${strikes.length ? 'fight' : 'strike and fight'} NOT checked`);
+        await page.keyboard.press('KeyR');
+      }
       await sleep(3000);
       return out;
     };
@@ -1522,7 +1572,8 @@ if (zoneOnly) {
     console.error(`SMOKE FAILED\n- ${failures.join('\n- ')}`);
     process.exit(1);
   }
-  console.log(`SMOKE OK (--zone=${zoneOnly})`);
+  const unchecked = ['float', 'bottom'].filter((m) => result?.[m]?.noFight).map((m) => `${m} (${result[m].struck ? 'every strike missed' : 'no bite seen'})`);
+  console.log(unchecked.length ? `SMOKE OK (--zone=${zoneOnly}; fight NOT checked for ${unchecked.join(', ')})` : `SMOKE OK (--zone=${zoneOnly})`);
   process.exit(0);
 }
 if (bottomOnly) {
@@ -1538,7 +1589,7 @@ if (bottomOnly) {
     console.error(`SMOKE FAILED\n- ${failures.join('\n- ')}`);
     process.exit(1);
   }
-  console.log('SMOKE OK (--bottom)');
+  console.log(!result?.noFight ? 'SMOKE OK (--bottom)' : result.strikes?.length ? 'SMOKE OK (--bottom; fight NOT checked: every strike missed)' : 'SMOKE OK (--bottom; strike and fight NOT checked: no bite seen)');
   process.exit(0);
 }
 if (dayCycle) {
