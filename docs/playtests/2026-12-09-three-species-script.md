@@ -510,6 +510,7 @@ Chốt trước buổi (mục 0).
 | Bóng cá (H) | Đề xuất: cần làm bóng đậm hơn nếu ≥ 2 người không thấy mảng tối ngay cả khi được chỉ, hoặc ≥ 2 người nói cần thấy cá mà không thấy |
 | Âm thanh | Đề xuất: âm nào bị ≥ 2 người gọi là khó chịu, hoặc không ai nghe thấy, thì đưa vào danh sách sửa |
 | Góc nhìn thứ nhất | Chỉ quan sát |
+| Ném lại khi chưa có cá cắn (dữ liệu cho P8, thêm 2026-12-14) | Chỉ ghi lại: phân bố thời gian từ lúc ném tới lúc thu phao về mà chưa có cắn (lượt có `outcome` là `RETRIEVED` trong bộ ghi lượt câu, tính `tResult − tCast`; bộ ghi không điền `waitS` cho lượt không có cắn), theo người và theo phần; số lượt chờ quá 180 s và người chơi đó có nói "hết cá", "hỏng" hay bỏ chỗ không. Dùng để đặt mục tiêu đuôi chờ khi đông (`docs/content/fish-ai/crowding.md`, mục cuối) |
 
 ## 9. Sau buổi thử
 
@@ -518,5 +519,6 @@ Chốt trước buổi (mục 0).
    - cá lóc có vào `zones.json` thật không (nhánh a);
    - có làm C+ không (P2);
    - bóng cá có cần đậm hơn không;
+   - mục tiêu đuôi chờ khi đông của P8: người chơi thật ném lại sau bao lâu và chịu chờ tới đâu (backlog "Fish AI P8: đuôi chờ ở hàng 24 người");
    - các cổng Phase 2–3 và Phase 6.
 3. Sau đó mới chạy buổi cá lóc.

@@ -285,3 +285,5 @@ Mục tiêu: hai đuôi trong backlog ("Fish AI P8: đuôi chờ ở hàng 24 ng
 Phần đứng vững: tất định; không có nước sâu thì trùng từng bit với luật đang chạy (một người, cặp, người phụ, hai cặp xa nhau); CPU p99 ≤ 0,85 ms; ném lại giữa đám đông vẫn không có lợi (C5 ≥ 105 %).
 
 **Kết luận:** chỉ đổi tốc độ bù thì không gỡ được đuôi mà không tạo đường bơm cá theo nhóm và không làm rô phi lấn chép ban đêm. Hướng tiếp, nếu làm: chặn tốc độ bù không vượt dòng vào P3 của một đĩa đứng một mình, và bù trung tính theo loài; hoặc đổi mục tiêu đuôi bằng dữ liệu chu kỳ ném lại thật từ playtest. Diff và log của lần thử nằm ở scratchpad của phiên (`p8tail/deep-water.diff`, `p8tail/runs/`), có thể đã bị dọn.
+
+**Hướng đã chọn (người dùng, 2026-12-14):** chưa sửa tiếp. Mục tiêu đuôi chờ được đặt lại bằng dữ liệu playtest: người chơi thật ném lại sau bao lâu khi chưa có cá cắn, và chờ tới đâu thì nói "hết cá" (kịch bản `docs/playtests/2026-12-09-three-species-script.md`, mục 8 và 9). Đuôi chờ vẫn là điều kiện trước sông Bước 1 và ao dịch vụ.
