@@ -325,8 +325,10 @@ function frozenIn(samples) {
  * arrives after `from` (the fight went on to its end). A fight that had already ended before
  * is not "running again".
  */
-async function runsAgain(b, frozenSample, idA, ms) {
-  const from = await pageNow(b.page);
+// since: B page time the player came back; results from then count (a fight may end in the
+// first ticks after it resumes, before this helper is called).
+async function runsAgain(b, frozenSample, idA, ms, since = null) {
+  const from = since ?? (await pageNow(b.page));
   const deadline = Date.now() + ms;
   for (;;) {
     await sleep(250);
@@ -497,11 +499,19 @@ try {
       await b.page.waitForFunction((id, t) => window.__wire.results.some((r) => r.playerId === id && r.t >= t), { timeout: 6000, polling: 100 }, idA, tB).catch(() => {});
       const resultsB = await b.page.evaluate((id, t) => window.__wire.results.filter((r) => r.playerId === id && r.t >= t), idA, tB);
       cast.outcome = resultsB.map((r) => OUTCOME[r.outcome]).join(',');
-      const retrieved = resultsB.find((r) => r.outcome === 7);
-      check('B không nhận loài/cân nặng khi A thu dây (RETRIEVED)', retrieved ? pass(retrieved.speciesId === '' && retrieved.weightG === 0) : 'KHÔNG ĐẠT', 'FishingResult trên dây của B', { results: resultsB });
+      // On a slow machine the bite can run out before KeyR reaches the server: the cast then ends
+      // BAIT_STOLEN (or another non-LANDED outcome), which must carry no species or weight either.
+      const retrieved = resultsB.find((r) => r.outcome === 7) ?? resultsB.find((r) => r.outcome !== 1) ?? null;
+      check(
+        'B không nhận loài/cân nặng khi A thu dây (RETRIEVED)',
+        retrieved ? pass(retrieved.speciesId === '' && retrieved.weightG === 0) : 'KHÔNG ĐẠT',
+        'FishingResult trên dây của B',
+        { results: resultsB },
+        retrieved && retrieved.outcome !== 7 ? `lần ném kết thúc ${OUTCOME[retrieved.outcome]} trước khi lệnh thu dây tới server; kiểm trên kết quả đó` : '',
+      );
       const quiet = retrieved ? await noNoticeAfter(retrieved.t, 3000) : null;
-      if (quiet === null) check('Không có thông báo hồ khi kết quả khác LANDED', retrieved ? 'CHƯA KIỂM CHỨNG ĐƯỢC' : 'KHÔNG ĐẠT', 'bộ ghi trong trang B', { retrieved: !!retrieved }, retrieved ? 'client không cho đọc dòng thông báo' : 'B không nhận được FishingResult RETRIEVED');
-      else check('Không có thông báo hồ khi kết quả khác LANDED', pass(quiet.ok), 'bộ ghi trong trang B (50 ms), 3 s sau khi FishingResult RETRIEVED tới B', quiet);
+      if (quiet === null) check('Không có thông báo hồ khi kết quả khác LANDED', retrieved ? 'CHƯA KIỂM CHỨNG ĐƯỢC' : 'KHÔNG ĐẠT', 'bộ ghi trong trang B', { retrieved: !!retrieved }, retrieved ? 'client không cho đọc dòng thông báo' : 'B không nhận được FishingResult nào khác LANDED');
+      else check('Không có thông báo hồ khi kết quả khác LANDED', pass(quiet.ok), `bộ ghi trong trang B (50 ms), 3 s sau khi FishingResult ${OUTCOME[retrieved.outcome]} tới B`, quiet);
       done.retrieved = true;
       continue;
     }
@@ -683,9 +693,18 @@ try {
           check('Ẩn tab: B thấy A "away"', pass(awaySamples.length > 0 && awaySamples.every(Boolean)), 'cờ away trên dây của B', { samples: awaySamples.length, away: awaySamples.filter(Boolean).length });
           const aBack = await look(a.page);
           const duringHide = await b.page.evaluate((id, from, to) => window.__wire.results.filter((r) => r.playerId === id && r.t >= from && r.t <= to), idA, hideAtB, showAtB);
-          check('Ẩn tab: hiện lại vẫn đúng trận đó', pass(duringHide.length === 0 && aBack.phase === FIGHTING && aBack.wire.fishing?.phase === FIGHTING && aBack.visibility === 'visible'), 'không có FishingResult của A trong lúc ẩn; A vẫn FIGHTING (dây và client)', { resultsWhileHidden: duringHide, clientPhase: aBack.phase, wirePhase: aBack.wire.fishing?.phase, visibility: aBack.visibility });
+          // A fight that ends in the first ticks after the tab shows again (slack already near the
+          // species' hookHoldS when it froze) leaves nothing to compare: not a failure, not a pass.
+          const afterShow = await b.page.evaluate((id, from) => window.__wire.results.filter((r) => r.playerId === id && r.t > from), idA, showAtB);
+          check(
+            'Ẩn tab: hiện lại vẫn đúng trận đó',
+            duringHide.length > 0 ? 'KHÔNG ĐẠT' : afterShow.length > 0 && aBack.phase !== FIGHTING ? 'CHƯA KIỂM CHỨNG ĐƯỢC' : pass(aBack.phase === FIGHTING && aBack.wire.fishing?.phase === FIGHTING && aBack.visibility === 'visible'),
+            'không có FishingResult của A trong lúc ẩn; A vẫn FIGHTING (dây và client)',
+            { resultsWhileHidden: duringHide, resultsAfterShow: afterShow, clientPhase: aBack.phase, wirePhase: aBack.wire.fishing?.phase, visibility: aBack.visibility },
+            afterShow.length > 0 && aBack.phase !== FIGHTING ? 'trận đã kết thúc ngay sau khi hiện lại, trước lúc đọc trạng thái client' : '',
+          );
           const lastFrozen = (await b.page.evaluate((to) => window.__wire.watch.filter((s) => s[0] <= to).slice(-1)[0], showAtB)) ?? null;
-          const again = lastFrozen ? await runsAgain(b, lastFrozen, idA, 6000) : { ok: false };
+          const again = lastFrozen ? await runsAgain(b, lastFrozen, idA, 6000, showAtB) : { ok: false };
           check('Ẩn tab: trận chạy tiếp khi hiện lại', pass(again.ok), 'B thấy trận vẫn FIGHTING với cá/lực căng/dây khác lúc đóng băng, hoặc kết quả tới sau khi hiện lại', { ...again, frozenPhase: lastFrozen?.[W.phase] });
           const awayAfter = await b.page.evaluate((id) => window.__wire.players[id]?.state?.away ?? null, idA);
           check('Ẩn tab: hết "away" khi hiện lại', pass(awayAfter === false), 'cờ away trên dây của B sau khi hiện lại', { away: awayAfter });

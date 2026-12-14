@@ -280,3 +280,13 @@ type JournalSource interface {
 - Tin gửi muộn được gửi ngay khi xử lý `cmdJournal`, không chờ `step` sau.
 - Cá lên bờ không có `CatchID` (không có catch sink) vẫn vào sổ nhưng không khử trùng được.
 - Endpoint sổ cá chỉ dùng chung lần đọc đang chạy khi cùng thế hệ cache; `/me/catches` cũng gộp bản ghi đang chờ ghi (sửa sau review).
+
+## 13. Kiểm trên trình duyệt với server thật (2026-12-14)
+
+- Chrome headless, server thật, tài khoản mới, chạy `fishing-real.mjs --plan=journal,land,land,land,journal`.
+- Sổ cá cập nhật trong trận:
+  - trước: 0/3 loài;
+  - sau: chép có 1 con 3,32 kg, nhận dấu "First Common Carp", có dòng Recent.
+- Kết quả xem bằng ảnh chụp. Phần script đọc DOM của sổ cá lần đầu trả về 0 ô do thời điểm, nhưng ảnh đúng.
+- Còn nợ: người thật thấy và nghe.
+- Lỗi phát hiện: gợi ý theo buổi hiện bằng tiếng Việt trong giao diện tiếng Anh. Nguyên nhân: `zones.json` chỉ có `periodHintVi`, mà UI tiếng Anh theo mục 2. Đã ghi vào backlog.

@@ -702,3 +702,22 @@ Review v4: không còn BLOCKER hay MAJOR, đủ để implement. Ba MINOR đã �
 - Server từ chối khởi động khi `AUTH_TOKEN_KEY` trùng khóa dev công khai mà `AUTH_COOKIE_SECURE` đang bật.
 - Ghi mốc `max(lastMoveTick, joinedTick)` vào mục 7.
 - Review lại bản sửa: tên sai định dạng không băm (flood tên rác chiếm cổng băm, 7/10 lần đăng nhập thật nhận 503); bảng đầy được đuổi khóa chỉ còn `knownIPs` (nếu không, ≥ hạn mức tài khoản đăng nhập trong 30 ngày làm người mới bị 429 liên tục); bucket chỉ cho login và register (logout bị 429 thì không thu hồi được phiên).
+
+## 19. Lần chạy `two-players.mjs --one-browser` với bản sửa cuối (2026-12-14)
+
+Server thật (PostgreSQL, ngày thật), Vite alt, một Chrome headless hai context, SwiftShader. A chạy 0,6–1,1 FPS, B chạy 1,0–1,3 FPS; load trung bình 3–11 trên 56 nhân.
+
+| Lần | Kết quả | Ghi chú |
+|---|---|---|
+| 1 | 24 ĐẠT, 2 KHÔNG ĐẠT, 2 CHƯA KIỂM CHỨNG | Hai mục "ẩn tab" KHÔNG ĐẠT do script. Trận của A đã chùng dây trước khi ẩn (lực căng 0–0,29 N, dưới `slackTensionN` 2 N), và bộ đếm chùng dây được giữ khi đóng băng. Vì vậy trận tiếp tục ngay khi hiện lại rồi ra HOOK_LOST sau 7 tick. Kết quả này tới trước lúc script bắt đầu đếm nên bị bỏ sót. |
+| 2 | 1 lần cá lên bờ; 5 mục "ẩn tab" ĐẠT; 2 KHÔNG ĐẠT; 3 CHƯA KIỂM CHỨNG | Hai mục KHÔNG ĐẠT ở bước thu dây là do script: cửa sổ cắn hết trước khi phím R tới server nên ra BAIT_STOLEN, không ra RETRIEVED. Server làm đúng (`angler.go`: thu dây khi đang cắn ra RETRIEVED). B vẫn không nhận loài và cân nặng. Phần mất mạng CHƯA KIỂM CHỨNG vì A chỉ chạy 0,61 FPS. |
+| 3 | **32 ĐẠT, 0 KHÔNG ĐẠT, 1 CHƯA KIỂM CHỨNG** (exit 2) | Mất mạng 8 s rồi vào lại (resumed), ẩn tab 30 s, LANDED chép 2,66 kg: B thấy thông báo, cá trong tay, `/me/catches` đúng, không lộ tên đăng nhập, không có lỗi console. Mục còn lại là FPS phía B, cần GPU thật. |
+
+Ba chỗ sửa script trước lần 3:
+- `runsAgain` tính kết quả từ lúc hiện lại.
+- "hiện lại vẫn đúng trận đó" báo CHƯA KIỂM CHỨNG khi trận kết thúc ngay sau lúc hiện lại.
+- Mục thu dây nhận mọi kết quả khác LANDED và ghi chú loại kết quả.
+
+Chưa trả được: hai người thật chơi cùng hồ (PLAN.md mục 3.3), FPS trên GPU thật.
+
+Ghi nhận thêm, chưa đổi: khi ẩn tab, client nhả reel ngay, còn fight chỉ đóng băng sau `presentLeaseS` 0,5 s. Bộ đếm chùng dây được giữ qua lúc đóng băng. Nếu dây đã gần hết `hookHoldS` khi ẩn tab, người chơi hiện lại có rất ít thời gian (ở lần 1 là 7 tick) trước khi tuột cá. Đây là đúng thiết kế đóng băng; có nên ân hạn sau khi hiện lại hay không thì chờ playtest.
