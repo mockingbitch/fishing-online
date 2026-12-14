@@ -5,7 +5,7 @@
 - **Phiên bản:**
   - v1 (2026-12-11) do agent `game-designer` soạn.
   - v2 cùng ngày, sau review đối kháng hai reviewer: 0 BLOCKER, 8 MAJOR, 9 MINOR/NIT.
-- **Trạng thái:** người dùng duyệt v2 và cách chia ba bước ngày 2026-12-11 (PLAN.md mục 16, dòng "Khu vực sông (Phase 6)"). Bước 0 đã implement 2026-12-11 (chưa commit): hình học dùng chung, sổ chỗ ngồi toàn server, chọn khu vực qua `?zone=`, kênh phẳng chỉ ở fixture `flat-channel`. Hồ giữ từng bit (R0). Bước 1 chờ kết quả buổi playtest ba loài.
+- **Trạng thái:** người dùng duyệt v2 và cách chia ba bước ngày 2026-12-11 (PLAN.md mục 16, dòng "Khu vực sông (Phase 6)"). Bước 0 đã implement 2026-12-11 (commit `9a666bc`): hình học dùng chung, sổ chỗ ngồi toàn server, chọn khu vực qua `?zone=`, kênh phẳng chỉ ở fixture `flat-channel`. Hồ giữ từng bit (R0). Bước 1 chờ kết quả buổi playtest ba loài.
 - **Số liệu:** mọi số là `assumed`.
 - **Cách đọc tài liệu:**
   - Phần "v2" (mục A–G) thay thế mọi chỗ mâu thuẫn ở bản v1 phía dưới.

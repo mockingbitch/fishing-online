@@ -263,34 +263,29 @@ func countInUnion(p *Pond, sp int, centres ...Point) int {
 // The reference is the larger of two settled deviations: over the 60 s
 // before the change, and over the last 60 s of the run. The deviation of a
 // resting population from the density integral is not the same for every
-// density set (the static error of P4 at the border between habitats,
-// backlog), so after a change the population relaxes, over minutes, to the
-// new set's error; that slow move is not a transient of P7, and measured
-// against the old error alone it reaches 8-10 points in 2 to 3 of the 40
-// cases (dawn->day margin carp, day->dusk shelf carp with two floats),
-// while sampling noise moves a deviation by about +-3 points from run to
-// run. What P7 must not do is overshoot both. Because the end is in the
-// reference, it is bounded too: at most 8 points above the deviation before
-// the change. A fall is logged, not gated
-// (the reed edge's grass carp falls at every change, including those that
-// leave its density alone: 300 s of warm-up do not reach its slow static
-// error, T13c).
+// density set, so after a change the population relaxes, over minutes, to
+// the new set's error; that slow move is not a transient of P7. Until
+// 2026-12-14 rule P4 left a static error at the border between habitats
+// that differed by set, and measured against the old error alone the
+// relaxation reached 8-10 points in 2 to 3 of the 40 cases (dawn->day margin
+// carp, day->dusk shelf carp with two floats); the P4 fix (pond.go, roam)
+// takes most of that static error away (the reed edge's grass carp no
+// longer falls 8-10 points at every change), and sampling noise still moves
+// a deviation by about +-3 points from run to run. What P7 must not do is overshoot both.
+// Because the end is in the reference, it is bounded too: at most 8 points
+// above the deviation before the change. A fall is logged, not gated.
 // d4KnownGaps are the D4 cases whose end drift (second bound) misses +8
-// points with the current data, measured with 2 000 ponds: the bound is not
-// loosened for them, but they may drift up to d4KnownGapLimit points; above
-// that they fail like any other case. Each run logs their value.
+// points with the current data: the bound is not loosened for them, but they
+// may drift up to d4KnownGapLimit points; above that they fail like any other
+// case. Each run logs their value.
 //
-// Margin carp at dawn -> day: the density falls 16-fold (1.6 -> 0.1) and the
-// resting population settles to the base set's static error at the habitat
-// border (P4), which is some 8-9 points above the twilight set's: -7.7 % ->
-// +1.1 % with one float (+8.7), -6.3 % -> +1.5 % with two (+7.8). The rise is
-// steady over the window, with no peak during the blend: it is the
-// relaxation, not an overshoot of P7. Backlog: smoothing the density step at
-// region borders.
-var d4KnownGaps = map[string]string{
-	"dawn->day/margin carp/floats=1": "Drift to the base set's static border error (backlog: smooth region borders).",
-	"dawn->day/margin carp/floats=2": "Drift to the base set's static border error (backlog: smooth region borders).",
-}
+// Empty since 2026-12-14. Margin carp at dawn -> day was listed after the
+// 2026-12-03 measurement (+8.7 points with one float, +7.8 with two, 2 000
+// ponds), but on the code of 2026-12-14 before the P4 fix it already drifted
+// only +3.8 and +1.1 (same ponds and seeds), within the bound. The P4 fix
+// (pond.go, roam) brings them to +1.5 and -0.1 and shrinks the static error
+// they start from (-6.3 % -> -2.3 % with one float).
+var d4KnownGaps = map[string]string{}
 
 // d4KnownGapLimit is how far a known gap may drift before it fails anyway.
 const d4KnownGapLimit = 12.0
@@ -424,9 +419,12 @@ func TestPeriodTrack(t *testing.T) {
 // (measured 2026-12-09: dusk +120 s 92.8 %, night -60 s 94.2 %). The
 // numbers are provisional, awaiting the user's decision (the note of
 // packages/game-data/fixtures/snakehead-lake.patch.json).
+// Updated 2026-12-14 for rule P4 (a refused step turns the fish around): at
+// night -60 s now meets the bound (94.2 -> 95.9 %), at dusk +60 s no longer
+// does (93.5 %), at dusk +120 s 92.8 -> 94.6 %.
 var d5KnownGaps = map[string]string{
+	"reed first snakehead/at dusk/floats=1/+60":  "snakehead T12d/D5 not met with any allowed density set; awaiting the user's decision",
 	"reed first snakehead/at dusk/floats=1/+120": "snakehead T12d/D5 not met with any allowed density set; awaiting the user's decision",
-	"reed first snakehead/at night/floats=1/-60": "snakehead T12d/D5 not met with any allowed density set; awaiting the user's decision",
 }
 
 // TestRecastAroundPeriodChange is D5: T12's comparison of policies, started

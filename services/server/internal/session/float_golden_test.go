@@ -40,6 +40,20 @@ import (
 // states whose raw point was dry, and that every new point is water. The new
 // total is a314a97cba743d726e422a6b8eff03afbe36151e944829da78f7ae9ad020c508.
 //
+// Regenerated on 2026-12-14 for rule P4 of the fish AI: a refused step now
+// turns the fish around instead of drawing a new heading (pond.go, roam;
+// docs/content/fish-ai/phase-3-fish-ai.md), which takes one draw less from
+// the pond's stream, so every room diverges. With P4 the script no longer
+// broke a line in any of the six rooms (it had in one): a haul bot of this
+// golden now keeps hauling for up to two more casts while its room has not
+// broken a line (roomGoldenSpec.haulKeep; five rooms of six break one, three
+// with P4 as before), and
+// the coverage list requires every plan and OUTCOME_BAIT_STOLEN so that a
+// change of the script cannot starve one unnoticed. With that script change
+// alone (P4 as before) the total is
+// 6832d48e5a1ec5fcb49e9a31611efbc47fbda661443c44363cd8e212554cb546; with P4
+// as well it is 3e95b60ff6976e62290073a037505154a4f584582db8173a78de49e20623689e.
+//
 // Three scripted players fish the same lake, with the shared fish AI, for a
 // fixed number of ticks per seed. Each tick records what reaches the wire
 // about float fishing: every FishingState of the snapshot (and the player
@@ -112,6 +126,7 @@ type goldenBot struct {
 	// trig, leaned: what the float has shown in this bite (rpLate).
 	trig, leaned bool
 	left         bool
+	haulKept     int // extra haul casts in a row (roomGoldenSpec.haulKeep)
 	in           *fishing.RNG
 }
 
@@ -119,6 +134,7 @@ type roomRecorder struct {
 	t *testing.T
 	// bait is the bait id of bot b's next CastRequest.
 	bait     func(b *goldenBot) string
+	haulKeep int // roomGoldenSpec.haulKeep
 	g        *rig
 	sink     *fakeSink
 	sunk     int
@@ -361,7 +377,16 @@ func (r *roomRecorder) act(b *goldenBot) {
 			r.cast(b)
 			return
 		case b.idle == 40:
-			b.plan = goldenPlan((b.i*4 + b.cycle) % int(rpCount))
+			// A haul ends in a line break only with a fish strong enough
+			// to pull past the breaking strength: a bot of a spec with
+			// haulKeep keeps hauling for up to that many more casts while
+			// its room has not broken a line.
+			if b.plan == rpHaul && b.haulKept < r.haulKeep && r.outcomes[ufjv1.FishingResult_OUTCOME_LINE_BREAK.String()] == 0 {
+				b.haulKept++
+			} else {
+				b.plan = goldenPlan((b.i*4 + b.cycle) % int(rpCount))
+				b.haulKept = 0
+			}
 			b.rest, b.reeling, b.froze = 0, false, false
 			yaw := -0.3 + 0.6*b.in.Float64()
 			power := 0.2 + 0.7*b.in.Float64()
@@ -469,9 +494,12 @@ func (r *roomRecorder) act(b *goldenBot) {
 // roomGoldenSpec is what a room golden runs: the game data, the number of
 // scripted players and the bait each of them casts with.
 type roomGoldenSpec struct {
-	data       *gamedata.Data
-	players    int
-	bait       func(b *goldenBot) string
+	data    *gamedata.Data
+	players int
+	bait    func(b *goldenBot) string
+	// haulKeep: how many casts in a row past its turn a bot keeps the haul
+	// plan while its room has not broken a line (0: never).
+	haulKeep   int
 	comment    string
 	regenerate string
 }
@@ -483,10 +511,17 @@ func floatGoldenSpec(t *testing.T) roomGoldenSpec {
 		data:    loadData(t),
 		players: roomGoldenPlayers,
 		bait:    defaultBaits,
+		// With rule P4 as fixed on 2026-12-14, one haul cast in nine broke
+		// a line in none of the six rooms; up to two more casts reach it in
+		// five rooms and every plan still runs (the coverage list of
+		// TestFloatGoldenRoom fails if a later change starves one).
+		haulKeep: 2,
 		comment: "Golden trace of float fishing through a real room (M0 of docs/design/phase-6-bottom-fishing.md). " +
 			"Recorded from the code before bottom fishing; regenerated 2026-12-12 for fish AI rule P8 (docs/content/fish-ai/crowding.md), " +
 			"whose previous total c81fd49c8149f3508f81426fe4e24f64a87856524e62d2c446eaed983990c4bb was reproduced exactly with P8 switched off; " +
-			"regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 6a6026b0a99dd923f5055c241b67d12e8d9221feff7e4c7c81e7f3b307df80cc was reproduced exactly with the raw point in View. " +
+			"regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 6a6026b0a99dd923f5055c241b67d12e8d9221feff7e4c7c81e7f3b307df80cc was reproduced exactly with the raw point in View; " +
+			"regenerated again 2026-12-14 for fish AI rule P4 (a refused step turns the fish around) and haul bots that keep hauling up to two more casts until their room breaks a line " +
+			"(script change alone: 6832d48e5a1ec5fcb49e9a31611efbc47fbda661443c44363cd8e212554cb546). " +
 			"Do not regenerate to make a failure go away: a mismatch means float fishing changed.",
 		regenerate: "cd services/server && GEN_FLOAT_GOLDEN=1 go test -count=1 ./internal/session -run TestFloatGoldenRoom",
 	}
@@ -511,7 +546,7 @@ func runRoomGolden(t *testing.T, spec roomGoldenSpec) roomGoldenFile {
 		sink := &fakeSink{}
 		g.r.catches, g.r.seat, g.r.gear = sink, seat, data.Gear
 		rec := &roomRecorder{
-			t: t, g: g, sink: sink, h: sha256.New(), keep: seed == 1, bait: spec.bait,
+			t: t, g: g, sink: sink, h: sha256.New(), keep: seed == 1, bait: spec.bait, haulKeep: spec.haulKeep,
 			cover: cover, outcomes: map[string]int{}, seen: make([]int, spec.players),
 			userIdx: map[string]int{}, fightTicks: map[uint32]uint32{},
 		}
@@ -559,6 +594,7 @@ func TestFloatGoldenRoom(t *testing.T) {
 		"phase:FISHING_PHASE_FIGHTING", "fight:frozen", "sign:KIND_SWIRL",
 		"method:FISHING_METHOD_UNSPECIFIED", "method:FISHING_METHOD_FLOAT",
 		"bait:", "bait:basic_bait",
+		"plan:0", "plan:1", "plan:2", "plan:3", "plan:4", "plan:5", "plan:6", "plan:7", "plan:8",
 	} {
 		found := false
 		for _, c := range got.Coverage {

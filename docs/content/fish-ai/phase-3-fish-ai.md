@@ -97,7 +97,17 @@ Từ sát mép nước, lực 0–0,73 rơi vào `shelf`; lực tối đa rơi c
 
 **P3. Dòng vào.** Mỗi bước AI, với mỗi mồi và mỗi loài s: rút K ~ Poisson(`dt × cruiseSpeedMs_s × 2R × dmax_s / 100`) điểm, mỗi điểm ở góc φ = `U(0, 2π)` trên đường tròn của đĩa. Giữ điểm p nếu p không nằm trong đĩa của mồi khác và `U(0,1) < density_s(p) / dmax_s`. Cá thể mới là ROAMING, hướng `φ + π + asin(2·U(0,1) − 1)` (hướng vào trong, phân bố theo thông lượng), cân nặng như P1. Đây là thông lượng `n·v/π` trên mỗi mét biên của một quần thể bơi đẳng hướng có mật độ n, nên số cá kỳ vọng trong đĩa đứng yên ở mức tích phân mật độ.
 
-**P4. Bơi lang thang.** Mỗi bước AI, mỗi cá thể ROAMING: với xác suất `dt / roamTurnEveryS` đổi hướng thành `U(0, 2π)`; tính p' = p + `cruiseSpeedMs × dt` theo hướng hiện tại; nếu `U(0,1) < density_s(p') / density_s(p)` thì dời tới p', nếu không thì đứng yên và đổi hướng thành `U(0, 2π)`.
+**P4. Bơi lang thang.** Mỗi bước AI, mỗi cá thể ROAMING: với xác suất `dt / roamTurnEveryS` đổi hướng thành `U(0, 2π)`; tính p' = p + `cruiseSpeedMs × dt` theo hướng hiện tại; nếu `U(0,1) < density_s(p') / density_s(p)` thì dời tới p', nếu không thì đứng yên và quay ngược hướng (hướng + π).
+  - **Vì sao quay ngược (sửa 2026-12-14):**
+    - **Lỗi của bản đầu:** bản đầu đổi sang `U(0, 2π)` khi bị từ chối. Vì cá giữ hướng giữa các lần đổi, đó không phải Metropolis đối xứng: cá ở phía đông quay ra ranh, bị từ chối, rồi một nửa số lần lại quay ra ranh, nên mỗi lần chạm ranh vượt qua với xác suất 2q/(1+q) thay vì q (q là tỉ số mật độ, mô hình 1D). Trong T13 (tắt B1 và S1), loài chủ của vùng thiếu 10–13 % ở gần ranh (chép ở thềm ban ngày −10,9 %, trắm ở mép sậy −10,2 đến −12,6 % ở cả ba buổi), loài phụ dư 5–15 %. Khi mồi nằm yên 20–40 phút mà không có cá cắn, trắm ở mép sậy thiếu tới −37 %; lúc chơi thật mồi ở đó có cá cắn sau trung vị khoảng 40 s, nên con số này không mô tả trải nghiệm.
+    - **Luật mới:** quay ngược khi bị từ chối là chuỗi Metropolis "lifted"; cùng bước đổi hướng ngẫu nhiên, nó giữ đúng phân bố mật độ × hướng đều.
+    - **Đo lại:** T13 theo loài, loài chủ của thềm và mép sậy −7,5 đến +1,9 % ở ba buổi (300 lượt, cùng seed với số ở trên), các loài khác trong khoảng sai số lấy mẫu. Probe 1000 lượt: phần lớn các ô lệch −2 đến −4 % (trùng với hiệu ứng P3/P5 khoảng −2,6 % ghi trong backlog), bến dư khoảng +2,7 %; không còn mẫu loài chủ thiếu, loài phụ dư.
+    - **Cổng giữ bản sửa:** `TestRefusedStepTurnsAround` (luật tất định); T13b-own và T13c-own trong `TestMeasurements` (loài chủ trong ±9 %; luật cũ không đạt).
+    - **Các bài đo khác:**
+      - Dữ liệu thật đạt hết: T1–T16 ở ba buổi, D3, D4/D5, J1, `TestJourneyMeasure`.
+      - Fixture cá lóc: T12d xa ngưỡng hơn (xem `docs/content/species/snakehead.md`), danh sách known gap của T12d và D5 đã cập nhật.
+      - Bài đo đông người: tài khoản phụ C4 từ ×0,897 thành ×0,857 (xem `crowding.md`).
+      - Bài đo mồi: TB3 còn biên mỏng hơn (xem `species-baits.md`).
 
 **P5. Xóa.** Cuối mỗi bước AI, cá thể ROAMING không nằm trong đĩa của mồi nào đang ở dưới nước bị xóa. Hệ quả: khi mồi rời nước, cá thể quanh nó (không nằm trong đĩa mồi khác) biến mất trong vòng một bước AI.
 

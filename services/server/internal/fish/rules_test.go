@@ -1133,3 +1133,35 @@ func TestBaitIsNoticedOnceSettled(t *testing.T) {
 		t.Fatalf("bait aged %v s (settles at %v): fish state %d, want approaching it", b.age, cfg.tune.LandingSettleS, f.state)
 	}
 }
+
+// P4: a refused roaming step leaves the fish where it is and turns it
+// around (heading + pi). With the heading kept between turns, this is what
+// makes the walk keep each species at its data density (a lifted Metropolis
+// chain); drawing a fresh heading instead, the rule until 2026-12-14, left
+// the species owning a region some 10 % short near its border
+// (docs/content/fish-ai/phase-3-fish-ai.md, P4).
+func TestRefusedStepTurnsAround(t *testing.T) {
+	cfg := *realConfig(t)
+	cfg.tune.RoamTurnEveryS = math.Inf(1) // no random turn in this test
+	lake := cfg.zone.World.Lake
+	for _, deg := range []float64{0, 130, 209, 300} {
+		at := pointAt(&cfg, deg, 0.01)
+		out := math.Mod(math.Atan2(at.Z-lake.CenterZ, at.X-lake.CenterX)+2*math.Pi, 2*math.Pi)
+		for sp := range cfg.species {
+			p := newPond(&cfg, seeded(9))
+			p.fish, p.noNotice = nil, true
+			ai := &cfg.species[sp].AI
+			step := ai.CruiseSpeedMs * cfg.dt
+			if p.density(sp, at.X, at.Z) <= 0 || p.density(sp, at.X+step*math.Cos(out), at.Z+step*math.Sin(out)) != 0 {
+				t.Fatalf("%v deg, %s: the set-up must have the fish in water and its next step on land", deg, cfg.species[sp].ID)
+			}
+			f := p.put(sp, at.X, at.Z)
+			f.heading = out
+			p.roam(f, ai)
+			want := math.Mod(out+math.Pi, 2*math.Pi)
+			if f.x != at.X || f.z != at.Z || math.Abs(f.heading-want) > 1e-12 {
+				t.Errorf("%v deg, %s: after a refused step at (%v, %v) heading %v: at (%v, %v) heading %v (want unmoved, heading %v)", deg, cfg.species[sp].ID, at.X, at.Z, out, f.x, f.z, f.heading, want)
+			}
+		}
+	}
+}

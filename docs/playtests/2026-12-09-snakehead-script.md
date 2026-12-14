@@ -63,9 +63,10 @@ Thêm, chỉ quan sát:
   - chạng vạng: 91,0 %;
   - đêm, ném lại mỗi 30 s: 89,5 %;
   - đêm, ném lại mỗi 15 s: 94,9 %.
+  - Sau bản sửa luật P4 ngày 2026-12-14, ném lại còn có lợi hơn: chạng vạng mỗi 15 s 89,2 %, mỗi 30 s 84,9 %; đêm mỗi 15 s 89,1 %, mỗi 30 s 86,3 % (`docs/content/species/snakehead.md`).
 - Ba phương án dữ liệu đều không đạt.
 - Người dùng phải chọn: sửa luật Fish AI cho loài thưa, nới mục tiêu, hoặc để nguyên.
-- Lợi thế 9–11 % chỉ quan trọng nếu người chơi thật **có** ném lại đều đặn. Phần 3 đo điều đó.
+- Lợi thế 9–11 % (11–15 % sau bản sửa P4) chỉ quan trọng nếu người chơi thật **có** ném lại đều đặn. Phần 3 đo điều đó.
 
 ## 2. Bản build
 

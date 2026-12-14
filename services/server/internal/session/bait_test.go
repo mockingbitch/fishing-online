@@ -301,6 +301,14 @@ func TestBaitFollowsTheCast(t *testing.T) {
 // states whose raw point was dry, and that every new point is water. The new
 // total is 9a6666ce05fbd4823d236910d90efa12d511b5b9651f2fda0a4124c0ed1607e2.
 //
+// Regenerated on 2026-12-14 for rule P4 of the fish AI (a refused step turns
+// the fish around instead of drawing a new heading: pond.go, roam;
+// docs/content/fish-ai/phase-3-fish-ai.md). The script of this golden did
+// not change (haulKeep 0): with P4 as before the test reproduces the previous
+// total 9a6666ce05fbd4823d236910d90efa12d511b5b9651f2fda0a4124c0ed1607e2
+// exactly. The new total is
+// f3386810fe297217c8d81dc8b763ecb3ec620c51c3fca59ccfaa0b3391db0395.
+//
 // Generate (only when a change of corn fishing is intended):
 //
 //	cd services/server && GEN_BAIT_GOLDEN=1 go test -count=1 ./internal/session -run TestBaitProbeGoldenRoom
@@ -318,7 +326,7 @@ func baitProbeSpec(t *testing.T) roomGoldenSpec {
 		},
 		comment: "Golden trace of float fishing through a real room on the bait-probe fixture (TB9 of docs/content/equipment/species-baits.md section 12.3): " +
 			"player 0 casts the default bait (bait_id empty or basic_bait), player 1 corn. First recorded 2026-12-12; " +
-			"regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 5219f662b73fc2ad0236e81999bfb05646b785460b41a84cfe04eaa2ab0af1da was reproduced exactly with the raw point in View. " +
+			"regenerated 2026-12-14 for the fish shown on the water (fishing/fishview.go), whose previous total 5219f662b73fc2ad0236e81999bfb05646b785460b41a84cfe04eaa2ab0af1da was reproduced exactly with the raw point in View; regenerated again 2026-12-14 for rule P4 (a refused step turns the fish around), whose previous total was reproduced exactly with P4 as before. " +
 			"Do not regenerate to make a failure go away: a mismatch means fishing with corn (rule B1') changed.",
 		regenerate: "cd services/server && GEN_BAIT_GOLDEN=1 go test -count=1 ./internal/session -run TestBaitProbeGoldenRoom",
 	}
@@ -328,7 +336,8 @@ func TestBaitProbeGoldenRoom(t *testing.T) {
 	got := runRoomGolden(t, baitProbeSpec(t))
 	for _, want := range []string{
 		"bait:", "bait:basic_bait", "bait:corn", "bite", "catch",
-		"outcome:OUTCOME_LANDED", "rejected:REASON_TOO_SOON", "rejected:REASON_INVALID_INPUT",
+		"outcome:OUTCOME_LANDED", "outcome:OUTCOME_BAIT_STOLEN", "rejected:REASON_TOO_SOON", "rejected:REASON_INVALID_INPUT",
+		"plan:0", "plan:1", "plan:2", "plan:3", "plan:4", "plan:5", "plan:6", "plan:7", "plan:8",
 	} {
 		found := false
 		for _, c := range got.Coverage {

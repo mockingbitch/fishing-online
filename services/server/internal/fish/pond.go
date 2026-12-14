@@ -1008,7 +1008,15 @@ func (p *Pond) roam(f *fish, ai *gamedata.AI) {
 	if here <= 0 || roll < p.density(f.sp, nx, nz)/here {
 		f.x, f.z = nx, nz
 	} else {
-		f.heading = 2 * math.Pi * p.rng.Float64()
+		// A refused step turns the fish around. With the heading kept between
+		// turns the walk is a lifted Metropolis chain: reversing on refusal
+		// keeps density × uniform heading stationary, so a resting bait sees
+		// each species at its data density. A fresh U(0, 2π) here (the rule
+		// until 2026-12-14) sent a fish facing a lower-density region back at
+		// the border about half the time, so it crossed with 2q/(1+q) instead
+		// of q and the species owning a region came out ~10 % short near its
+		// border (docs/content/fish-ai/phase-3-fish-ai.md, P4).
+		f.heading = math.Mod(f.heading+math.Pi, 2*math.Pi)
 	}
 }
 

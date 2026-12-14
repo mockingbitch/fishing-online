@@ -5,10 +5,15 @@
 - **Phiên bản:**
   - v1 do agent `game-designer` soạn ngày 2026-12-09.
   - v2 cùng ngày, sau review đối kháng hai reviewer: 0 BLOCKER, 5 MAJOR, 9 MINOR, 1 NIT. Bảng sửa ở mục 9.
-- **Trạng thái:** người dùng duyệt V1 ngày 2026-12-09 (PLAN.md mục 16, dòng "Cá lóc (Phase 6)"), theo nhánh (a). Đã implement 2026-12-09, chưa commit; cá lóc chỉ có trong hồ qua fixture `snakehead-lake`.
+- **Trạng thái:** người dùng duyệt V1 ngày 2026-12-09 (PLAN.md mục 16, dòng "Cá lóc (Phase 6)"), theo nhánh (a). Đã implement 2026-12-09 (commit `dea6e2d`); cá lóc chỉ có trong hồ qua fixture `snakehead-lake`.
 - **Số liệu chưa chốt:** T12d và D5 KHÔNG ĐẠT trên fixture với cả ba phương án mục 3. Đo được:
   - T12d: ném lại mỗi 30 s nhanh hơn để yên 9–11 % lúc chạng vạng và đêm (91,0 % / 89,5 %); ban đêm ném lại mỗi 15 s là 94,9 %.
   - D5: một phao lúc chạng vạng 92,8 %, ban đêm 94,2 %.
+  - **Đo lại 2026-12-14 sau bản sửa luật P4** (cá quay ngược hướng khi bước bị từ chối, `docs/content/fish-ai/phase-3-fish-ai.md`). Ném lại càng có lợi hơn; để mồi yên chờ cá lóc đầu tiên lâu hơn (chạng vạng 205,9 → 217,0 s, đêm 417,1 → 426,0 s). Chưa rõ cơ chế: số cá lóc trong đĩa (T13c-sn) dao động khoảng ±13 % ở cả hai luật nên không giải thích được.
+    - T12d chạng vạng: mỗi 15 s 99,5 → 89,2 %, mỗi 30 s 91,0 → 84,9 %;
+    - T12d đêm: mỗi 15 s 94,9 → 89,1 %, mỗi 30 s 89,5 → 86,3 %;
+    - D5 chạng vạng: +60 s thành 93,5 % (trước đạt), +120 s 92,8 → 94,6 %; đêm −60 s 94,2 → 95,9 % (giờ đạt).
+  - Nền số của quyết định T12d đã dời; danh sách known gap trong test đã cập nhật theo.
   - Nguyên nhân khả dĩ: mỗi lần ném lại, P1 rút lại vị trí cá quanh mồi, và với loài thưa thì việc này có lợi hơn chờ cá bơi tới.
   - Số hiện tại là tạm. Chưa sinh golden `.snakehead-lake`. Chờ người dùng quyết định: đổi luật P1/B1 cho loài thưa, nới mục tiêu cho cá lóc, hoặc thêm núm mới.
 - **Ghi chú giật trượt có tên loài** chỉ hiện khi loài có `earlyMissVi/En` trong zone hiện tại. Hồ thật (ba loài) không đổi với người chơi; server vẫn gửi `missed_species_id` cho chủ phao với mọi loài.

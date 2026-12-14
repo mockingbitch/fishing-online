@@ -425,15 +425,18 @@ func measurePeriod(t *testing.T, period string, tg periodTargets) {
 	// ---- T13: the population around a bait that just sits there.
 	{
 		m := runs(300)
+		// owner is the species that holds the spot's habitat, gated on its
+		// own (-1: none).
 		spots := []struct {
 			id, name string
 			at       Point
+			owner    int
 		}{
-			{"T13a", "bay", Point{0, 24}},
-			{"T13b", "shelf", pointAt(cfg, 130, 15)},
-			{"T13c", "reed edge", pointAt(cfg, 209, 7)},
-			{"T13d", "margin", pointAt(cfg, 130, 4)},
-			{"T13e", "open water", pointAt(cfg, 130, 30)},
+			{"T13a", "bay", Point{0, 24}, -1},
+			{"T13b", "shelf", pointAt(cfg, 130, 15), carp},
+			{"T13c", "reed edge", pointAt(cfg, 209, 7), grass},
+			{"T13d", "margin", pointAt(cfg, 130, 4), -1},
+			{"T13e", "open water", pointAt(cfg, 130, 30), -1},
 		}
 		for si, spot := range spots {
 			rng := seeded(uint64(400 + si))
@@ -460,14 +463,23 @@ func measurePeriod(t *testing.T, period string, tg periodTargets) {
 				tally.add(p)
 			}
 			measured := sum / float64(samples)
-			// For information, not gated: the same per species. The total
-			// can be right while the species that owns the place is short
-			// and the others are over (the acceptance rule of P4 at the
-			// border between two habitats).
+			// The same per species, logged. The total can be right while the
+			// species that owns the place is short and the others are over:
+			// that was rule P4 until 2026-12-14 (a refused step drew a new
+			// heading), which left the owner 10-13 % short at the shelf and
+			// the reed edge in this measurement. The owner is gated at
+			// +-9 %: with P4 turning the fish around it measures -7.5 to
+			// +1.9 % over the three periods (300 runs, sampling error of a
+			// few per cent), with the old rule -10.2 to -12.6 % for the reed
+			// edge's grass carp and -10.9 % for the shelf's carp by day.
 			for sp, species := range cfg.species {
 				want := speciesIntegral(cfg, spot.at, sp)
 				got := bySpecies[sp] / float64(samples)
 				t.Logf("%s %-10s   %-12s %5.2f fish, the density gives %5.2f (%+.1f %%)", spot.id, spot.name, species.ID, got, want, 100*(got/want-1))
+				if sp == spot.owner {
+					rep.gate(spot.id+"-own", spot.name+": "+species.ID+" (owner) in the disc vs its density integral", "within +-9 %", m,
+						fmt.Sprintf("%+.1f %% (%.2f vs %.2f)", 100*(got/want-1), got, want), math.Abs(got/want-1) <= 0.09)
+				}
 			}
 			t.Logf("%s %-10s integral of density %.2f; at landing %.2f; mean over minutes 1-10 %.2f", spot.id, spot.name, expected, atLanding/float64(m), measured)
 			rep.gate(spot.id, spot.name+": fish in the disc of a resting bait vs the density integral", "within +-15 %", m,

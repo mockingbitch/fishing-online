@@ -98,7 +98,7 @@ Trời âm u, khoảng 10–20 phút sau thì mưa: mặt hồ lấm tấm hạt
 | Bến, rô phi: ngày → đêm | +14 % | 0 % → +4 % |
 | Mép nông, rô phi: ngày → đêm | +42 % | −11 % → −16 % |
 
-Phần lệch còn lại khi có P7 là sai số tĩnh ở ranh vùng, đã ghi trong backlog.
+Phần lệch còn lại khi có P7 là sai số tĩnh ở ranh vùng, đã ghi trong backlog; phần lớn sai số này do P4 và đã sửa ngày 2026-12-14 (`docs/content/fish-ai/phase-3-fish-ai.md`).
 
 ### 3.3. Thời tiết (server quyết; v1 không tác động lên cá)
 
@@ -286,15 +286,13 @@ Giới hạn của D3 (review): cửa sổ 60 phút luôn chứa ít nhất mộ
   - **Chặn 1:** trong cửa sổ đó, lệch không được vượt mốc quá +8 điểm.
   - **Chặn 2:** lệch cuối cửa sổ không được cao hơn lệch trước chuyển buổi quá +8 điểm.
   - **Lý do:**
-    - Sai số tĩnh ở ranh vùng (P4) khác nhau giữa các bộ mật độ. Sau chuyển buổi, quần thể trôi chậm về sai số của bộ mới; đó không phải P7 vượt quá. Vì vậy mốc chỉ lấy "tại t=0" là không công bằng.
+    - Sai số tĩnh của quần thể so với tích phân mật độ khác nhau giữa các bộ mật độ. Sau chuyển buổi, quần thể trôi chậm về sai số của bộ mới; đó không phải P7 vượt quá. Vì vậy mốc chỉ lấy "tại t=0" là không công bằng. Trước 2026-12-14 phần lớn sai số này đến từ P4 ở ranh vùng; sau bản sửa P4 nó nhỏ hơn nhiều, nhưng luật mốc vẫn giữ.
     - Nhưng mốc có chứa giá trị cuối cửa sổ, nên chính giá trị cuối phải bị chặn riêng (chặn 2). Đột biến tắt nhánh xóa của P7 đẩy lệch cuối lên +20–22 %, và chặn 2 bắt được đột biến này.
   - Lệch xuống chỉ ghi lại, không chặn.
-  - **Khoảng hở đã biết** (2026-12-03, đo với 2 000 pond):
-    - **Case:** chép ở mép nông, lúc bình minh chuyển sang ban ngày (mật độ 1,6 → 0,1).
-    - **Số đo chặn 2:** một phao +8,7 điểm (−7,7 % → +1,1 %), vượt ngưỡng 8. Hai phao +7,9 điểm (−6,3 % → +1,5 %), sát ngưỡng.
-    - **Giải thích:** quần thể trôi về sai số tĩnh ở ranh vùng của bộ `base`. Số đo tăng đều trong cửa sổ, không có đỉnh lúc nội suy. Hiện tượng có cả khi chỉ có một phao, không riêng lúc hai phao chồng nhau.
-    - **Liên quan:** nợ "làm phẳng tương phản mật độ gần ranh vùng" trong `docs/content/backlog.md`.
-    - **Cách test xử lý:** ngưỡng 8 giữ nguyên. Hai case trên nằm trong danh sách `d4KnownGaps` có tên, được chịu tới +12 điểm và in số đo mỗi lần chạy; vượt +12 thì vẫn fail.
+  - **Khoảng hở đã biết** (2026-12-03, đo với 2 000 pond; **đã đóng 2026-12-14**):
+    - **Case:** chép ở mép nông, lúc bình minh chuyển sang ban ngày (mật độ 1,6 → 0,1). Ngày 2026-12-03, chặn 2 đo được +8,7 điểm với một phao, +7,9 với hai phao.
+    - **Đo lại 2026-12-14, cùng pond và seed:** code trước bản sửa P4 đã chỉ còn +3,8 và +1,1 điểm, tức dưới ngưỡng 8 do những thay đổi khác từ 2026-12-03. Bản sửa P4 (cá quay ngược hướng khi bước bị từ chối, `docs/content/fish-ai/phase-3-fish-ai.md`) đưa về +1,5 và −0,1, và giảm sai số tĩnh lúc xuất phát (−6,3 % → −2,3 % với một phao). Phần P4 cải thiện rõ nhất ở D4 là trắm mép sậy, không còn tụt 8–10 điểm mỗi lần chuyển buổi.
+    - Danh sách `d4KnownGaps` để rỗng; cơ chế chịu tới +12 điểm vẫn giữ cho case mới nếu có.
   - Bản Go ban đầu (v2) đo được một phao ≤ 6 điểm.
 - **D5:** T12 bắt đầu đúng lúc chuyển buổi (−60 / 0 / +60 / +120 s): ném lại không nhanh hơn để yên quá 5 %. Review đo với một phao: 100,1–107,7 % (ném lại không bao giờ nhanh hơn). Bản Go phải có, kể cả trường hợp hai phao.
 - **D6:** pond tính xác định: test ghi lại rồi phát lại **chuỗi pha** đưa vào pond (pha phụ thuộc các lần hiệu chỉnh đồng hồ), không chỉ seed và gốc.
