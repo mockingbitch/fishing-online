@@ -253,7 +253,7 @@ Thiết kế: `docs/design/phase-6-river-step0.md`.
 - Một bot chỉ phản ứng với thứ nó thấy vẫn giật trúng gần như mọi lần và chọn được loài; xem `docs/content/backlog.md`.
 - Cân bằng của mô hình fight chưa qua playtest; một chính sách đơn giản thắng mọi trận.
 - Image Docker của server chưa được build lần nào.
-- Chưa đo FPS trên GPU thật; chưa ai nghe âm thanh.
+- Chưa đo FPS trên GPU thật với driver của hãng; chưa ai nghe âm thanh. Đo 2026-12-15 bằng `apps/web-game/scripts/fps.mjs --mode=headless-gpu` trên GTX 1080 chạy driver nouveau (Mesa, không tăng được xung nhịp nên card chạy ở xung khởi động), canvas 1920×993, server giả: Low 26–30 FPS, High 22–26 FPS ở bốn cảnh (bờ, chờ phao, đêm mưa, fight). Đây là cận dưới của máy này, chưa phải số của GPU thật; mục tiêu PLAN.md 11.1 là 60 FPS desktop. Một lượt headed bị khung hình 14–130 s vì cửa sổ không hiện trên màn hình (Wayland), nên script coi khung hình trên 1 s là trang ngừng vẽ.
 - Mọi con số của Fish AI là giả định, chỉ được đo bằng mô phỏng; chưa có người thật nào chơi thử. Người đang câu nhận khoảng 8–12 dấu hiệu mỗi phút, chưa biết như vậy có quá dày không.
 - Ảnh chụp trên trình duyệt headless cho thấy gợn lăn tăn ở xa khó thấy; xoáy thì rõ.
 - Khu vực kênh (fixture):
