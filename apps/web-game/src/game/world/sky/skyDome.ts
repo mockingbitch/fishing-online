@@ -7,6 +7,7 @@ import type { Mesh } from '@babylonjs/core/Meshes/mesh';
 import type { Scene } from '@babylonjs/core/scene';
 import type { SkyMaterial } from '@babylonjs/materials/sky/skyMaterial';
 import { skyConfig } from './skyConfig';
+import { installSkyShaderFix } from './skyShaderFix';
 
 /** Layer of the meshes only the sky probe sees. No camera of the game has this bit. */
 export const PROBE_LAYER = 0x10000000;
@@ -251,8 +252,10 @@ export class SkyDome {
     probeOverlay.isVisible = false;
     this.probeMeshes = [probeSky, probeOverlay];
 
-    Promise.all([import('@babylonjs/materials/sky/skyMaterial'), import('@babylonjs/core/Materials/shaderMaterial')]).then(
-      ([{ SkyMaterial }, { ShaderMaterial }]) => {
+    Promise.all([import('@babylonjs/materials/sky/skyMaterial'), import('@babylonjs/core/Materials/shaderMaterial'), import('@babylonjs/materials/sky/sky.fragment')]).then(
+      ([{ SkyMaterial }, { ShaderMaterial }, { skyPixelShader }]) => {
+        // Before any SkyMaterial compiles: otherwise the probe's cloudy sky is NaN (black) on GPUs whose pow(negative) is NaN.
+        installSkyShaderFix(skyPixelShader);
         if (this.disposed) return;
         this.displayOverlay = overlayMaterial(ShaderMaterial, 'sky-overlay', scene, false);
         overlay.material = this.displayOverlay;
