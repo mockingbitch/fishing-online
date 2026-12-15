@@ -54,6 +54,26 @@ describe('SkyClock', () => {
     expect(sky.weather.rain).toBe(1);
   });
 
+  it('never runs back when the drawing clock steps back, and follows again once it catches up', () => {
+    const world = new WorldState();
+    const sky = new SkyClock(NOON);
+    // A 120 s day at 30 Hz; tick 2600 is 0.7 of the day, on the dusk/night boundary of a short day.
+    world.reset({ refTick: 0n, dayPhaseTicks: 0, dayTicks: 3600 }, CLEAR_WEATHER);
+    sky.update(world, 2520, NOON);
+    const before = sky.dayFrac;
+    // A snapped clock offset: 14 ticks (0.47 s) back, as seen on a loaded server.
+    sky.update(world, 2506, NOON);
+    expect(sky.dayFrac).toBe(before);
+    sky.update(world, 2515, NOON);
+    expect(sky.dayFrac).toBe(before);
+    sky.update(world, 2530, NOON);
+    expect(sky.dayFrac).toBeCloseTo(2530 / 3600);
+    // A new room starts again from its own ticks, which may be smaller.
+    world.reset({ refTick: 5n, dayPhaseTicks: 0, dayTicks: 3600 }, CLEAR_WEATHER);
+    sky.update(world, 10, NOON);
+    expect(sky.dayFrac).toBeCloseTo(5 / 3600);
+  });
+
   it('keeps the last tick while not joined, so the sky does not jump back to noon', () => {
     const world = new WorldState();
     const sky = new SkyClock(NOON);

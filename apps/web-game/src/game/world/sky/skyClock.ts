@@ -33,7 +33,10 @@ export class SkyClock {
       // The old room's tick means nothing against the new clock.
       this.tick = Number.NaN;
     }
-    if (Number.isFinite(tickNow)) this.tick = tickNow;
+    // Within one room the server's tick only grows, but the drawing clock may step back a little
+    // (a late snapshot nudges or snaps its offset, a loaded server most of all). The sky holds
+    // until the clock catches up, so a period boundary does not flip back and forth.
+    if (Number.isFinite(tickNow) && !(tickNow < this.tick)) this.tick = tickNow;
     if (!Number.isFinite(this.tick)) {
       // Before any clock at all (first start, older server) noon is right; otherwise hold what is drawn.
       if (!world.clock.hasClock && world.resets === 0) this.dayFrac = noonFrac;
