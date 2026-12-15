@@ -1015,6 +1015,28 @@ async function firstPersonCase(browser, url, screenshotPath, failures) {
 
 
 /**
+ * Presses to cast again after a cast has ended. A press inside the client's cast cooldown does
+ * nothing on purpose (fishingConfig.input.castCooldownMarginSeconds: the last press of a strike or
+ * of reeling must not throw the next cast); at a very low frame rate the client starts that
+ * cooldown a frame late, so a press the script times after the result can still fall inside it.
+ * Like a player, it presses again (up to three times) when no CastRequest left.
+ */
+async function pressToCastAgain(page, game, holdMs) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const before = (await game()).fishing.sent.cast;
+    await page.mouse.down();
+    await sleep(holdMs);
+    await page.mouse.up();
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline) {
+      const g = await game();
+      if (g.fishing.sent.cast > before || g.fishing.status !== 'idle') return;
+      await sleep(200);
+    }
+  }
+}
+
+/**
  * Phase 6, --bottom: bottom fishing against the real server (docs/design/phase-6-bottom-fishing.md).
  * The player reacts only to what is drawn: the rod tip. Casts again after a cast that ends without a
  * strike or after a missed strike, until a fight or 300 s; without a fight it says what was not
@@ -1107,9 +1129,7 @@ async function bottomCase(browser, url, screenshotPath, failures) {
         ended.push(g.fishing.result?.outcome ?? null);
         await sleep(1500);
         const before = g.fishing.sent.cast;
-        await page.mouse.down();
-        await sleep(800);
-        await page.mouse.up();
+        await pressToCastAgain(page, game, 800);
         const again = await until('the next bottom cast to reach WAITING', (x) => x.fishing.phase === 2 || (x.fishing.status === 'idle' && x.fishing.sent.cast > before && x.fishing.noticeKind), 20000);
         if (!again || again.fishing.phase !== 2) break;
         continue;
@@ -1351,9 +1371,7 @@ async function zoneCase(browser, url, zoneId, screenshotPath, failures) {
           ended.push(x.fishing.result?.outcome ?? null);
           await sleep(1500);
           const before = x.fishing.sent.cast;
-          await page.mouse.down();
-          await sleep(600);
-          await page.mouse.up();
+          await pressToCastAgain(page, game, 600);
           const again = await until(`the next ${method} cast to reach WAITING`, (y) => y.fishing.phase === 2 || (y.fishing.sent.cast > before && y.fishing.noticeKind !== null), 20000);
           if (!again || again.fishing.phase !== 2) break;
           continue;

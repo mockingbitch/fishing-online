@@ -263,6 +263,7 @@ Trên máy phát triển, Chrome headless SwiftShader, server và Vite ở 18097
 - `snakehead-lake,snakehead-d,long-day-clear`:
   - sổ cá 4 ô;
   - `fishing-real.mjs --walk=-57.1,27.05 --yaw=1.047` đi tới mép sậy tây nam; 6 lượt có một cá lóc lên bờ;
+  - từ commit 259fd87 (lực ném theo thời gian giữ thật), giữ mặc định 800 ms ném xa 21–22 m, ra khỏi mép sậy, nên phải thêm `--hold=450` (phao rơi 12–15 m); lần chạy 2026-12-15 với `--yaw=1.0 --hold=450` trên `snakehead-lake,snakehead-d`: 10 lượt, hai cá lóc lên bờ, một `MISS_EARLY` có ghi chú cá lóc;
   - bộ ghi lượt câu ghi được một lượt `RETRIEVED`.
 - Lệnh ở bước 2–6, chạy đúng như ghi (`pt_data`, `make server` với `DATABASE_URL="$PT_DB"`, Vite qua `npx`):
   - server nạp đúng thư mục;
