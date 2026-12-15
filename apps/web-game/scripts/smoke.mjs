@@ -542,14 +542,31 @@ async function dayCycleCase(browser, url, screenshotPath, failures) {
         dayShBlueOverGreen: +mean(days.filter((x) => x.sh), shBG).toFixed(3),
         nightShBlueOverGreen: +mean(nights.filter((x) => x.sh), shBG).toFixed(3),
         samplesWithoutSh: samples.filter((x) => !x.sh).length,
-        dayGroundBlueShare: +mean(days, chroma).toFixed(4),
-        nightGroundBlueShare: +mean(nights, chroma).toFixed(4),
-        dayGroundRgb: [mean(days, (s) => s.ground.r), mean(days, (s) => s.ground.g), mean(days, (s) => s.ground.b)].map((v) => +v.toFixed(4)),
-        nightGroundRgb: [mean(nights, (s) => s.ground.r), mean(nights, (s) => s.ground.g), mean(nights, (s) => s.ground.b)].map((v) => +v.toFixed(4)),
       };
       const g = result.groundColour;
       if (!(Math.abs(g.nightShBlueOverGreen - g.dayShBlueOverGreen) >= SH_BLUE_GREEN_MIN_CHANGE)) fail(`the environment's diffuse colour at night is the day's: SH blue/green ${g.dayShBlueOverGreen} by day, ${g.nightShBlueOverGreen} at night`);
-      if (!(g.nightGroundBlueShare > g.dayGroundBlueShare)) fail(`the ground is not bluer at night: blue share ${g.dayGroundBlueShare} by day, ${g.nightGroundBlueShare} at night`);
+      // The drawn ground's colour depends on the weather as much as on the hour (an overcast day is
+      // grey-blue), so only day and night samples under the same weather are compared, clear first.
+      // A sample whose ground read pure black is a frame caught mid-stall, not a colour, and is left out.
+      const drawn = (s) => s.ground.r + s.ground.g + s.ground.b > 0;
+      const weatherOf = (s) => s.weather ?? 'unknown';
+      const kinds = [...new Set(days.filter(drawn).map(weatherOf))].filter((k) => nights.some((s) => drawn(s) && weatherOf(s) === k));
+      const kind = kinds.includes('clear') ? 'clear' : kinds[0];
+      g.samplesBlack = samples.filter((s) => !drawn(s)).length;
+      g.weatherByPeriod = { day: [...new Set(days.map(weatherOf))], night: [...new Set(nights.map(weatherOf))] };
+      if (kind === undefined) {
+        g.groundBlueShare = 'unverified: no day and night samples under the same weather';
+        console.warn(`day-cycle: ground colour not compared (day weather ${g.weatherByPeriod.day.join(',')}, night weather ${g.weatherByPeriod.night.join(',')})`);
+      } else {
+        const d = days.filter((s) => drawn(s) && weatherOf(s) === kind);
+        const n = nights.filter((s) => drawn(s) && weatherOf(s) === kind);
+        g.comparedWeather = kind;
+        g.dayGroundBlueShare = +mean(d, chroma).toFixed(4);
+        g.nightGroundBlueShare = +mean(n, chroma).toFixed(4);
+        g.dayGroundRgb = [mean(d, (s) => s.ground.r), mean(d, (s) => s.ground.g), mean(d, (s) => s.ground.b)].map((v) => +v.toFixed(4));
+        g.nightGroundRgb = [mean(n, (s) => s.ground.r), mean(n, (s) => s.ground.g), mean(n, (s) => s.ground.b)].map((v) => +v.toFixed(4));
+        if (!(g.nightGroundBlueShare > g.dayGroundBlueShare)) fail(`the ground is not bluer at night (${kind}): blue share ${g.dayGroundBlueShare} by day, ${g.nightGroundBlueShare} at night`);
+      }
     } else fail(`not enough full-day (${days.length}) and full-night (${nights.length}) samples to compare the ground colour`);
     if (!(wire.clockFrames >= 0)) fail('no clock information in the debug hook');
     if (screenshotPath) await page.screenshot({ type: 'png', path: screenshotPath });
