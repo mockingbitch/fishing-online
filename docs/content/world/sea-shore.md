@@ -330,7 +330,7 @@ Dữ liệu chỉ ở fixture `sea-rocks.patch.json` cho tới khi qua playtest,
   - nhánh đục: biển ven đá đục cát, giữ như hồ;
   - nhánh trong: vật liệu nước phải có tham số theo khu vực (+0,5 ngày, ước) và biển vẫn phải đục trong dải bọt và quanh phao, nếu không thấy được cá.
 - **"Cá vẽ ra đứng im ở bờ":** biển thừa hưởng trường hợp (a). Điểm xuất hiện ở mép đá làm nó hiếm hơn hồ, nhưng người chơi vẫn lùi được tới 10 m. Hướng sửa nào được chọn sau buổi playtest ba loài thì áp nguyên cho biển.
-- **"Cổng đọc được với vật lớn":** dải bọt là vật lớn. Giữ cách đếm hiện tại hay thêm tiêu chí theo tỉ lệ diện tích đều áp cho bọt. Phao trong bọt là vật nhỏ, đo như phao thường.
+- **"Cổng đọc được với vật lớn"** (đã chốt 2026-12-15: giữ cách đếm 20 px, PLAN.md mục 16): dải bọt là vật lớn, đếm 20 px như mọi vật. Phao trong bọt là vật nhỏ, đo như phao thường.
 
 ## 7. Chi phí (ngày người, ước, `assumed`)
 

@@ -6,7 +6,8 @@
 //        [--dayfracs=0.05,0.12] [--weathers=clear,overcast,rain:0.4]   these times and weathers instead of the calibration set
 //        [--seed=N]   held-out set drawn from seed N (8 times of day, 2 weathers; see heldOutSet below)
 //        [--tip-hold=0.05]   tipbite: hold the drawn rod tip this many metres down (a bite of the fake server's demo
-//                            timing, its deep part at -tip-hold) instead of the demo bite's -0.14 m
+//                            timing, its deep part at -tip-hold); default: the shallowest bottom take in game-data
+//                            (bottomBite.takeDepthM or pullDepthM; the tilapia's 0.05 m), the hardest bite to see
 //
 // Objects plunge and surface (Phase 6, R1 of the snakehead, docs/content/species/snakehead.md v2
 // section 8; not in the default set, gated like the other objects): the fake server plays a plunge
@@ -83,7 +84,9 @@ const PIXELS_MIN = 20;
 /** p95 of |dL*| in the ROI: the v2.3 gate, now reported only. */
 const P95_REPORT = 3;
 /** Object/view pairs gated at every time and weather; the fish's shadow is gated except in the dark (shadowExempt). */
-const GATED = new Set(['float/inset', 'bite/inset', 'bite/main', 'dimples/main', 'bubbles/main', 'swirl/main', 'plunge/main', 'plunge/inset', 'surface/main', 'surface/inset']);
+// tipbite/main and tipbite/first: the bottom fishing bite in the "waiting on the bottom" framing and in first
+// person, gated since 2026-12-15 (PLAN.md 16, row "Câu đáy"; M4 of docs/content/techniques/bottom-fishing.md).
+const GATED = new Set(['tipbite/main', 'tipbite/first', 'float/inset', 'bite/inset', 'bite/main', 'dimples/main', 'bubbles/main', 'swirl/main', 'plunge/main', 'plunge/inset', 'surface/main', 'surface/inset']);
 /** Gated rows with fewer changed pixels than this are flagged near the floor (run-to-run spread, review 2026-12-08). */
 const NEAR_FLOOR = 40;
 /** noiseC above this share of C makes a row UNVERIFIED (design phase-6-readability.md section 2.8). */
@@ -215,9 +218,12 @@ const weathersWanted = (heldOut ? heldOut.weathers : option('weathers', 'clear,o
 const base = option('base', 'http://localhost:5173/');
 const qualities = option('quality', 'low,high').split(',');
 const objectsWanted = new Set(option('objects', 'float,bite,dimples,bubbles,swirl,shadow').split(','));
-/** --tip-hold: the depth (m, positive) the tipbite object holds the rod tip at; null keeps the demo bite (-0.14 m). */
-const tipHoldM = option('tip-hold', '') === '' ? null : Number(option('tip-hold', ''));
-if (tipHoldM !== null && !(tipHoldM > 0 && tipHoldM <= 0.3)) throw new Error(`--tip-hold must be in (0, 0.3] m, got ${option('tip-hold', '')}`);
+/** The shallowest take of any species on the bottom (a tap's takeDepthM, a pull's or dropback's pullDepthM):
+ * the bite a gated tipbite row must show. */
+const shallowestTakeM = Math.min(...speciesData.species.map((sp) => sp.bottomBite?.takeDepthM ?? sp.bottomBite?.pullDepthM).filter((d) => Number.isFinite(d)));
+/** --tip-hold: the depth (m, positive) the tipbite object holds the rod tip at. */
+const tipHoldM = option('tip-hold', '') === '' ? shallowestTakeM : Number(option('tip-hold', ''));
+if (!(tipHoldM > 0 && tipHoldM <= 0.3)) throw new Error(`--tip-hold must be in (0, 0.3] m, got ${option('tip-hold', '') || tipHoldM}`);
 const chromePath = findChrome();
 fs.mkdirSync(path.join(outDir, 'crops'), { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -632,10 +638,10 @@ try {
     }
 
     // ---- Bottom fishing (Phase 6 C'): the painted rod tip and its bite. ---------------------------
-    // Reported only (not in GATED). tip/inset: the painted tip in the rod-tip inset, same-instant pair
-    // (painted tip and its glow stick hidden). tipbite: the tip as the fake server's scripted dip holds
-    // it vs the tip at rest (earlier pass), in the inset, in the main view with the "waiting on the
-    // bottom" framing, and in first person.
+    // tip/inset: the painted tip in the rod-tip inset, same-instant pair (painted tip and its glow stick
+    // hidden), reported only. tipbite: the tip as the fake server's scripted dip holds it (at -tipHoldM)
+    // vs the tip at rest (earlier pass), in the inset (reported only), in the main view with the
+    // "waiting on the bottom" framing and in first person (both gated).
     if (objectsWanted.has('tip') || objectsWanted.has('tipbite')) {
       await setSky(conditions.find((c) => c.id === refId));
       const TIP_MESHES = ['fishing-painted-tip', 'fishing-tip-glow'];
@@ -718,30 +724,28 @@ try {
         }
       }
       if (objectsWanted.has('tipbite')) {
-        if (tipHoldM !== null) {
-          // The demo bite's timing (strike window 1.8-4.2 s, held in its middle), its deep part at -tipHoldM.
-          const d = -tipHoldM;
-          await page.evaluate(
-            (bt) => window.__ufjDebug.fake.setBite(bt),
-            {
-              leadTicks: 3,
-              keys: [
-                { t: 0, dy: 0, dx: 0, tilt: 0 },
-                { t: 1.8, dy: 0, dx: 0, tilt: 0 },
-                { t: 2.2, dy: d, dx: 0, tilt: 0 },
-                { t: 4.2, dy: d, dx: 0, tilt: 0 },
-                { t: 4.5, dy: 0, dx: 0, tilt: 0 },
-                { t: 4.8, dy: 0, dx: 0, tilt: 0 },
-              ],
-              windowStartS: 1.8,
-              windowEndS: 4.2,
-              endS: 4.8,
-            },
-          );
-        }
+        // The demo bite's timing (strike window 1.8-4.2 s, held in its middle), its deep part at -tipHoldM.
+        const d = -tipHoldM;
+        await page.evaluate(
+          (bt) => window.__ufjDebug.fake.setBite(bt),
+          {
+            leadTicks: 3,
+            keys: [
+              { t: 0, dy: 0, dx: 0, tilt: 0 },
+              { t: 1.8, dy: 0, dx: 0, tilt: 0 },
+              { t: 2.2, dy: d, dx: 0, tilt: 0 },
+              { t: 4.2, dy: d, dx: 0, tilt: 0 },
+              { t: 4.5, dy: 0, dx: 0, tilt: 0 },
+              { t: 4.8, dy: 0, dx: 0, tilt: 0 },
+            ],
+            windowStartS: 1.8,
+            windowEndS: 4.2,
+            endS: 4.8,
+          },
+        );
         await page.evaluate(() => window.__ufjDebug.fake.holdAt('biting'));
         await page.waitForFunction(() => window.__ufjDebug.game().fishing.phase === 3, { timeout: 60000, polling: 50 });
-        await page.waitForFunction((th) => window.__ufjDebug.game().fishing.bottom.tipDy < th, { timeout: 30000, polling: 20 }, -Math.min(0.035, (tipHoldM ?? 0.14) * 0.7));
+        await page.waitForFunction((th) => window.__ufjDebug.game().fishing.bottom.tipDy < th, { timeout: 30000, polling: 20 }, -Math.min(0.035, tipHoldM * 0.7));
         await sleep(1500);
         const held = await page.evaluate(() => window.__ufjDebug.game().fishing.bottom.tipDy);
         console.log(`[${quality}] tipbite: tip held at ${held.toFixed(3)} m`);
@@ -771,7 +775,7 @@ try {
       await setView('third');
       await page.keyboard.press('KeyR');
       await page.waitForFunction(() => window.__ufjDebug.game().fishing.phase === 0, { timeout: 30000, polling: 100 });
-      if (tipHoldM !== null) await page.evaluate(() => window.__ufjDebug.fake.resetScript());
+      if (objectsWanted.has('tipbite')) await page.evaluate(() => window.__ufjDebug.fake.resetScript());
       await sleep(3000);
       for (let i = 0; i < 3 && (await selected()) !== 'float'; i++) {
         await page.keyboard.press('KeyB');

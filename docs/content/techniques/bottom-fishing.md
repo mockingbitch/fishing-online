@@ -195,7 +195,7 @@ Lẫn với âm nền (giọt mưa 1,8–5,3 kHz 26/s, dế 4,2–4,6 kHz, chim 
 
 **Góc nhìn thứ nhất:** khi gác cần, pitch trượt về −0,05. Ngọn nằm ở 10–16° trên chân trời, trong phần ba trên của khung. Ở khoảng 287 px/m, cú gõ khoảng 4 px, cú ngậm khoảng 14 px.
 
-**Cổng "cắn ở cảnh chính" (PLAN 16):**
+**Cổng "cắn ở cảnh chính" (PLAN 16):** đã đóng ngày 2026-12-15 (người dùng chốt, PLAN.md mục 16 dòng "Câu đáy"): M4 đạt ở mọi điều kiện với cú ngậm 5 cm, nên hai nhánh dưới đây không dùng tới. Thiết kế ban đầu:
 
 - Gate chuyển động cắn (rô phi ngậm, chép và trắm kéo), không gate cú gõ.
 - Đo ở framing "chờ đáy" và ở góc nhìn thứ nhất.
@@ -226,9 +226,7 @@ Lẫn với âm nền (giọt mưa 1,8–5,3 kHz 26/s, dế 4,2–4,6 kHz, chim 
 - **Nước đục hay trong:**
   - nước đục: không ảnh hưởng;
   - nước trong: lý do "phao thấy cá đang tới" mạnh hơn ở vùng nông.
-- **Cổng cho vật lớn:**
-  - giữ cách đếm 20 px: dùng như trên;
-  - thêm tiêu chí theo diện tích: diện tích đầu cần là đoạn ngọn 0,3 m đã sơn.
+- **Cổng cho vật lớn:** đã chốt 2026-12-15, giữ cách đếm 20 px (PLAN.md mục 16 dòng "Độ đọc được theo buổi và thời tiết"); đầu cần đo như trên.
 
 ## 4. Dữ liệu nháp (`assumed`)
 
@@ -339,7 +337,7 @@ Chọn trường riêng `tip_dy = 23` hay dùng lại `float_dy`, để `game-ar
    - "tín hiệu phao riêng" thành "tín hiệu riêng cho mỗi kỹ thuật khu vực có".
 4. Loader bỏ luật "mỗi zone đúng một method".
 5. Test vector tín hiệu đáy chỉ viết bằng Go.
-6. Gate "cắn ở cảnh chính" của câu đáy, nếu framing không đạt.
+6. Gate "cắn ở cảnh chính" của câu đáy, nếu framing không đạt (không cần: đóng 2026-12-15, framing đạt).
 7. Hạ âm nền khi chuông kêu.
 
 C+ thêm một mục: sửa B1 trong `docs/content/fish-ai/phase-3-fish-ai.md`.
@@ -369,7 +367,7 @@ C+ thêm một mục: sửa B1 trong `docs/content/fish-ai/phase-3-fish-ai.md`.
 | M3b | Quỹ phản xạ theo chuông (`bell.test.mjs`): từ tick nghe được tiếng gọi giật ("keng" đầu tiên ở rô phi và chép; tiếng đầu tiên sau khoảng im ≥ 0,3 s sau "cạch" ở trắm) tới `windowEnd + strikeGraceS` | ≥ 0,4 s mỗi loài (`assumed`), đo theo giờ server. Đo 2026-12-09 trên 500 cú mỗi loài: rô phi nhỏ nhất 0,588 s (trung bình 0,607), chép 2,132 s (2,160), trắm 1,840 s (1,864). Người chơi thực có ít hơn: trừ 1 tick vẽ trễ (chuông và ngọn đi sau trạng thái mới nhất một tick) và RTT giả định 150 ms (`assumed`, chưa đo) thì còn rô phi 0,405 s, chép 1,949 s, trắm 1,656 s; con số sau trừ chỉ báo cáo, không làm cổng |
 | M4 | `contrast-shots.mjs`: `tip` ở inset; `tipbite` ở inset, framing chờ đáy, góc nhìn thứ nhất; 24 điều kiện × Low/High | ≥ 20 px \|ΔL\*\| ≥ 3 sau khi trừ nhiễu; dưới 40 px gắn cờ |
 
-**M4 đo 2026-12-15 với cú ngậm thật của rô phi** (`--objects=tipbite --tip-hold=0.05`, tức ngọn cần giữ ở −0,05 m như `tilapia.bottomBite.takeDepthM`, thay cho −0,14 m của bite demo; SwiftShader, 720p, server giả). Low, đủ 24 điều kiện: framing chờ đáy (`tipbite/main`) 419–612 px, thấp nhất ở rạng đông mưa; góc nhìn thứ nhất (`tipbite/first`) từ 682 px trở lên; nhiễu 0 px ở mọi dòng. Mọi dòng trên sàn 20 px ít nhất 20 lần. Ảnh cặp cho thấy ngọn cần hạ và dây đổi góc, mặt nước giữa hai ảnh không đổi. High, đủ 24 điều kiện (chạy thành năm phần vì máy khởi động lại giữa chừng): framing chờ đáy 396–653 px, thấp nhất ở rạng đông mưa; góc nhìn thứ nhất 713–1130 px; nhiễu nhiều nhất 13 px (`tipbite/main` ngày quang, còn 630 px sau khi trừ). Hai con số khác đại lượng: "khoảng 9 px" ở mục 3.4 là quãng ngọn cần dịch, còn cổng đếm số pixel đổi; khi cần cong, cả thân cần và dây dịch theo nên hàng trăm pixel đổi. Vì vậy đạt sàn ở đây chưa chứng minh người chơi nhận ra cú ngậm 5 cm trong cửa sổ 0,7 s; việc đó vẫn do P1, P3 của playtest. Lúc đo, `tipbite` chưa nằm trong tập được gate của script (`GATED`), nên script ghi "not gated"; con số trên đọc từ cột n3 của log.
+**M4 đo 2026-12-15 với cú ngậm thật của rô phi** (`--objects=tipbite --tip-hold=0.05`, tức ngọn cần giữ ở −0,05 m như `tilapia.bottomBite.takeDepthM`, thay cho −0,14 m của bite demo; SwiftShader, 720p, server giả). Low, đủ 24 điều kiện: framing chờ đáy (`tipbite/main`) 419–612 px, thấp nhất ở rạng đông mưa; góc nhìn thứ nhất (`tipbite/first`) từ 682 px trở lên; nhiễu 0 px ở mọi dòng. Mọi dòng trên sàn 20 px ít nhất 20 lần. Ảnh cặp cho thấy ngọn cần hạ và dây đổi góc, mặt nước giữa hai ảnh không đổi. High, đủ 24 điều kiện (chạy thành năm phần vì máy khởi động lại giữa chừng): framing chờ đáy 396–653 px, thấp nhất ở rạng đông mưa; góc nhìn thứ nhất 713–1130 px; nhiễu nhiều nhất 13 px (`tipbite/main` ngày quang, còn 630 px sau khi trừ). Hai con số khác đại lượng: "khoảng 9 px" ở mục 3.4 là quãng ngọn cần dịch, còn cổng đếm số pixel đổi; khi cần cong, cả thân cần và dây dịch theo nên hàng trăm pixel đổi. Vì vậy đạt sàn ở đây chưa chứng minh người chơi nhận ra cú ngậm 5 cm trong cửa sổ 0,7 s; việc đó vẫn do P1, P3 của playtest. Lúc đo, `tipbite` chưa nằm trong tập được gate của script (`GATED`), nên script ghi "not gated"; con số trên đọc từ cột n3 của log. Từ 2026-12-15 `tipbite/main` và `tipbite/first` được gate, và không có `--tip-hold` thì script giữ ngọn cần ở cú ngậm nông nhất trong `species.json` (`takeDepthM` hoặc `pullDepthM`, hiện là 0,05 m của rô phi).
 
 C+ thêm: các bài đo chờ, tỉ lệ loài, chép mỗi giờ có cột theo buổi, chạy lại D3 và `TestJourneyMeasure`. Mục tiêu mẫu:
 

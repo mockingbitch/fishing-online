@@ -234,7 +234,7 @@ Các file khác:
 
 **Học cách chờ:** tính thô khoảng 2,5 lần gặp mỗi ngày game 40 phút, tức gặp đủ 6 lần cần khoảng 100 phút ở mép sậy. Ghi chú khi giật trượt giúp rút ngắn. Đây là rủi ro thật; đo bằng P-L2.
 
-**Câu đáy:** Fish AI không đổi, chuông giữ luật chung. Còn phụ thuộc cổng "cắn ở cảnh chính" của C′.
+**Câu đáy:** Fish AI không đổi, chuông giữ luật chung. Cổng "cắn ở cảnh chính" của C′ đóng 2026-12-15 (PLAN.md mục 16 dòng "Câu đáy"); cú `pull` của cá lóc (ghì 0,12 m) sâu hơn cú ngậm 0,05 m của rô phi đã dùng để đo, nhưng nhanh hơn (0,3 s) và chưa đo riêng.
 
 **Golden trace:**
 
@@ -277,7 +277,7 @@ Không cần asset, vì game chưa vẽ cá.
 - **Phụ thuộc chưa kiểm chứng: chốt nhánh (a).** `snakehead` chỉ vào `zones.json` thật sau khi buổi playtest ba loài có kết quả; trước đó chỉ dùng qua fixture.
 - **Quyết định mở 16.1:**
   - nước đục hợp với phục kích;
-  - V1 không có vật mới cho cổng vật lớn;
+  - V1 không có vật mới cho cổng vật lớn (cổng giữ 20 px từ 2026-12-15);
   - nếu làm C+, `bottomEligibility` của cá lóc khoảng 0,3.
 - **Chân thực:** cá lóc ăn mồi cơ bản là kém chân thực. Mồi sống hay mồi giả để ở backlog "Mồi theo loài".
 

@@ -408,7 +408,7 @@ Cách đọc các con số:
 - **Cá lóc và fixture:** fixture vá theo id khu vực, nên thêm sông không ảnh hưởng. Phải kiểm loader fixture khi có hai khu vực.
 - **Thời tiết:** salt theo `zone.ID`, nên sông và hồ có thể mưa khác nhau. Có thể thêm `weatherZone` để dùng chung; người dùng chọn.
 - **Cổng đọc được:** thêm phao trôi ở inset, vệt V, vệt bọt đường ranh.
-  - Câu hỏi mở 16.1 về vật lớn ảnh hưởng tới vệt bọt.
+  - Vệt bọt là vật lớn, đếm 20 px như mọi vật (chốt 2026-12-15, PLAN.md mục 16 dòng "Độ đọc được theo buổi và thời tiết").
   - Nếu hỏng lúc tối: vẽ dày hơn hoặc miễn gate lúc tối.
 - **Độ trong của nước:** sông đục phù sa ở cả hai nhánh của câu hỏi 16.1. Nếu hồ chọn nước trong thì vật liệu nước cần tham số theo zone (+0,5 ngày).
 - **Rủi ro làm nội dung khác vô dụng:** phao trôi áp đảo chì (chặn bằng R3); sông nhanh tới Cúp hơn hồ (chặn bằng R8).
