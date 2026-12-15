@@ -111,6 +111,8 @@ export class AnglerRig {
   private readonly emissives: { material: PBRMaterial; base: Color3 }[] = [];
   private readonly hand: Point3 = { x: 0, y: 0, z: 0 };
   readonly tip: Point3 = { x: 0, y: 0, z: 0 };
+  /** Where the tip would be without the bend (the first-person fight framing fits the picture to it). */
+  readonly tipStraight: Point3 = { x: 0, y: 0, z: 0 };
   readonly lineEnd: Point3 = { x: 0, y: 0, z: 0 };
   /** Bottom fishing, rod on its rests: the rear rest's fork (where the rod lies) and the tip without its deflection. */
   readonly restHand: Point3 = { x: 0, y: 0, z: 0 };
@@ -441,6 +443,9 @@ export class AnglerRig {
     this.floatTilt = 0;
     // Unbent tip first: the cast arc and the idle drop hang from it.
     fillRodPath(this.rodPath, this.tip, hand, yaw, elevation, 0, hand, rodCfg);
+    this.tipStraight.x = this.tip.x;
+    this.tipStraight.y = this.tip.y;
+    this.tipStraight.z = this.tip.z;
     if (fighting) {
       end.x = frame.fishX;
       end.y = waterLevel;

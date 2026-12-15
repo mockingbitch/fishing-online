@@ -42,5 +42,26 @@ export const cameraConfig = {
     enterWheelDelta: 60,
     /** Line-break tremble in first person: radians of look direction per unit of strain above the fight camera's threshold. */
     shakeRad: 0.03,
+    /**
+     * Fight in first person (FIGHTING): the look tilts, and the field of view widens when needed, so
+     * the raised rod with its tip and the water where the line goes in are both in the picture (PLAN.md
+     * 2.3: the bend must be readable). The frame is fitted to the unbent tip, so a bend shows as the tip
+     * dipping inside a still frame. All values assumed, set by eye on the smoke screenshot, not playtested.
+     */
+    fight: {
+      /** Sky above the unbent rod tip, radians. */
+      topMarginRad: 0.05,
+      /**
+       * Share of the picture's height kept below the point where the line enters the water, so that
+       * point stays above the tension bar and the hints (about the lowest fifth of the canvas).
+       */
+      bottomShare: 0.25,
+      /** Widest vertical field of view in a fight, radians (the normal one is fovRadians). */
+      maxFovRad: 1.15,
+      /** How fast the fight pitch and field of view follow the rod and the fish, 1/seconds. */
+      followRate: 2.5,
+      /** How far a vertical drag may tilt the fight framing up or down, radians. */
+      dragPitchLimitRad: 0.6,
+    },
   },
 } as const;

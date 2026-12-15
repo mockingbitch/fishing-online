@@ -1,6 +1,8 @@
 // Headless browser smoke check for the dev server. Usage:
 //   npm run dev            (in another terminal)
 //   npm run smoke -- [url] [screenshot.png]
+// Exit code: 0 OK, 1 a check failed, 2 (--bottom, --zone) nothing failed but the fight it is
+// there to check did not happen within its time limit.
 // Checks: one canvas, one live engine and one live WebGL context under React
 // StrictMode, the scene is actually drawn, FPS is written, no console errors.
 // Phase 1: the character is drawn, the quality presets switch and persist, a
@@ -26,7 +28,8 @@
 // the ground's diffuse colour at night not the day's.
 // --first-person (only that case, on a `?fake` page): V switches to first person, the own body is
 // left out while the rod is drawn, a click casts along the view, a fight turns the view to the fish
-// and keeps first person, the wheel leaves and re-enters it, V returns to third person.
+// and keeps first person with the rod tip in view and the line's entry into the water above the
+// tension gauge, the wheel leaves and re-enters it, V returns to third person.
 // --bottom (only that case, after logging in, against the real Phase 6 server): B selects bottom
 // fishing (HUD button follows), the cast goes out as bottom, the rod rests with the rod tip inset
 // and the "waiting on the bottom" framing, the tip moves and the bell rings on a bite, a strike on the
@@ -942,10 +945,40 @@ async function firstPersonCase(browser, url, screenshotPath, failures) {
     await frames(3);
     const fight = await game();
     const fishBearing = Math.atan2(fight.fishing.fight.fishX - fight.fishing.player.x, fight.fishing.fight.fishZ - fight.fishing.player.z);
-    result.fight = { mode: fight.camera.mode, cameraYaw: fight.cameraYaw, fishBearing, offRad: angle(fight.cameraYaw, fishBearing), strain: fight.fishing.fight.strain, rodDrawn: fight.camera.rodDrawn, bodyDrawn: fight.camera.bodyDrawn };
+    // Where the line enters the water, on the canvas, against the top of the tension gauge.
+    const entry = fight.fishing.drawn.lineEnd;
+    const onCanvas = await page.evaluate(
+      (p) => {
+        const at = window.__ufjDebug.project(p.x, p.y, p.z);
+        const canvas = document.querySelector('canvas')?.getBoundingClientRect();
+        const gauge = document.querySelector('[data-testid="tension-gauge"]')?.getBoundingClientRect();
+        return { x: at.x, y: at.y, width: canvas?.width ?? 0, height: canvas?.height ?? 0, gaugeTop: gauge ? gauge.top - (canvas?.top ?? 0) : null };
+      },
+      entry,
+    );
+    result.fight = {
+      mode: fight.camera.mode,
+      cameraYaw: fight.cameraYaw,
+      fishBearing,
+      offRad: angle(fight.cameraYaw, fishBearing),
+      strain: fight.fishing.fight.strain,
+      rodDrawn: fight.camera.rodDrawn,
+      bodyDrawn: fight.camera.bodyDrawn,
+      rodTipInView: fight.camera.rodTipInView,
+      rodGripInView: fight.camera.rodGripInView,
+      shownPitch: fight.camera.shownPitch,
+      fov: fight.camera.fov,
+      bend: fight.fishing.drawn.bend,
+      lineEntryOnCanvas: onCanvas,
+    };
     if (fight.camera.mode !== 'first') fail('the fight left first person');
     if (!(result.fight.offRad < 0.15)) fail(`the first-person fight view is ${result.fight.offRad} rad off the fish`);
     if (fight.camera.bodyDrawn !== 0) fail('the own body is drawn in the first-person fight');
+    // PLAN.md 2.3: the rod bend must be readable in the fight, first person included.
+    if (!fight.camera.rodTipInView) fail('the rod tip is out of view in the first-person fight (the bend cannot be read)');
+    // The direction of the fish: the water where the line goes in stays on the canvas, above the tension gauge.
+    const entryShown = onCanvas.x >= 0 && onCanvas.x <= onCanvas.width && onCanvas.y >= 0 && onCanvas.y <= (onCanvas.gaugeTop ?? onCanvas.height);
+    if (!entryShown) fail(`the line's entry into the water is off the canvas or under the tension gauge in the first-person fight: ${JSON.stringify(onCanvas)}`);
     await shot('fight');
     await page.keyboard.up('Space');
     await fake('holdAt', null);
@@ -984,8 +1017,8 @@ async function firstPersonCase(browser, url, screenshotPath, failures) {
 /**
  * Phase 6, --bottom: bottom fishing against the real server (docs/design/phase-6-bottom-fishing.md).
  * The player reacts only to what is drawn: the rod tip. Casts again after a cast that ends without a
- * strike or after a missed strike, until a fight or 300 s; without a fight the OK line says what was
- * not checked.
+ * strike or after a missed strike, until a fight or 300 s; without a fight it says what was not
+ * checked and exits with 2.
  */
 async function bottomCase(browser, url, screenshotPath, failures) {
   const fail = (text) => failures.push(`bottom: ${text}`);
@@ -1573,8 +1606,9 @@ if (zoneOnly) {
     process.exit(1);
   }
   const unchecked = ['float', 'bottom'].filter((m) => result?.[m]?.noFight).map((m) => `${m} (${result[m].struck ? 'every strike missed' : 'no bite seen'})`);
-  console.log(unchecked.length ? `SMOKE OK (--zone=${zoneOnly}; fight NOT checked for ${unchecked.join(', ')})` : `SMOKE OK (--zone=${zoneOnly})`);
-  process.exit(0);
+  // A fight that did not happen is not a pass: exit 2, as two-players.mjs does for what it could not check.
+  console.log(unchecked.length ? `SMOKE NOT FULLY CHECKED (--zone=${zoneOnly}; fight NOT checked for ${unchecked.join(', ')})` : `SMOKE OK (--zone=${zoneOnly})`);
+  process.exit(unchecked.length ? 2 : 0);
 }
 if (bottomOnly) {
   let result = null;
@@ -1589,8 +1623,8 @@ if (bottomOnly) {
     console.error(`SMOKE FAILED\n- ${failures.join('\n- ')}`);
     process.exit(1);
   }
-  console.log(!result?.noFight ? 'SMOKE OK (--bottom)' : result.strikes?.length ? 'SMOKE OK (--bottom; fight NOT checked: every strike missed)' : 'SMOKE OK (--bottom; strike and fight NOT checked: no bite seen)');
-  process.exit(0);
+  console.log(!result?.noFight ? 'SMOKE OK (--bottom)' : result.strikes?.length ? 'SMOKE NOT FULLY CHECKED (--bottom; fight NOT checked: every strike missed)' : 'SMOKE NOT FULLY CHECKED (--bottom; strike and fight NOT checked: no bite seen)');
+  process.exit(result?.noFight ? 2 : 0);
 }
 if (dayCycle) {
   // Only the day-cycle case: the rest of the smoke runs against the normal server.

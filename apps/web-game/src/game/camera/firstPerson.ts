@@ -99,6 +99,67 @@ export function lookTarget(out: Vec3Like, eye: Vec3Like, yaw: number, pitch: num
   return out;
 }
 
+/** Settings of fightLook; cameraConfig.firstPerson.fight plus the normal field of view. */
+export interface FightLookConfig {
+  topMarginRad: number;
+  bottomShare: number;
+  maxFovRad: number;
+  baseFovRad: number;
+  minPitch: number;
+  maxPitch: number;
+}
+
+/** Pitch (positive looks down) and vertical field of view, radians. */
+export interface FightLook {
+  pitch: number;
+  fov: number;
+}
+
+/** Points closer than this ahead of the eye count as this far ahead, so a point beside the eye has a finite angle. */
+const MIN_DEPTH_M = 0.3;
+
+/** Angle of a point above the horizon as a camera looking along `yaw` sees it (vertical plane of the view). */
+function elevationSeen(eye: Vec3Like, yaw: number, point: Vec3Like): number {
+  const depth = (point.x - eye.x) * Math.sin(yaw) + (point.z - eye.z) * Math.cos(yaw);
+  return Math.atan2(point.y - eye.y, Math.max(MIN_DEPTH_M, depth));
+}
+
+/**
+ * First-person framing of a fight: the rod's unbent tip under the top edge, and the point where the line
+ * enters the water `bottomShare` of the picture above the bottom edge (clear of the tension bar), widening
+ * the field of view up to `maxFovRad` to fit both. When they cannot both fit, the entry point keeps its
+ * place unless that would push the bent tip out of the top; then the bent tip stays in and the entry
+ * point sinks lower. Angles are spread linearly over the picture, close enough for margins.
+ */
+export function fightLook(
+  out: FightLook,
+  eye: Vec3Like,
+  yaw: number,
+  tipStraight: Vec3Like,
+  tipBent: Vec3Like,
+  entry: Vec3Like,
+  config: FightLookConfig,
+): FightLook {
+  const straightTop = elevationSeen(eye, yaw, tipStraight) + config.topMarginRad;
+  const bentTop = Math.min(straightTop, elevationSeen(eye, yaw, tipBent) + config.topMarginRad);
+  const water = elevationSeen(eye, yaw, entry);
+  const above = 1 - config.bottomShare;
+  const wanted = (straightTop - water) / above;
+  const fov = Math.min(config.maxFovRad, Math.max(config.baseFovRad, wanted));
+  // Highest top edge that keeps the entry point at its share above the bottom edge.
+  const entryTop = water + above * fov;
+  // Room for both: midway between the tip's limit and the entry point's. Otherwise the entry point's
+  // limit, unless the bent tip would leave the picture.
+  const top = wanted <= fov ? (straightTop + entryTop) / 2 : Math.max(bentTop, entryTop);
+  out.fov = fov;
+  out.pitch = clamp(fov / 2 - top, config.minPitch, config.maxPitch);
+  if (!Number.isFinite(out.pitch) || !Number.isFinite(out.fov)) {
+    out.pitch = 0;
+    out.fov = config.baseFovRad;
+  }
+  return out;
+}
+
 /** Direction from the player to the fish on the ground plane, NaN when they coincide. Same convention as yaw. */
 export function bearingTo(playerX: number, playerZ: number, fishX: number, fishZ: number): number {
   const dx = fishX - playerX;

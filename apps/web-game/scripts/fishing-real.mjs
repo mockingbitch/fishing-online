@@ -15,6 +15,8 @@
 // Plan step "plunge-early": the same watcher, but it strikes the moment the float goes under the
 // plunge cue depth, to see the early-strike note of the snakehead (MISS_EARLY, missed_species_id).
 // Phase 4: logs in first (scripts/lib/account.mjs; the account is created on first use).
+// Exit code: 2 when a plan step did not show what it is there to show (no fight on "land" or
+// "bottom" casts, no plunge on "wait-surface", ...); the list is in summary.json "unchecked".
 //
 // The player it simulates only reacts to what a player can see: the float pose the
 // client renders and the fight state shown in the HUD. The one exception is the plan
@@ -587,6 +589,11 @@ try {
           // its result and the client is idle, where the same press would cast again. A player who
           // pressed that late would cast; this script would then count a cast it did not plan.
           const still = await page.evaluate(() => window.__ufjDebug.game().fishing.status);
+          if (still === 'idle' && policy === 'bottom' && cast.photoMs !== undefined) {
+            // The picture took longer than the bite: it shows the end of the cast, not the pulled tip.
+            cast.tipBiteShotAfterEnd = true;
+            cast.notes.push('tip-bite picture taken after the cast had ended: it does not show the pulled tip');
+          }
           if (still === 'idle') {
             cast.strikeTooLate = `the cast had ended before the strike (${why}); not pressed`;
             log(`no strike: ${cast.strikeTooLate}`);
@@ -993,6 +1000,24 @@ try {
   }
   log('=== checks');
   console.log(JSON.stringify(checks, null, 1));
+  // What a plan step is there to show, and whether it happened. A run where it did not is not a
+  // pass: it exits with 2 (as two-players.mjs does), so nobody reads exit 0 as "checked".
+  const fought = (cast) => /^(LANDED|LINE_BREAK|HOOK_LOST)/.test(cast.outcome ?? '');
+  const ofPolicy = (name) => summary.casts.filter((cast) => cast.policy === name);
+  const unchecked = [];
+  if (ofPolicy('land').length && !ofPolicy('land').some(fought)) unchecked.push('float fight (no "land" cast was fought)');
+  if (ofPolicy('bottom').length && !ofPolicy('bottom').some(fought)) unchecked.push('bottom fight (no "bottom" cast was fought)');
+  if (ofPolicy('bottom').some((cast) => cast.tipBiteShotAfterEnd)) unchecked.push('tip-bite picture (taken after the cast had ended)');
+  if (ofPolicy('early').length && !ofPolicy('early').some((cast) => /^MISS_EARLY/.test(cast.outcome ?? ''))) unchecked.push('early strike (no MISS_EARLY)');
+  for (const name of ['wait-surface', 'plunge-early']) {
+    if (ofPolicy(name).length && !ofPolicy(name).some((cast) => cast.plunge)) unchecked.push(`${name} (no plunge seen)`);
+  }
+  summary.unchecked = unchecked;
+  fs.writeFileSync(`${outDir}/summary.json`, JSON.stringify(summary, null, 2));
+  if (unchecked.length) {
+    log(`=== NOT checked: ${unchecked.join('; ')}`);
+    process.exitCode = 2;
+  } else log('=== every plan step showed what it is there to show');
 } finally {
   await browser.close();
 }

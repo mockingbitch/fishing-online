@@ -5,6 +5,8 @@
 //        [--conditions=day/clear,night/rain]   only these calibration conditions (day/clear is always kept)
 //        [--dayfracs=0.05,0.12] [--weathers=clear,overcast,rain:0.4]   these times and weathers instead of the calibration set
 //        [--seed=N]   held-out set drawn from seed N (8 times of day, 2 weathers; see heldOutSet below)
+//        [--tip-hold=0.05]   tipbite: hold the drawn rod tip this many metres down (a bite of the fake server's demo
+//                            timing, its deep part at -tip-hold) instead of the demo bite's -0.14 m
 //
 // Objects plunge and surface (Phase 6, R1 of the snakehead, docs/content/species/snakehead.md v2
 // section 8; not in the default set, gated like the other objects): the fake server plays a plunge
@@ -213,6 +215,9 @@ const weathersWanted = (heldOut ? heldOut.weathers : option('weathers', 'clear,o
 const base = option('base', 'http://localhost:5173/');
 const qualities = option('quality', 'low,high').split(',');
 const objectsWanted = new Set(option('objects', 'float,bite,dimples,bubbles,swirl,shadow').split(','));
+/** --tip-hold: the depth (m, positive) the tipbite object holds the rod tip at; null keeps the demo bite (-0.14 m). */
+const tipHoldM = option('tip-hold', '') === '' ? null : Number(option('tip-hold', ''));
+if (tipHoldM !== null && !(tipHoldM > 0 && tipHoldM <= 0.3)) throw new Error(`--tip-hold must be in (0, 0.3] m, got ${option('tip-hold', '')}`);
 const chromePath = findChrome();
 fs.mkdirSync(path.join(outDir, 'crops'), { recursive: true });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -713,9 +718,30 @@ try {
         }
       }
       if (objectsWanted.has('tipbite')) {
+        if (tipHoldM !== null) {
+          // The demo bite's timing (strike window 1.8-4.2 s, held in its middle), its deep part at -tipHoldM.
+          const d = -tipHoldM;
+          await page.evaluate(
+            (bt) => window.__ufjDebug.fake.setBite(bt),
+            {
+              leadTicks: 3,
+              keys: [
+                { t: 0, dy: 0, dx: 0, tilt: 0 },
+                { t: 1.8, dy: 0, dx: 0, tilt: 0 },
+                { t: 2.2, dy: d, dx: 0, tilt: 0 },
+                { t: 4.2, dy: d, dx: 0, tilt: 0 },
+                { t: 4.5, dy: 0, dx: 0, tilt: 0 },
+                { t: 4.8, dy: 0, dx: 0, tilt: 0 },
+              ],
+              windowStartS: 1.8,
+              windowEndS: 4.2,
+              endS: 4.8,
+            },
+          );
+        }
         await page.evaluate(() => window.__ufjDebug.fake.holdAt('biting'));
         await page.waitForFunction(() => window.__ufjDebug.game().fishing.phase === 3, { timeout: 60000, polling: 50 });
-        await page.waitForFunction(() => window.__ufjDebug.game().fishing.bottom.tipDy < -0.035, { timeout: 30000, polling: 20 });
+        await page.waitForFunction((th) => window.__ufjDebug.game().fishing.bottom.tipDy < th, { timeout: 30000, polling: 20 }, -Math.min(0.035, (tipHoldM ?? 0.14) * 0.7));
         await sleep(1500);
         const held = await page.evaluate(() => window.__ufjDebug.game().fishing.bottom.tipDy);
         console.log(`[${quality}] tipbite: tip held at ${held.toFixed(3)} m`);
@@ -745,6 +771,7 @@ try {
       await setView('third');
       await page.keyboard.press('KeyR');
       await page.waitForFunction(() => window.__ufjDebug.game().fishing.phase === 0, { timeout: 30000, polling: 100 });
+      if (tipHoldM !== null) await page.evaluate(() => window.__ufjDebug.fake.resetScript());
       await sleep(3000);
       for (let i = 0; i < 3 && (await selected()) !== 'float'; i++) {
         await page.keyboard.press('KeyB');

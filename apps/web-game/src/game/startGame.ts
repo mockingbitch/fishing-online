@@ -184,6 +184,10 @@ export interface GameDebug {
   cameraView(): {
     mode: ViewMode;
     pitch: number;
+    /** Vertical field of view of the main camera, radians. */
+    fov: number;
+    /** First person: the pitch shown this frame (the fight framing included), radians, positive looks down. */
+    shownPitch: number;
     nearM: number;
     layerMask: number;
     bodyMeshes: number;
@@ -545,10 +549,10 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
         const fighting = frame.status === 'fishing' && frame.phase === FishingPhase.FIGHTING;
         camera.leftDragOrbits = !fighting;
         camera.wheelZooms = !fighting;
-        if (fighting) camera.setFight(frame.fishX, frame.fishZ, frame.strain);
+        const rig = fishingScene.rig;
+        if (fighting) camera.setFight(frame.fishX, frame.fishZ, frame.strain, rig);
         else camera.clearFight();
         // The rod rests on the bottom: the camera frames it side-on until the player turns away.
-        const rig = fishingScene.rig;
         if (wantsBottomWait(frame) && rig.resting) camera.setBottomWait(view.facing, rig.restHand.x, rig.restHand.z, rig.tipAtRest.x, rig.tipAtRest.z);
         else camera.clearBottomWait();
         camera.update(frameSeconds, at.x, at.y, at.z, view.facing);
@@ -740,6 +744,8 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
           return {
             mode: camera.mode,
             pitch: camera.mode === 'first' ? camera.firstPersonPitch : camera.orbit.pitch,
+            fov: main.fov,
+            shownPitch: camera.shownFirstPersonPitch,
             nearM: main.minZ,
             layerMask: main.layerMask,
             bodyMeshes: body.length,

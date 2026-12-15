@@ -5,9 +5,25 @@ import { cameraConfig } from './cameraConfig';
 import { fishingConfig } from '../fishing/fishingConfig';
 import { angleDelta } from '../player/walkCycle';
 import { DEFAULT_CAMERA_LAYERS, OWN_BODY_LAYER } from '../layers';
-import { applyLookDrag, bearingTo, createFirstPerson, easeYaw, firstPersonEye, lookTarget, toggleView, wheelStep, type ViewMode } from './firstPerson';
+import { applyLookDrag, bearingTo, createFirstPerson, easeYaw, fightLook, firstPersonEye, lookTarget, toggleView, wheelStep, type FightLook, type FightLookConfig, type ViewMode } from './firstPerson';
 import { bottomWaitFraming, type BottomWaitFraming } from './bottomWait';
-import { applyDrag, applyZoom, boomPosition, clearBoomDistance, createOrbit, fightFraming, type FightFraming, type OrbitState } from './orbit';
+import { applyDrag, applyZoom, boomPosition, clearBoomDistance, createOrbit, fightFraming, type FightFraming, type OrbitState, type Vec3Like } from './orbit';
+
+/** The drawn rod and line in a fight, for the first-person framing. Display values only. */
+export interface FightRodView {
+  /** The tip as drawn (bent) and where it would be unbent. */
+  tip: Vec3Like;
+  tipStraight: Vec3Like;
+  /** Where the line enters the water. */
+  lineEnd: Vec3Like;
+}
+
+const FIGHT_LOOK: FightLookConfig = {
+  ...cameraConfig.firstPerson.fight,
+  baseFovRad: cameraConfig.fovRadians,
+  minPitch: cameraConfig.firstPerson.minPitch,
+  maxPitch: cameraConfig.firstPerson.maxPitch,
+};
 
 /** The part of the canvas the camera listens to. */
 export interface PointerSurface {
@@ -40,8 +56,17 @@ export interface PointerSurface {
  * main camera leaves out the own body and head by layer (they still cast shadows);
  * the rod and the hand holding it stay drawn. In a fight the view turns towards the
  * fish at the fight camera's rate, plus the player's drag offset, without pulling back,
- * and trembles near the breaking point.
+ * and trembles near the breaking point; it also tilts up (and widens when needed) so the
+ * raised rod's tip and the water where the line goes in are both in the picture.
  */
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+
+const copy = (out: Vec3Like, from: Vec3Like) => {
+  out.x = from.x;
+  out.y = from.y;
+  out.z = from.z;
+};
+
 export class ThirdPersonCamera {
   readonly camera: TargetCamera;
   readonly orbit: OrbitState = createOrbit();
@@ -71,6 +96,21 @@ export class ThirdPersonCamera {
   private fightBlend = 0;
   /** What the player added to the fight camera's direction by dragging. */
   private fightYawOffset = 0;
+  /** First-person fight framing: the player's vertical drag from it, the rod and line it fits, and where it has eased to. */
+  private fightPitchOffset = 0;
+  private fightRodKnown = false;
+  private readonly fightTip: Vec3Like = { x: 0, y: 0, z: 0 };
+  private readonly fightTipStraight: Vec3Like = { x: 0, y: 0, z: 0 };
+  private readonly fightLineEnd: Vec3Like = { x: 0, y: 0, z: 0 };
+  /** The fight framing was applied last frame; it still has an effect (easing back after the fight). */
+  private fightLookFraming = false;
+  private fightLookLive = false;
+  private fightLookShare = 0;
+  /** Pitch and field of view shown last frame in first person, before any tremble. */
+  private shownPitch: number = cameraConfig.firstPerson.initialPitch;
+  private shownFov: number = cameraConfig.fovRadians;
+  private readonly fightLookNow: FightLook = { pitch: 0, fov: cameraConfig.fovRadians };
+  private readonly fightLookGoal: FightLook = { pitch: 0, fov: cameraConfig.fovRadians };
   private readonly framing: FightFraming = { yaw: 0, shiftX: 0, shiftZ: 0, distance: 0 };
   private readonly view = createFirstPerson();
   /** "Waiting on the bottom" (bottom fishing, rod on its rests): requested this frame, handed back to the player, blend 0..1. */
@@ -123,6 +163,11 @@ export class ThirdPersonCamera {
     return this.view.pitch;
   }
 
+  /** First-person pitch shown last frame, the fight framing included, before any tremble. For diagnostics. */
+  get shownFirstPersonPitch(): number {
+    return this.shownPitch;
+  }
+
   /** V: switches between third and first person. */
   toggleView(): ViewMode {
     toggleView(this.view);
@@ -133,13 +178,21 @@ export class ThirdPersonCamera {
   /**
    * Frames a fight: call every frame while a fish is hooked, with where the line
    * enters the water and tension over breaking strength. Display values only.
+   * `rod` (the drawn tip and line end) lets first person keep the rod tip in view.
    */
-  setFight(fishX: number, fishZ: number, strain: number): void {
+  setFight(fishX: number, fishZ: number, strain: number, rod?: FightRodView): void {
     if (!Number.isFinite(fishX) || !Number.isFinite(fishZ)) return;
     this.fightActive = true;
     this.fishX = fishX;
     this.fishZ = fishZ;
     this.strain = Number.isFinite(strain) ? strain : 0;
+    const known = rod !== undefined && [rod.tip, rod.tipStraight, rod.lineEnd].every((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z));
+    this.fightRodKnown = known;
+    if (known) {
+      copy(this.fightTip, rod.tip);
+      copy(this.fightTipStraight, rod.tipStraight);
+      copy(this.fightLineEnd, rod.lineEnd);
+    }
   }
 
   /**
@@ -179,6 +232,8 @@ export class ThirdPersonCamera {
   clearFight(): void {
     this.fightActive = false;
     this.fightYawOffset = 0;
+    this.fightPitchOffset = 0;
+    this.fightRodKnown = false;
     this.strain = 0;
   }
 
@@ -216,6 +271,7 @@ export class ThirdPersonCamera {
       this.updateFirstPerson(frameSeconds, x, y, z, facing);
       return;
     }
+    this.camera.fov = cameraConfig.fovRadians;
     const blend = this.fightBlend;
     let wanted = orbit.distance;
     let pitch = orbit.pitch;
@@ -270,6 +326,40 @@ export class ThirdPersonCamera {
     firstPersonEye(position, x, y, z, Number.isFinite(facing) ? facing : orbit.yaw, this.surfaceAt);
     let yaw = orbit.yaw;
     let pitch = view.pitch;
+    let fov: number = cameraConfig.fovRadians;
+    const now = this.fightLookNow;
+    if (this.fightActive && this.fightRodKnown) {
+      // Tilt (and widen) to the raised rod and the water where the line goes in, plus the player's drag.
+      const goal = fightLook(this.fightLookGoal, position, yaw, this.fightTipStraight, this.fightTip, this.fightLineEnd, FIGHT_LOOK);
+      if (!this.fightLookFraming) {
+        // From what is shown now: the player's pitch, or where an earlier fight framing was easing back from.
+        this.fightLookFraming = true;
+        now.pitch = this.fightLookLive ? this.shownPitch : view.pitch;
+        now.fov = this.fightLookLive ? this.shownFov : cameraConfig.fovRadians;
+        this.fightLookLive = true;
+      }
+      const ease = 1 - Math.exp(-cameraConfig.firstPerson.fight.followRate * frameSeconds);
+      const pitchGoal = clamp(goal.pitch + this.fightPitchOffset, cameraConfig.firstPerson.minPitch, cameraConfig.firstPerson.maxPitch);
+      now.pitch += (pitchGoal - now.pitch) * ease;
+      now.fov += (goal.fov - now.fov) * ease;
+      pitch = now.pitch;
+      fov = now.fov;
+      this.fightLookShare = 1;
+    } else {
+      this.fightLookFraming = false;
+      if (this.fightLookLive) {
+        // After the fight: back to the player's own pitch and the normal field of view at the fight blend's rate.
+        this.fightLookShare *= Math.exp(-fight.blendRate * frameSeconds);
+        if (this.fightLookShare < 1e-3) this.fightLookLive = false;
+        else {
+          pitch += (now.pitch - pitch) * this.fightLookShare;
+          fov += (now.fov - fov) * this.fightLookShare;
+        }
+      }
+    }
+    this.shownPitch = pitch;
+    this.shownFov = fov;
+    this.camera.fov = fov;
     // The line is about to break: the view trembles, more the closer it gets.
     const shake = this.fightActive ? Math.min(1, Math.max(0, this.strain - fight.shakeFromStrain)) * cameraConfig.firstPerson.shakeRad : 0;
     if (shake > 0) {
@@ -284,6 +374,9 @@ export class ThirdPersonCamera {
   /** Near plane and what the camera draws for the current view. */
   private applyMode(): void {
     const first = this.view.mode === 'first';
+    // A new view starts from the player's own first-person pitch, not from an old fight framing.
+    this.fightLookFraming = false;
+    this.fightLookLive = false;
     this.camera.minZ = first ? cameraConfig.firstPerson.nearM : cameraConfig.nearM;
     this.camera.layerMask = first ? DEFAULT_CAMERA_LAYERS & ~OWN_BODY_LAYER : DEFAULT_CAMERA_LAYERS;
     // Back in third person the boom starts from the zoom asked for, not from where it was before.
@@ -353,8 +446,10 @@ export class ThirdPersonCamera {
     if (this.fightActive) {
       // The fight camera steers the yaw; a drag moves the player's offset from it.
       this.fightYawOffset = Math.min(1.4, Math.max(-1.4, this.fightYawOffset + dx * cameraConfig.dragSensitivity));
-      if (first) applyLookDrag(this.view, this.orbit, 0, dy);
-      else applyDrag(this.orbit, 0, dy);
+      if (first) {
+        const limit = cameraConfig.firstPerson.fight.dragPitchLimitRad;
+        this.fightPitchOffset = clamp(this.fightPitchOffset + dy * cameraConfig.dragSensitivity, -limit, limit);
+      } else applyDrag(this.orbit, 0, dy);
     } else if (first) {
       applyLookDrag(this.view, this.orbit, dx, dy);
     } else {
