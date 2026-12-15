@@ -35,7 +35,7 @@ Nói thẳng: **C′ không tạo lý do chọn theo loài hay chiến thuật.*
 
 - **Phao cho thấy cá đang tới.** Inset phao chiếu mặt nước quanh mồi, nên thấy vệt bọt và vòng xoáy (G4) 10–30 s trước cú cắn: kỹ năng "đọc nước" (G7). Câu đáy nghe được cú cắn nhưng mù lúc cá tới, vì inset chiếu đầu cần trên nền trời, còn ở 20–25 m dấu hiệu trong cảnh chính gần như không thấy.
 - **Đáy cho phép nhìn đi chỗ khác:** dõi dấu hiệu ở xa (G2) để chọn chỗ ném sau, xem người bên cạnh, xem trời. Đây không phải hành động mới, vì di chuyển vẫn khóa khi đang câu. Chỉ là tự do của sự chú ý.
-- **Ban đêm:** chuông nghe như nhau ở mọi buổi, còn đọc phao ban đêm khó hơn. Luật "tối không làm game dễ hơn ngày" vẫn giữ, vì chuông ban đêm không rõ hơn ban ngày.
+- **Ban đêm:** chuông nghe như nhau ở mọi buổi. Lý do này yếu: đo tương phản (một lượt, Low, 2026-12-14) cho phao phát sáng ban đêm ở inset rõ hơn ban ngày (đêm mưa 719 px so với 190 px ngày quang), nên phao không khó đọc hơn ban đêm và câu đáy không có lợi thế đọc ban đêm. Ban đêm dễ đọc hơn là đánh đổi đã chấp nhận (PLAN.md mục 16, 2026-12-04). Review đối kháng cổng Phase 6, 2026-12-15.
 - **Phao cũng có tiếng:** phao đã có tiếng `plip` (`fishingSession.ts`). Phao cho một tiếng mỗi lần chìm; chuông mã hóa cả nhịp lẫn biên độ.
 
 Nếu playtest P2 cho thấy người chơi chỉ dùng một kỹ thuật, hoặc không nói được lý do, thì làm C+.

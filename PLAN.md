@@ -1522,7 +1522,7 @@ Thứ tự (người dùng chốt ngày 2026-12-03): làm **ngày/đêm và th�
 - Ngày dài 40 phút thật, dùng chung cho mọi phòng, đồng hồ do server giữ.
 - Cá đổi chỗ theo buổi, bám sinh học thật: chép vào sát bờ lúc chạng vạng và ban đêm, rô phi nghỉ ban đêm. Không buổi nào làm tăng tỉ lệ cá Cúp của mỗi con.
 - Thời tiết ở bản đầu chỉ để nhìn và nghe (trời quang / âm u / mưa theo xích Markov), không tác động lên cá.
-- Ban đêm có trăng và phao phát sáng. Bóng tối và mưa không được che thông tin gameplay, cũng không được làm game dễ đọc hơn ban ngày.
+- Ban đêm có trăng và phao phát sáng. Bóng tối và mưa không được che thông tin gameplay. Ban đêm được phép dễ đọc hơn ban ngày vì que phát sáng là nguồn sáng thật (người dùng chốt 2026-12-04, mục 16 dòng "Độ đọc được theo buổi và thời tiết"); playtest hỏi người chơi có thấy ban đêm dễ hơn một cách phi lý không.
 - Trời thủ tục theo vật lý; ưu tiên độ chân thực.
 - Thi đấu vẫn chặn theo mục 12.4.
 
@@ -1535,7 +1535,7 @@ Công việc (trạng thái ghi ngày 2026-12-14; chi tiết ở mục 16 và `d
 - Weather, Day/night: đã làm (`docs/content/world/day-night-weather.md`).
 - New fish species: cá lóc đã làm nhưng chỉ có qua fixture; vào hồ thật sau buổi playtest ba loài và sau quyết định T12d.
 - New equipment: mồi theo loài dạng thăm dò, chỉ có trong fixture `bait-probe` cho tới khi buổi playtest đạt P-B1.
-- Bottom fishing: đã làm; còn mở cổng "cắn ở cảnh chính" (mục 16.1).
+- Bottom fishing: đã cài, chưa xong: cổng "cắn ở cảnh chính" (mục 16.1) chưa đóng; tiêu chí M4 chưa có số đo với cú ngậm thật (rô phi 5 cm, `contrast-shots.mjs --tip-hold`), và `tipbite` ở cảnh chính chưa nằm trong tập được gate.
 - First-person camera: đã làm.
 
 Cổng Phase 6 xét phạm vi còn lại: ngày/đêm, thời tiết, câu đáy, góc nhìn thứ nhất, sông Bước 0 và Bước 1, cá lóc và mồi theo loài (mục 16, dòng "Phạm vi Phase 6").

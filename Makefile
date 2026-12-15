@@ -20,7 +20,7 @@ export AUTH_REGISTER_ATTEMPTS_PER_HOUR ?= 10000
 export AUTH_IP_RATE_PER_SECOND ?= 1000
 export AUTH_IP_BURST ?= 10000
 
-.PHONY: help install db-up db-down server server-short-day server-fixture web test lint build check smoke
+.PHONY: help install db-up db-down server server-short-day server-fixture web test lint build check smoke measure
 
 help:
 	@echo "make install   - install JS workspace dependencies"
@@ -34,6 +34,7 @@ help:
 	@echo "make lint      - go vet + eslint + typecheck"
 	@echo "make build     - build the server binary and the web client"
 	@echo "make check     - lint, test and build"
+	@echo "make measure   - Phase 6 balance gates outside test (D3, D4/D5, R13b full, snakehead; ~15 min; before a phase gate)"
 	@echo "make smoke     - open the client in headless Chrome (needs make web; required at a phase gate)"
 
 install:
@@ -94,6 +95,18 @@ build:
 	npm run build
 
 check: lint test build
+
+# Balance gates of Phase 6 that are too slow for test (about 15 minutes in all;
+# docs/content/backlog.md, "Bộ đo hồi quy cân bằng"). Run before a phase gate and
+# after any change that moves the fish AI's random draws. Not included, hours
+# each: TestCrowdMeasure, TestBaitMeasure, contrast-shots.
+measure:
+	cd $(SERVER_DIR) && go test -count=1 ./internal/fish -run 'TestPeriodTrack|TestRecastAroundPeriodChange'
+	cd $(SERVER_DIR) && go test -count=1 -timeout 30m ./internal/session -run TestJourneyD3 -journey.d3seeds=100
+	cd $(SERVER_DIR) && go test -count=1 ./internal/fishing -run TestFishOnWaterChannelR13b -fishing.r13b.full
+	cd $(SERVER_DIR) && go test -count=1 ./internal/fish -run TestMeasurements -data.fixture=snakehead-lake
+	cd $(SERVER_DIR) && go test -count=1 ./internal/fish -run TestSnakeheadMeasurements -data.fixture=snakehead-lake
+	cd $(SERVER_DIR) && go test -count=1 -timeout 90m ./internal/session -run TestJourneySnakeheadGates -journey.snakehead=400
 
 # Not part of check: needs Chrome and a running dev server. Covers engine
 # lifecycle, which the unit tests cannot reach without a GPU.

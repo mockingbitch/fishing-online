@@ -63,7 +63,7 @@ Trời âm u, khoảng 10–20 phút sau thì mưa: mặt hồ lấm tấm hạt
 - Chép kiếm ăn mạnh ở chỗ nông lúc chạng vạng và ban đêm.
 - Trắm cỏ ăn chủ yếu ban ngày.
 
-**Nguyên tắc chặn:** bóng tối và mưa không làm mất thông tin gameplay, nhưng cũng không làm game dễ đọc hơn đáng kể (mục 7).
+**Nguyên tắc chặn:** bóng tối và mưa không làm mất thông tin gameplay (mục 7). Bản đầu còn đòi "không làm game dễ đọc hơn đáng kể"; từ 2026-12-04 ban đêm được phép dễ đọc hơn vì que phát sáng là nguồn sáng thật (mục 10 và PLAN.md mục 16), playtest hỏi có "dễ hơn" phi lý không.
 
 ## 3. Cơ chế
 
@@ -272,6 +272,8 @@ Bản Go có thêm `TestJourneyD3` (trong `internal/session/journey_measure_test
 | Mép sậy, trắm | 3,1 % (0,304–0,314) | 5,7 % | bình minh 0 %, chạng vạng −1 %, đêm +1 % |
 
 Cả ba đạt cổng. Rô phi ở bến gần cổng nhất (với 80 lượt đo được 7,6 %).
+
+Đo lại 2026-12-15 trên code sau bản sửa luật P4 (`TestJourneyD3 -journey.d3seeds=100`): bến, rô phi 7,7 % (1,115–1,203); thềm, chép 4,0 %; mép sậy, trắm 2,4 %. Cả ba vẫn đạt; theo buổi ở bến: bình minh −7 %, chạng vạng +1 %, đêm −24 %.
 
 Giới hạn của D3 (review): cửa sổ 60 phút luôn chứa ít nhất một chu kỳ 40 phút, nên chỉ số này gần như luôn đạt. Báo thêm, không làm cổng:
 - chênh tức thời theo buổi (ví dụ rô phi ở bến ban đêm −27 %);

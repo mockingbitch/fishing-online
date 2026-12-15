@@ -193,7 +193,7 @@ Thiết kế: `docs/design/phase-5-journal.md`; nội dung: `docs/content/progre
 - **Trong phòng:** sổ cá của mỗi chỗ ngồi được nạp ngoài vòng tick (một lần nạp cho mỗi tài khoản), gộp cả bản ghi `CatchWriter` chưa ghi xong. `FishingResult` có `weight_class` (cả hồ thấy); `CatchNews` (kỷ lục mới, dấu mốc mới) chỉ gửi cho chủ phao.
 - **Endpoint:** `GET /api/v1/me/journal`, một lần đọc mỗi tài khoản, cache 5 giây, bỏ cache khi có cá lên bờ.
 - **Client:** phím J mở sổ cá; HUD hiện hạng; thông báo hồ có huy hiệu Cúp; dòng "kỷ lục cá nhân mới" và âm báo chỉ cho chính mình. Client không tự tính hạng.
-- **Mô phỏng** (`TestJourneyMeasure`, bot giật hoàn hảo nên là cận dưới): trung vị tới con Cúp đầu tiên khoảng 8 phút ở bến, 28 phút ở thềm, 37 phút ở mép sậy.
+- **Mô phỏng** (`TestJourneyMeasure`, bot giật hoàn hảo nên là cận dưới): trung vị tới con Cúp đầu tiên 7,0 phút ở bến, 22,8 phút ở thềm, 27,7 phút ở mép sậy (đo lại 2026-12-15 sau bản sửa luật P4; trước đó khoảng 8 / 28 / 37 phút). Bot vẫn không làm đứt dây hay tuột cá lần nào.
 
 ## Ngày/đêm và thời tiết (Phase 6, đang làm)
 
@@ -257,7 +257,7 @@ Thiết kế: `docs/design/phase-6-river-step0.md`.
 - Mọi con số của Fish AI là giả định, chỉ được đo bằng mô phỏng; chưa có người thật nào chơi thử. Người đang câu nhận khoảng 8–12 dấu hiệu mỗi phút, chưa biết như vậy có quá dày không.
 - Ảnh chụp trên trình duyệt headless cho thấy gợn lăn tăn ở xa khó thấy; xoáy thì rõ.
 - Khu vực kênh (fixture):
-  - Cá đang bơi tới mồi hoặc đang fight có thể đi xuyên qua kè, vì steering không kiểm `InWater`. Chỉ ảnh hưởng hình, không đổi kết quả; để Bước 1.
+  - Cá đang bơi tới mồi có thể đi xuyên qua kè, vì steering không kiểm `InWater`. Chỉ ảnh hưởng hình, không đổi kết quả; để Bước 1. Lúc fight thì không còn: từ 2026-12-14 vị trí cá gửi đi là điểm nước gần nhất (`fishing/fishview.go`), nhưng cá vẽ ra có thể đứng im ở bờ (PLAN.md mục 16.1).
   - Đổi chỗ câu khi đang fight thì mất con cá. Picker có cảnh báo nhưng không hỏi xác nhận.
   - Vào khu vực đầy sau khi đã bị đuổi khỏi khu vực cũ thì chỗ cũ mất.
 - Câu đáy:
@@ -266,7 +266,7 @@ Thiết kế: `docs/design/phase-6-river-step0.md`.
   - Trên Chrome headless (khoảng 10 FPS) bot hay giật muộn nên rô phi trộm mồi.
   - Khi khung hình khựng, tiếng chuông nhẹ quá hạn hơn 0,25 s bị bỏ; tiếng "keng" và "cạch" mới nhất luôn được giữ.
   - Cọc và chuông là hình khối dựng bằng code, chưa qua quy trình asset.
-- Phase 6: chuyển bình minh→ngày ở bãi thềm, chép, một phao lệch +8,7 so với mốc (giới hạn đã biết, ngưỡng 12 trong test và đặc tả). Tương phản theo buổi và thời tiết (cổng v2.4, đo 2026-12-08):
+- Phase 6: D4 không còn giới hạn đã biết từ 2026-12-14 (`d4KnownGaps` rỗng; chép ở thềm lúc bình minh→ngày từng lệch +8,7, sau bản sửa luật P4 còn +1,5). Tương phản theo buổi và thời tiết (cổng v2.4, đo 2026-12-08):
   - Bóng cá ở cảnh chính: sau bản sửa 2026-12-09 (lấp lánh giảm theo mây, lưng cá màu đen; miễn gate khi tối), còn 1 dòng hỏng ở tập giữ lại: buổi sáng âm u, High, 18 px. Người dùng chấp nhận (2026-12-09); playtest quyết có cần bóng đậm hơn không.
   - Lúc hoàng hôn, trời quang tối hơn trời âm u.
   - Sàn đêm chỉ cao hơn ngưỡng khoảng 0,5 % ở Low.

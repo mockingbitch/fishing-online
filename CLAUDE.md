@@ -91,6 +91,7 @@ make lint       # go vet + eslint + tsc
 make test       # go test -race -count=1 + bài đo Fish AI (không race, một đến hai phút) + vitest + node --test; cần db-up để các test PostgreSQL không bị bỏ qua
 make build      # binary server + bản build client
 make check      # lint, test, build
+make measure    # các cổng cân bằng Phase 6 nằm ngoài make test (D3, D4/D5, R13b đầy đủ, cá lóc), khoảng 15 phút; chạy trước cổng phase và sau mọi thay đổi làm đổi thứ tự rút số ngẫu nhiên của Fish AI
 ```
 
 Chạy riêng một phần:
