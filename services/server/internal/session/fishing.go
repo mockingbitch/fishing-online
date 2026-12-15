@@ -361,6 +361,7 @@ func (r *room) recordCatch(p *player, res fishing.Result) store.CatchRecord {
 		WeightG:          res.WeightG,
 		LocationID:       r.zone.ID,
 		CaughtAt:         r.now(),
+		GameDataSHA256:   r.dataHash,
 	}
 	if g := r.gear; g != nil {
 		rec.RodID, rec.ReelID, rec.LineID, rec.HookID = g.RodID, g.ReelID, g.LineID, g.HookID

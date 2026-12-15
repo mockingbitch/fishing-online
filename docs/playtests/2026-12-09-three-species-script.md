@@ -114,13 +114,13 @@ Chi tiết từng lệnh ở checklist. Tóm tắt:
 
 - **Server:** chạy bằng `make server`, nhưng trỏ sang:
   - database `ufj_fixture`;
-  - thư mục dữ liệu do `make-fixture.mjs` sinh ra (`GAME_DATA_DIR`);
+  - thư mục dữ liệu do `make-fixture.mjs` sinh ra (`GAME_DATA_DIR`), kèm `GAME_DATA_ALLOW_FIXTURE=1` vì từ 2026-12-15 server từ chối dữ liệu fixture khi thiếu cờ này;
   - cổng 18097.
   Không bao giờ chạy fixture trên database dev `ufj`.
 - **Client:** Vite thứ hai `scripts/vite-alt.config.mjs` ở cổng 5215, `UFJ_GAME_DATA_DIR` trỏ vào cùng thư mục dữ liệu, để client thấy cùng dữ liệu với server. Người chơi mở `http://localhost:5215`.
 - **Kiểm tra trước mỗi người:**
   - `curl -s 127.0.0.1:18097/readyz` trả `{"status":"ok","db":"ok"}`.
-  - `curl -s 127.0.0.1:18097/api/v1/version` có `"phase":"6"`. Endpoint này không cho biết đang chạy fixture nào. Xác nhận bằng dòng log đầu của server, `msg="game data loaded" dir=<thư mục dữ liệu>`, và dòng `[vite-alt] game data from <thư mục>` của Vite. Hai thư mục phải trùng nhau.
+  - `curl -s 127.0.0.1:18097/api/v1/version` có `"phase":"6"`, `gameDataSha256` và `gameDataFixtures` (tên các fixture đang chạy, từ 2026-12-15). Xác nhận thêm bằng dòng log đầu của server, `msg="game data loaded" dir=<thư mục dữ liệu>`, và dòng `[vite-alt] game data from <thư mục>` của Vite. Hai thư mục phải trùng nhau.
 - **Ghi bản build** (dán vào đầu file kết quả):
   - `git rev-parse --short HEAD` (lúc soạn: `b0a9bb9`, cây làm việc có thay đổi chưa commit);
   - `git status --short | wc -l`;

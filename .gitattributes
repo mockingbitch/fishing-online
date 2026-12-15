@@ -1,0 +1,5 @@
+# Game data is hashed byte for byte (docs/design/phase-7-game-data-version.md):
+# a checkout on Windows must not turn LF into CRLF. The shared rule modules are
+# locked by sha256 in packages/game-data/rules.lock.json for the same reason.
+packages/game-data/data/*.json text eol=lf
+packages/game-data/*.mjs text eol=lf

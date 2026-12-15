@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ufj/server/internal/gamedata"
+	"github.com/ufj/server/internal/gamedata/gamedatatest"
 	"github.com/ufj/server/internal/httpapi"
 	"github.com/ufj/server/internal/store/storetest"
 )
@@ -128,14 +130,14 @@ func TestRunWithDatabaseOptional(t *testing.T) {
 		t.Fatalf("no clear warning about the missing database in the log:\n%s", out)
 	}
 
-	get := func(path string) (int, map[string]string) {
+	get := func(path string) (int, map[string]any) {
 		t.Helper()
 		resp, err := http.Get("http://" + addr + path)
 		if err != nil {
 			t.Fatalf("GET %s: %v", path, err)
 		}
 		defer resp.Body.Close()
-		body := map[string]string{}
+		body := map[string]any{}
 		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			t.Fatalf("GET %s: body is not JSON: %v", path, err)
 		}
@@ -155,7 +157,9 @@ func TestRunWithDatabaseOptional(t *testing.T) {
 	}
 	_ = fake
 	if status, body := get("/api/v1/version"); status != 200 || body["phase"] != "6" {
-		t.Errorf("/api/v1/version: %d %v, want phase 5", status, body)
+		t.Errorf("/api/v1/version: %d %v, want phase 6", status, body)
+	} else if hash, _ := body["gameDataSha256"].(string); !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(hash) {
+		t.Errorf("/api/v1/version: game data hash %v", body["gameDataSha256"])
 	}
 	// The realtime endpoint is mounted but nobody gets in: since protocol
 	// V2 a player is an account, and without one (no accounts wired in yet,
@@ -364,5 +368,76 @@ func TestRunShutsDownInOrder(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "did not drain") {
 		t.Fatalf("the writer reported lost records:\n%s", logs)
+	}
+}
+
+// TestRunRefusesFixtureData: data marked as a fixture stops the process
+// before the database is opened unless GAME_DATA_ALLOW_FIXTURE is set; with
+// it the server goes on (here to a database that refuses) and says loudly
+// what it runs on.
+func TestRunRefusesFixtureData(t *testing.T) {
+	dir := gamedatatest.FixtureDir(t, "../../../../packages/game-data/data", "short-day", "weather-clear")
+	for _, value := range []string{"", "0", "false"} {
+		fake := storetest.Start(t, storetest.RefuseLogin, "3D000", "refused by the fake")
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		logs := &safeBuffer{}
+		err := run(ctx, testEnv(t, map[string]string{
+			"GAME_DATA_DIR":           dir,
+			"GAME_DATA_ALLOW_FIXTURE": value,
+			"DATABASE_URL":            "postgres://ufj:ufj@" + fake.Addr + "/ufj?connect_timeout=2&sslmode=disable",
+		}), logs)
+		cancel()
+		want := "fixture data (short-day,weather-clear): refused; development sets GAME_DATA_ALLOW_FIXTURE=1"
+		if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "GAME_DATA_DIR="+dir) {
+			t.Fatalf("GAME_DATA_ALLOW_FIXTURE=%q: run returned %v, want %q", value, err, want)
+		}
+		if n := fake.Accepted(); n != 0 {
+			t.Fatalf("GAME_DATA_ALLOW_FIXTURE=%q: the database was connected to %d times before the refusal", value, n)
+		}
+	}
+
+	fake := storetest.Start(t, storetest.RefuseLogin, "3D000", "refused by the fake")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	logs := &safeBuffer{}
+	err := run(ctx, testEnv(t, map[string]string{
+		"GAME_DATA_DIR":           dir,
+		"GAME_DATA_ALLOW_FIXTURE": "1",
+		"DATABASE_URL":            "postgres://ufj:ufj@" + fake.Addr + "/ufj?connect_timeout=2&sslmode=disable",
+	}), logs)
+	if err == nil || !strings.Contains(err.Error(), "migrate database") {
+		t.Fatalf("allowed: run returned %v, want to get as far as the database", err)
+	}
+	if fake.Accepted() == 0 {
+		t.Fatal("allowed: the database was never connected to")
+	}
+	out := logs.String()
+	if !regexp.MustCompile(`game data loaded.*sha256=[0-9a-f]{64} fixtures="?\[short-day weather-clear\]`).MatchString(out) {
+		t.Errorf("no load line with the hash and the fixtures:\n%s", out)
+	}
+	if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "FIXTURE game data") {
+		t.Errorf("no warning about fixture data:\n%s", out)
+	}
+}
+
+// TestRunLogsTheGameDataHash: the real data has no fixtures and its hash is
+// logged at start.
+func TestRunLogsTheGameDataHash(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	logs := &safeBuffer{}
+	if err := run(ctx, testEnv(t, nil), logs); err == nil {
+		t.Fatal("run started without a database")
+	}
+	data, err := gamedata.Load("../../../../packages/game-data/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := logs.String()
+	if !strings.Contains(out, "sha256="+data.Hash) || !strings.Contains(out, "fixtures=[]") {
+		t.Errorf("load line without the hash %s or with fixtures:\n%s", data.Hash, out)
+	}
+	if strings.Contains(out, "FIXTURE") {
+		t.Errorf("fixture warning on the real data:\n%s", out)
 	}
 }

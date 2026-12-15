@@ -199,3 +199,24 @@ func TestLoadDatabaseOptional(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadGameDataAllowFixture(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db"}
+	cfg, err := Load(env(base))
+	if err != nil || cfg.GameDataAllowFixture {
+		t.Fatalf("default: %v, %v; fixture data must be refused unless allowed", cfg.GameDataAllowFixture, err)
+	}
+	for value, want := range map[string]bool{"1": true, "true": true, "TRUE": true, " 1 ": true, "0": false, "false": false, "": false} {
+		base["GAME_DATA_ALLOW_FIXTURE"] = value
+		cfg, err := Load(env(base))
+		if err != nil || cfg.GameDataAllowFixture != want {
+			t.Errorf("GAME_DATA_ALLOW_FIXTURE=%q: %v, %v; want %v", value, cfg.GameDataAllowFixture, err, want)
+		}
+	}
+	for _, bad := range []string{"yes", "on", "2"} {
+		base["GAME_DATA_ALLOW_FIXTURE"] = bad
+		if _, err := Load(env(base)); err == nil {
+			t.Errorf("GAME_DATA_ALLOW_FIXTURE=%q accepted", bad)
+		}
+	}
+}

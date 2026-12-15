@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -187,10 +188,10 @@ func newAccount(name string) account { return account{id: testUser(), name: name
 func (g *zoneRig) tryJoin(a account, zone string, noTakeover bool, peer *Peer) (*Member, ufjv1.JoinRejected_Reason, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return g.mgr.Join(ctx, JoinRequest{
+	return g.mgr.Join(ctx, signed(g.mgr, JoinRequest{
 		ProtocolVersion: CurrentProtocolVersion, ZoneID: zone,
 		UserID: a.id, DisplayName: a.name, NoTakeover: noTakeover,
-	}, peer)
+	}), peer)
 }
 
 func (g *zoneRig) join(a account, zone string, noTakeover bool) (*Member, *Peer) {
@@ -773,7 +774,7 @@ func TestSeatsGateHonoursCallerContext(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, _, err := g.mgr.Join(ctx, JoinRequest{ProtocolVersion: CurrentProtocolVersion, ZoneID: lakeID, UserID: u.id, DisplayName: u.name}, NewPeer(8)); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := g.mgr.Join(ctx, signed(g.mgr, JoinRequest{ProtocolVersion: CurrentProtocolVersion, ZoneID: lakeID, UserID: u.id, DisplayName: u.name}), NewPeer(8)); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("join behind a held gate: %v", err)
 	}
 	unlock()
@@ -804,4 +805,62 @@ func TestSeatsSameZoneRefusedResumeKeepsTheBook(t *testing.T) {
 		t.Fatalf("account in %v", z)
 	}
 	g.invariant()
+}
+
+// A join refused for its protocol version, its game data hash or its zone
+// is decided before the account's gate and before any eviction (design
+// phase-7 section 5): the seat in the other zone stays, its connection
+// stays open, and the refusal does not even wait for a held gate.
+func TestSeatsRefusedJoinKeepsTheOtherZoneSeat(t *testing.T) {
+	g := newZoneRig(t)
+	u := newAccount("Uyen")
+	_, peerA := g.join(u, lakeID, false)
+	g.tick(lakeID)
+	hash := g.mgr.DataHash()
+	cases := []struct {
+		name string
+		req  JoinRequest
+		want ufjv1.JoinRejected_Reason
+	}{
+		{"V2 client", JoinRequest{ProtocolVersion: CurrentProtocolVersion - 1, ZoneID: zoneB}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		{"no hash", JoinRequest{ProtocolVersion: CurrentProtocolVersion, ZoneID: zoneB}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"other data", JoinRequest{ProtocolVersion: CurrentProtocolVersion, ZoneID: zoneB, GameDataSHA256: strings.Repeat("f", 64)}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"unknown zone", JoinRequest{ProtocolVersion: CurrentProtocolVersion, ZoneID: "sea_99", GameDataSHA256: hash}, ufjv1.JoinRejected_REASON_UNKNOWN_ZONE},
+	}
+	// The account's gate is held throughout: a check after it would block.
+	unlock, err := g.mgr.lockUser(context.Background(), u.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		c.req.UserID, c.req.DisplayName = u.id, u.name
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		peer := NewPeer(8)
+		m, reason, err := g.mgr.Join(ctx, c.req, peer)
+		cancel()
+		if m != nil || err != nil || reason != c.want {
+			t.Fatalf("%s: member=%v reason=%v err=%v, want %v", c.name, m, reason, err, c.want)
+		}
+		if len(peer.Out()) != 0 || peer.Reason() != ReasonNone {
+			t.Fatalf("%s: the refused join touched its peer", c.name)
+		}
+	}
+	unlock()
+	g.tick(lakeID)
+	g.tick(zoneB)
+	if peerA.Reason() != ReasonNone {
+		t.Fatalf("the seat's connection was closed: %v", peerA.Reason())
+	}
+	if z := g.where(u); len(z) != 1 || z[0] != lakeID {
+		t.Fatalf("account is in %v, want [%s]", z, lakeID)
+	}
+	g.invariant()
+	// Every room the Manager made writes the data's hash into its catches.
+	for _, zone := range []string{lakeID, zoneB} {
+		g.run(zone, func(r *room) {
+			if r.dataHash != hash {
+				t.Errorf("room %s has hash %q, want %q", zone, r.dataHash, hash)
+			}
+		})
+	}
 }

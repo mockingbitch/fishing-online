@@ -11,7 +11,9 @@ Dữ liệu game dùng chung cho server và client. Không con số cân bằng 
 | `data/progression.json` | Hạng cỡ (`weightClasses`) và dấu mốc của sổ cá (`stamps`), Phase 5 |
 | `progression.lock.json` | Bản chụp điều kiện của hạng cỡ và dấu mốc; xem mục "Điều kiện chỉ được nới" |
 | `validate.mjs` | Kiểm tra kiểu và miền giá trị của mọi trường, từ chối khóa lạ, kiểm tra tham chiếu chéo; không cần thư viện ngoài |
-| `check.mjs` | Chạy bộ kiểm tra trên dữ liệu đang có, kiểm `progression.lock.json`, và thoát mã khác 0 nếu sai; `npm run build` gọi nó |
+| `check.mjs` | Chạy bộ kiểm tra trên dữ liệu đang có, kiểm `progression.lock.json`, và thoát mã khác 0 nếu sai; `npm run build` gọi nó. `--update-rules-lock` ghi lại `rules.lock.json` |
+| `datahash.mjs` | Hash phiên bản của 5 file dữ liệu (byte thô), client gửi trong `JoinSession.game_data_sha256`; server Go (`gamedata.HashFiles`) tính cùng giá trị, kiểm bằng `testdata/datahash-vectors.json` (`docs/design/phase-7-game-data-version.md`) |
+| `rules.lock.json`, `rules-lock.mjs` | Khóa code luật dùng chung client cũng chạy (`movement.mjs`, `geometry.mjs`, `bell.mjs` và file cục bộ chúng import) bằng sha256, cùng phiên bản protocol; đổi code luật mà không tăng `ProtocolVersion` thì `npm test` fail. Dữ liệu không bị khóa (hash dữ liệu lo phần đó) |
 
 Mỗi file có trường `balanceStatus`: `assumed` (giả định) hoặc `playtested`. Hiện tất cả là `assumed`; giá trị lấy từ prototype Phase −1 và chưa qua playtest. Khi chuyển sang `playtested` phải thêm `playtestedOn` dạng `YYYY-MM-DD`.
 

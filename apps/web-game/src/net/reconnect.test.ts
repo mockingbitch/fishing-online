@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ConnectionState, DisconnectReason, NetView } from './gameClient';
-import { classifyLoss, Reconnector, type AuthCheck, type ReconnectClient } from './reconnect';
+import { reconnectConfig } from './config';
+import { classifyLoss, Reconnector, updateReasonOf, type AuthCheck, type ReconnectClient } from './reconnect';
 import type { SessionTiming } from './sessionTiming';
 
 const timing: SessionTiming = { presentLeaseS: 0.5, awayAfterS: 3, lostAfterS: 5, reconnectGraceS: 20, hiddenSeatS: 300 };
@@ -27,6 +28,9 @@ describe('classifyLoss: the table of section 7', () => {
     ['protocol error', lost('protocol-error'), 'manual'],
     ['already playing', { kind: 'rejected', reason: 'already-playing' }, 'already-playing'],
     ['lake full', { kind: 'rejected', reason: 'session-full' }, 'manual'],
+    // Phase 7: refused builds are manual (Reload); only the Reconnector's sparse update retry follows.
+    ['game data mismatch', { kind: 'rejected', reason: 'game-data-mismatch' }, 'manual'],
+    ['protocol version', { kind: 'rejected', reason: 'protocol-version' }, 'manual'],
   ])('%s', (_name, state, expected) => {
     expect(classifyLoss(state)).toBe(expected);
   });
@@ -281,5 +285,119 @@ describe('Reconnector', () => {
     h.reconnector.dispose();
     h.advance(30_000);
     expect(h.connects).toHaveLength(1);
+  });
+});
+
+describe('Reconnector after the server refused this build (phase-7-game-data-version.md section 13.2)', () => {
+  const mismatch: ConnectionState = { kind: 'rejected', reason: 'game-data-mismatch' };
+
+  it('knows exactly the two update reasons', () => {
+    expect(updateReasonOf(mismatch)).toBe('game-data-mismatch');
+    expect(updateReasonOf({ kind: 'rejected', reason: 'protocol-version' })).toBe('protocol-version');
+    for (const reason of ['session-full', 'unknown-zone', 'invalid-name', 'already-playing', 'unspecified'] as const) {
+      expect(updateReasonOf({ kind: 'rejected', reason })).toBeNull();
+    }
+    expect(updateReasonOf(lost('connect-failed'))).toBeNull();
+  });
+
+  it('uses 20 s and 5 minutes, marked as assumed in the network config', () => {
+    expect(reconnectConfig.updateRetryMs).toBe(20_000);
+    expect(reconnectConfig.updateRetryWindowMs).toBe(300_000);
+  });
+
+  it('tries again only every 20 s, with no_takeover, and stops after 5 minutes on gave-up', () => {
+    const h = harness();
+    h.reconnector.start();
+    h.set(mismatch);
+    expect(h.reconnector.get()).toEqual({ kind: 'update-wait', reason: 'game-data-mismatch', attempt: 1, atMs: 20_000 });
+    // Each attempt is refused again a little later (the server answers at once).
+    for (let guard = 0; guard < 100 && h.reconnector.get().kind === 'update-wait'; guard++) {
+      const before = h.connects.length;
+      h.advance(20_000);
+      if (h.connects.length > before) {
+        expect(h.reconnector.get()).toMatchObject({ kind: 'update-wait', atMs: null });
+        h.advance(30);
+        h.set(mismatch);
+      }
+    }
+    const attempts = h.connects.slice(1);
+    expect(attempts.every((c) => c.noTakeover)).toBe(true);
+    const gaps = attempts.map((c, i) => c.atMs - (i === 0 ? 0 : attempts[i - 1]!.atMs + 30));
+    expect(new Set(gaps)).toEqual(new Set([20_000]));
+    // No attempt later than 5 minutes after the first refusal, and none sooner than 20 s apart.
+    expect(attempts.at(-1)!.atMs).toBeLessThanOrEqual(300_000);
+    expect(attempts.length).toBe(14);
+    // gave-up remembers why, so the banner keeps Reload (bannerContent).
+    expect(h.reconnector.get()).toEqual({ kind: 'gave-up', update: 'game-data-mismatch' });
+    // Nothing more, however long the page stays open.
+    h.advance(3_600_000);
+    expect(h.connects).toHaveLength(15);
+  });
+
+  it('counts the 5 minutes from the first refusal, also for protocol-version', () => {
+    const h = harness();
+    h.reconnector.start();
+    h.set({ kind: 'rejected', reason: 'protocol-version' });
+    expect(h.reconnector.get()).toMatchObject({ kind: 'update-wait', reason: 'protocol-version' });
+    let refusals = 0;
+    while (h.now < 400_000) {
+      const before = h.connects.length;
+      h.advance(1_000);
+      if (h.connects.length > before) {
+        refusals++;
+        h.set({ kind: 'rejected', reason: 'protocol-version' });
+      }
+    }
+    expect(refusals).toBe(15);
+    expect(h.connects.at(-1)!.atMs).toBe(300_000);
+    expect(h.reconnector.get().kind).toBe('gave-up');
+  });
+
+  it('keeps the 20 s pace when the server is away during its update, instead of the 0.5 s backoff', () => {
+    const h = harness();
+    h.reconnector.start();
+    h.set(mismatch);
+    h.advance(20_000);
+    expect(h.connects).toHaveLength(2);
+    h.set(lost('connect-failed', 1006));
+    h.advance(19_999);
+    expect(h.connects).toHaveLength(2);
+    expect(h.reconnector.get().kind).toBe('update-wait');
+    h.advance(1);
+    expect(h.connects).toHaveLength(3);
+    // The updated server lets the same build in: everything is back to normal.
+    h.set(joined);
+    expect(h.reconnector.get()).toEqual({ kind: 'idle' });
+    // A later ordinary loss gets the ordinary backoff again.
+    h.set(lost('timeout'));
+    h.advance(500);
+    expect(h.connects).toHaveLength(4);
+  });
+
+  it('waits for a hidden tab to show before an attempt, and gives up if that is past the 5 minutes', () => {
+    const h = harness();
+    h.reconnector.start();
+    h.set(mismatch);
+    h.setVisible(false);
+    h.advance(60_000);
+    expect(h.connects).toHaveLength(1);
+    expect(h.reconnector.get()).toMatchObject({ kind: 'update-wait', atMs: null });
+    h.setVisible(true);
+    expect(h.connects).toHaveLength(2);
+    h.set(mismatch);
+    h.setVisible(false);
+    h.advance(400_000);
+    h.setVisible(true);
+    expect(h.connects).toHaveLength(2);
+    expect(h.reconnector.get().kind).toBe('gave-up');
+  });
+
+  it('leaves other refusals alone: a full lake gives up with no attempt at all', () => {
+    const h = harness();
+    h.reconnector.start();
+    h.set({ kind: 'rejected', reason: 'session-full' });
+    h.advance(600_000);
+    expect(h.connects).toHaveLength(1);
+    expect(h.reconnector.get()).toEqual({ kind: 'gave-up' });
   });
 });

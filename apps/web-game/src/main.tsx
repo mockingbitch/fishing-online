@@ -4,6 +4,7 @@ import { App, REMOUNT_EVENT } from './app/App';
 import './app/app.css';
 import { installPreloadRecovery } from './app/preloadRecovery';
 import { listZones, loadZone, resolveZoneId } from './game/world/zone';
+import { GAME_DATA_SHA256 } from './net/gameDataVersion';
 import type { TransportFactory } from './net/transport';
 import type { JournalSource } from './ui/JournalPanel';
 
@@ -50,8 +51,13 @@ if (import.meta.env.DEV) {
   // here, not at the top, so that the production entry chunk does not pull the game (and Babylon)
   // in: App loads the game canvas lazily.
   const [{ liveEngineCount, liveEngineList }, { liveGameList }] = await Promise.all([import('./game/engine/GameEngine'), import('./game/startGame')]);
+  // Which game data this build embeds: a server on other data refuses the join (REASON_GAME_DATA_MISMATCH);
+  // compare with GET /api/v1/version .gameDataSha256. vite-alt then needs UFJ_GAME_DATA_DIR set to the server's data.
+  console.warn(`[dev] game data sha256 ${GAME_DATA_SHA256}`);
   Object.defineProperty(window, '__ufjDebug', {
     value: {
+      /** Hash of the game data this build embeds (sent in JoinSession.game_data_sha256). */
+      gameDataSha256: GAME_DATA_SHA256,
       liveEngineCount,
       liveGameCount: () => liveGameList().length,
       engineStates: () => liveEngineList().map((engine) => engine.state),

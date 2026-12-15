@@ -78,12 +78,13 @@ Bảng cấu hình nằm ở từng kịch bản: K1–K6 cho buổi ba loài, D
 
    ```bash
    mkdir -p "$PT/logs"
-   DATABASE_URL="$PT_DB" GAME_DATA_DIR="$PT/data" SERVER_ADDR=127.0.0.1:18097 \
+   DATABASE_URL="$PT_DB" GAME_DATA_DIR="$PT/data" GAME_DATA_ALLOW_FIXTURE=1 SERVER_ADDR=127.0.0.1:18097 \
    WS_ALLOWED_ORIGINS=http://localhost:5215,http://127.0.0.1:5215 \
      make server 2>&1 | tee "$PT/logs/server-$(date +%H%M%S).log"
    ```
 
-   - Dòng log đầu phải là `msg="game data loaded" dir=<$PT/data>`.
+   - Dòng log đầu phải là `msg="game data loaded" dir=<$PT/data>`, kèm `sha256=…` và `fixtures=[…]` đúng tên fixture của cấu hình.
+   - Từ 2026-12-15 server từ chối khởi động trên dữ liệu fixture nếu thiếu `GAME_DATA_ALLOW_FIXTURE=1` ("fixture data (…): refused"). Thư mục `$PT/data` phải là đường dẫn tuyệt đối.
    - **Không bao giờ** chạy fixture mà thiếu `DATABASE_URL="$PT_DB"`. Fixture cá lóc ghi cá lóc và dấu mốc vào database.
 5. [ ] Terminal 2, Vite thứ hai, cùng dữ liệu với server:
 
@@ -92,7 +93,7 @@ Bảng cấu hình nằm ở từng kịch bản: K1–K6 cho buổi ba loài, D
      npx vite --config scripts/vite-alt.config.mjs
    ```
 
-   Phải in `[vite-alt] game data from <$PT/data>`. Khởi động lại Vite ở mỗi cấu hình, kể cả khi chỉ đổi mốc giờ. Không chắc Vite tự đọc lại file dữ liệu nằm ngoài repo.
+   Phải in `[vite-alt] game data from <$PT/data>`. Client và server phải dùng cùng thư mục: lệch một byte thì server từ chối người chơi với biểu ngữ "The game was updated…" (`docs/design/phase-7-game-data-version.md`). Khởi động lại Vite ở mỗi cấu hình, kể cả khi chỉ đổi mốc giờ. Không chắc Vite tự đọc lại file dữ liệu nằm ngoài repo.
 6. [ ] Terminal 3, kiểm tra:
 
    ```bash
@@ -100,6 +101,8 @@ Bảng cấu hình nằm ở từng kịch bản: K1–K6 cho buổi ba loài, D
    curl -s 127.0.0.1:18097/api/v1/version  # "phase":"6"
    curl -s localhost:5215/api/v1/version   # giống dòng trên: Vite proxy đúng server
    ```
+
+   Từ 2026-12-15: `gameDataSha256` của server phải trùng hash của trang. Mở `http://localhost:5215`, trong console gõ `__ufjDebug.gameDataSha256` (bản dev in cả dòng cảnh báo có hash lúc tải). Lệch thì người chơi sẽ bị từ chối với biểu ngữ "The game was updated…": kiểm lại `UFJ_GAME_DATA_DIR` của Vite.
 
 7. [ ] Người chơi bấm F5 ở `http://localhost:5215`, rồi dán lại bộ ghi lượt câu (bước 5).
 8. [ ] Mở bảng Status, xem "Quality" và "Sound" đúng như phần yêu cầu.

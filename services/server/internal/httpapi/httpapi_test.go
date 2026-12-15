@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -24,7 +25,7 @@ func (f *fakePinger) Ping(context.Context) error {
 	return f.err
 }
 
-var testInfo = BuildInfo{Version: "0.0.0", Phase: "0", GoVersion: "go-test"}
+var testInfo = BuildInfo{Version: "0.0.0", Phase: "0", GoVersion: "go-test", GameDataSHA256: strings.Repeat("ab", 32)}
 
 func newTestHandler(db Pinger) (http.Handler, *bytes.Buffer) {
 	var logs bytes.Buffer
@@ -128,7 +129,23 @@ func TestVersion(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	assertBody(t, decode(t, rec), map[string]string{"version": "0.0.0", "phase": "0", "goVersion": "go-test"})
+	var got map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("body %q: %v", rec.Body.String(), err)
+	}
+	want := map[string]any{"version": "0.0.0", "phase": "0", "goVersion": "go-test", "gameDataSha256": testInfo.GameDataSHA256, "gameDataFixtures": []any{}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("body = %v, want %v", got, want)
+	}
+
+	// Fixture data names its fixtures.
+	info := testInfo
+	info.GameDataFixtures = []string{"short-day"}
+	h = NewHandler(slog.New(slog.DiscardHandler), &fakePinger{}, info, nil, nil)
+	rec = do(t, h, http.MethodGet, "/api/v1/version")
+	if !strings.Contains(rec.Body.String(), `"gameDataFixtures":["short-day"]`) {
+		t.Errorf("body %s does not list the fixture", rec.Body.String())
+	}
 }
 
 func TestUnknownRouteIsJSON404(t *testing.T) {

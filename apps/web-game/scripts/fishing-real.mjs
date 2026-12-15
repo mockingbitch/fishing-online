@@ -181,7 +181,22 @@ try {
     return events;
   };
 
-  const ready = await until('the session', (s) => s.net === 'joined', 60000, 300);
+  // Phase 7: a refused join is final for this build (no reconnect loop): stop at once with the reason
+  // instead of waiting out the 60 s (already-playing is retried once by the client, so it is waited through).
+  const joinState = await page
+    .waitForFunction(
+      () => {
+        const state = window.__ufjDebug.game()?.net.state;
+        return state && (state.kind === 'joined' || (state.kind === 'rejected' && state.reason !== 'already-playing')) ? state : null;
+      },
+      { timeout: 60000, polling: 300 },
+    )
+    .then((handle) => handle.jsonValue(), () => null);
+  if (joinState?.kind === 'rejected') {
+    log(`REJECTED: the server refused the join, reason ${joinState.reason}`);
+    throw new Error(`the server rejected the join (reason ${joinState.reason})${joinState.reason === 'game-data-mismatch' ? ': the client embeds other game data than the server runs; vite-alt needs UFJ_GAME_DATA_DIR=<the server data directory>' : ''}`);
+  }
+  const ready = await until('the session', (s) => s.net === 'joined', 5000, 300);
   if (!ready) throw new Error('could not join the real server');
   await page.waitForFunction(() => window.__ufjDebug.game().world.ready, { timeout: 60000 });
   await sleep(1500);

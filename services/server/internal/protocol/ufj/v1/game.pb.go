@@ -62,6 +62,9 @@ const (
 	// V2: the account comes from the session cookie of the WebSocket handshake;
 	// JoinSession no longer carries a display name.
 	ProtocolVersion_PROTOCOL_VERSION_V2 ProtocolVersion = 2
+	// V3: JoinSession.game_data_sha256 is required and must equal the hash of
+	// the game data the server runs on (REASON_GAME_DATA_MISMATCH otherwise).
+	ProtocolVersion_PROTOCOL_VERSION_V3 ProtocolVersion = 3
 )
 
 // Enum value maps for ProtocolVersion.
@@ -70,11 +73,13 @@ var (
 		0: "PROTOCOL_VERSION_UNSPECIFIED",
 		1: "PROTOCOL_VERSION_V1",
 		2: "PROTOCOL_VERSION_V2",
+		3: "PROTOCOL_VERSION_V3",
 	}
 	ProtocolVersion_value = map[string]int32{
 		"PROTOCOL_VERSION_UNSPECIFIED": 0,
 		"PROTOCOL_VERSION_V1":          1,
 		"PROTOCOL_VERSION_V2":          2,
+		"PROTOCOL_VERSION_V3":          3,
 	}
 )
 
@@ -284,6 +289,10 @@ const (
 	// JoinSession.no_takeover was set and the account's seat (in this zone or
 	// another one) is being actively played on another connection.
 	JoinRejected_REASON_ALREADY_PLAYING JoinRejected_Reason = 5
+	// V3: JoinSession.game_data_sha256 is not the hash of the server's game
+	// data (the client was built with other data, or is cached from an older
+	// release, or the server is still updating). Reloading the page may help.
+	JoinRejected_REASON_GAME_DATA_MISMATCH JoinRejected_Reason = 6
 )
 
 // Enum value maps for JoinRejected_Reason.
@@ -295,14 +304,16 @@ var (
 		3: "REASON_UNKNOWN_ZONE",
 		4: "REASON_INVALID_NAME",
 		5: "REASON_ALREADY_PLAYING",
+		6: "REASON_GAME_DATA_MISMATCH",
 	}
 	JoinRejected_Reason_value = map[string]int32{
-		"REASON_UNSPECIFIED":      0,
-		"REASON_SESSION_FULL":     1,
-		"REASON_PROTOCOL_VERSION": 2,
-		"REASON_UNKNOWN_ZONE":     3,
-		"REASON_INVALID_NAME":     4,
-		"REASON_ALREADY_PLAYING":  5,
+		"REASON_UNSPECIFIED":        0,
+		"REASON_SESSION_FULL":       1,
+		"REASON_PROTOCOL_VERSION":   2,
+		"REASON_UNKNOWN_ZONE":       3,
+		"REASON_INVALID_NAME":       4,
+		"REASON_ALREADY_PLAYING":    5,
+		"REASON_GAME_DATA_MISMATCH": 6,
 	}
 )
 
@@ -769,7 +780,9 @@ func (*ClientMessage_RetrieveRequest) isClientMessage_Payload() {}
 // closed with 4004) and resumes it, see Welcome.resumed. Joining another zone
 // first removes the old seat (its connection closes with 4004 and a hooked
 // fish ends ABANDONED, not saved), then gives a fresh seat at a spawn point;
-// if the new zone refuses the join, the old seat is gone all the same.
+// if the new zone refuses the join (session full), the old seat is gone all
+// the same. A join refused for its protocol version, its game data hash or an
+// unknown zone never touches the old seat (see game_data_sha256).
 type JoinSession struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ProtocolVersion uint32                 `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
@@ -778,9 +791,24 @@ type JoinSession struct {
 	// Set by automatic reconnects: do not take the account's seat while it is
 	// actively played (movement input within the last few seconds);
 	// a seat that is idle, hidden or lost is taken over.
-	NoTakeover    bool `protobuf:"varint,4,opt,name=no_takeover,json=noTakeover,proto3" json:"no_takeover,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	NoTakeover bool `protobuf:"varint,4,opt,name=no_takeover,json=noTakeover,proto3" json:"no_takeover,omitempty"`
+	// V3: the hash of the game data the client was built with, lowercase hex,
+	// 64 characters (packages/game-data/datahash.mjs: sha256 of a manifest of
+	// the sha256 of species, gear, zones, fishing and progression .json, raw
+	// bytes). A declaration of version, not a result: the server only compares
+	// it with its own and refuses the join when they differ. It keeps an honest
+	// client consistent with the server; it is not an anti-cheat measure: a
+	// modified client can send the right hash with other data, and nothing
+	// changes because every gameplay result is computed by the server.
+	//
+	// The server checks a JoinSession in this order, all before it touches the
+	// account's seat (in this zone or another one): protocol_version
+	// (REASON_PROTOCOL_VERSION), then game_data_sha256 (REASON_GAME_DATA_MISMATCH;
+	// empty is a mismatch), then zone_id (REASON_UNKNOWN_ZONE). A join refused
+	// for any of these leaves the old seat as it was.
+	GameDataSha256 string `protobuf:"bytes,5,opt,name=game_data_sha256,json=gameDataSha256,proto3" json:"game_data_sha256,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *JoinSession) Reset() {
@@ -832,6 +860,13 @@ func (x *JoinSession) GetNoTakeover() bool {
 		return x.NoTakeover
 	}
 	return false
+}
+
+func (x *JoinSession) GetGameDataSha256() string {
+	if x != nil {
+		return x.GameDataSha256
+	}
+	return ""
 }
 
 // One movement input. The client produces exactly one per server tick
@@ -2920,12 +2955,13 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\n" +
 	"reel_input\x18\a \x01(\v2\x11.ufj.v1.ReelInputH\x00R\treelInput\x12D\n" +
 	"\x10retrieve_request\x18\b \x01(\v2\x17.ufj.v1.RetrieveRequestH\x00R\x0fretrieveRequestB\t\n" +
-	"\apayload\"\x86\x01\n" +
+	"\apayload\"\xb0\x01\n" +
 	"\vJoinSession\x12)\n" +
 	"\x10protocol_version\x18\x01 \x01(\rR\x0fprotocolVersion\x12\x17\n" +
 	"\azone_id\x18\x03 \x01(\tR\x06zoneId\x12\x1f\n" +
 	"\vno_takeover\x18\x04 \x01(\bR\n" +
-	"noTakeoverJ\x04\b\x02\x10\x03R\fdisplay_name\"l\n" +
+	"noTakeover\x12(\n" +
+	"\x10game_data_sha256\x18\x05 \x01(\tR\x0egameDataSha256J\x04\b\x02\x10\x03R\fdisplay_name\"l\n" +
 	"\n" +
 	"PlayerMove\x12\x10\n" +
 	"\x03seq\x18\x01 \x01(\rR\x03seq\x12\x13\n" +
@@ -2982,16 +3018,17 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\vworld_clock\x18\t \x01(\v2\x12.ufj.v1.WorldClockR\n" +
 	"worldClock\x12.\n" +
 	"\aweather\x18\n" +
-	" \x01(\v2\x14.ufj.v1.WeatherStateR\aweather\"\xea\x01\n" +
+	" \x01(\v2\x14.ufj.v1.WeatherStateR\aweather\"\x89\x02\n" +
 	"\fJoinRejected\x123\n" +
-	"\x06reason\x18\x01 \x01(\x0e2\x1b.ufj.v1.JoinRejected.ReasonR\x06reason\"\xa4\x01\n" +
+	"\x06reason\x18\x01 \x01(\x0e2\x1b.ufj.v1.JoinRejected.ReasonR\x06reason\"\xc3\x01\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13REASON_SESSION_FULL\x10\x01\x12\x1b\n" +
 	"\x17REASON_PROTOCOL_VERSION\x10\x02\x12\x17\n" +
 	"\x13REASON_UNKNOWN_ZONE\x10\x03\x12\x17\n" +
 	"\x13REASON_INVALID_NAME\x10\x04\x12\x1a\n" +
-	"\x16REASON_ALREADY_PLAYING\x10\x05\"L\n" +
+	"\x16REASON_ALREADY_PLAYING\x10\x05\x12\x1d\n" +
+	"\x19REASON_GAME_DATA_MISMATCH\x10\x06\"L\n" +
 	"\n" +
 	"PlayerInfo\x12\x1b\n" +
 	"\tplayer_id\x18\x01 \x01(\rR\bplayerId\x12!\n" +
@@ -3129,11 +3166,12 @@ const file_ufj_v1_game_proto_rawDesc = "" +
 	"\x04Pong\x12$\n" +
 	"\x0eclient_time_ms\x18\x01 \x01(\x04R\fclientTimeMs\x12\x1f\n" +
 	"\vserver_tick\x18\x02 \x01(\x04R\n" +
-	"serverTick*e\n" +
+	"serverTick*~\n" +
 	"\x0fProtocolVersion\x12 \n" +
 	"\x1cPROTOCOL_VERSION_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13PROTOCOL_VERSION_V1\x10\x01\x12\x17\n" +
-	"\x13PROTOCOL_VERSION_V2\x10\x02*d\n" +
+	"\x13PROTOCOL_VERSION_V2\x10\x02\x12\x17\n" +
+	"\x13PROTOCOL_VERSION_V3\x10\x03*d\n" +
 	"\rFishingMethod\x12\x1e\n" +
 	"\x1aFISHING_METHOD_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14FISHING_METHOD_FLOAT\x10\x01\x12\x19\n" +

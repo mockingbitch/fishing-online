@@ -49,12 +49,24 @@ db-down:
 server:
 	cd $(SERVER_DIR) && go run ./cmd/server
 
+# Fixture data is written to a fixed directory under .cache/ (git-ignored),
+# so a client can be built with the very same bytes: the server refuses a
+# join whose game data hash differs from its own
+# (docs/design/phase-7-game-data-version.md). Run the alternative Vite with
+# the UFJ_GAME_DATA_DIR printed on start. make-fixture.mjs marks the directory
+# with fixture.json; the server refuses marked data unless
+# GAME_DATA_ALLOW_FIXTURE=1, which is set here on the command line of these two
+# targets only, never exported for the whole Makefile.
+FIXTURE_DATA_ROOT := $(CURDIR)/.cache/game-data
+
 # The same server on test data: packages/game-data/fixtures/short-day.patch.json
-# applied to the real data in a new temporary directory, given as GAME_DATA_DIR.
-# There is no switch in the server; the fixture passes the same validation.
-# Listens on SERVER_ADDR like make server.
+# applied to the real data in .cache/game-data/short-day, given as GAME_DATA_DIR.
+# The fixture passes the same validation as the real data. Listens on
+# SERVER_ADDR like make server.
 server-short-day:
-	@dir=$$(mktemp -d) && node packages/game-data/make-fixture.mjs short-day $$dir && cd $(SERVER_DIR) && GAME_DATA_DIR=$$dir go run ./cmd/server
+	@dir='$(FIXTURE_DATA_ROOT)/short-day' && node packages/game-data/make-fixture.mjs short-day "$$dir" \
+		&& echo "client for this server: UFJ_GAME_DATA_DIR=$$dir" \
+		&& cd $(SERVER_DIR) && GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run ./cmd/server
 
 # The server on any fixtures of packages/game-data/fixtures, applied in order:
 #   make server-fixture FIXTURE=snakehead-lake
@@ -71,7 +83,9 @@ server-fixture:
 	@test -n "$(FIXTURE)" || { echo "usage: make server-fixture FIXTURE=<name>[,<name>...]"; exit 2; }
 	@docker compose exec -T db psql -U ufj -d ufj -tAc "SELECT 1 FROM pg_database WHERE datname = '$(FIXTURE_DB_NAME)'" | grep -q 1 \
 		|| docker compose exec -T db createdb -U ufj $(FIXTURE_DB_NAME)
-	@dir=$$(mktemp -d) && node packages/game-data/make-fixture.mjs $(FIXTURE) $$dir && cd $(SERVER_DIR) && DATABASE_URL='$(FIXTURE_DATABASE)' GAME_DATA_DIR=$$dir go run ./cmd/server
+	@dir='$(FIXTURE_DATA_ROOT)/$(FIXTURE)' && node packages/game-data/make-fixture.mjs '$(FIXTURE)' "$$dir" \
+		&& echo "client for this server: UFJ_GAME_DATA_DIR=$$dir" \
+		&& cd $(SERVER_DIR) && DATABASE_URL='$(FIXTURE_DATABASE)' GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run ./cmd/server
 
 web:
 	npm run dev:web

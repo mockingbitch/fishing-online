@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -71,7 +72,7 @@ func (h *harness) tick() {
 func (h *harness) join(name string) (*Member, *Peer) {
 	h.t.Helper()
 	peer := h.mgr.NewPeer()
-	m, reason, err := h.mgr.Join(context.Background(), joinReq(name), peer)
+	m, reason, err := h.mgr.Join(context.Background(), signed(h.mgr, joinReq(name)), peer)
 	if err != nil || m == nil {
 		h.t.Fatalf("join %q: member=%v reason=%v err=%v", name, m, reason, err)
 	}
@@ -132,17 +133,34 @@ func TestSessionAppliesOneQueuedInputPerTick(t *testing.T) {
 	}
 }
 
+// signed fills in the game data hash the manager expects, as a client built
+// with the same data does.
+func signed(m *Manager, req JoinRequest) JoinRequest {
+	req.GameDataSHA256 = m.DataHash()
+	return req
+}
+
 func TestManagerRejectsBeforeReachingASession(t *testing.T) {
 	h := newHarness(t, nil)
+	hash := h.mgr.DataHash()
+	other := strings.Repeat("0", 64)
 	cases := []struct {
 		name string
 		req  JoinRequest
 		want ufjv1.JoinRejected_Reason
 	}{
-		{"unknown zone", JoinRequest{ProtocolVersion: CurrentProtocolVersion, DisplayName: "An", ZoneID: "sea_99"}, ufjv1.JoinRejected_REASON_UNKNOWN_ZONE},
-		{"bad version", JoinRequest{ProtocolVersion: 99, DisplayName: "An", ZoneID: lakeID}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
-		{"bad version wins over unknown zone", JoinRequest{ProtocolVersion: 0, DisplayName: "An", ZoneID: "sea_99"}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
-		{"bad name", joinReq("\x00"), ufjv1.JoinRejected_REASON_INVALID_NAME},
+		{"unknown zone", JoinRequest{ProtocolVersion: CurrentProtocolVersion, GameDataSHA256: hash, DisplayName: "An", ZoneID: "sea_99"}, ufjv1.JoinRejected_REASON_UNKNOWN_ZONE},
+		{"bad version", JoinRequest{ProtocolVersion: 99, GameDataSHA256: hash, DisplayName: "An", ZoneID: lakeID}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		{"bad version wins over unknown zone", JoinRequest{ProtocolVersion: 0, GameDataSHA256: hash, DisplayName: "An", ZoneID: "sea_99"}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		// Order of design phase-7 section 5: version, hash, zone.
+		{"V2 client without a hash", JoinRequest{ProtocolVersion: CurrentProtocolVersion - 1, DisplayName: "An", ZoneID: lakeID}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		{"bad version wins over other data", JoinRequest{ProtocolVersion: 0, GameDataSHA256: other, DisplayName: "An", ZoneID: lakeID}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		{"no hash", JoinRequest{ProtocolVersion: CurrentProtocolVersion, DisplayName: "An", ZoneID: lakeID}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"other data", JoinRequest{ProtocolVersion: CurrentProtocolVersion, GameDataSHA256: other, DisplayName: "An", ZoneID: lakeID}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"hash in upper case", JoinRequest{ProtocolVersion: CurrentProtocolVersion, GameDataSHA256: strings.ToUpper(hash), DisplayName: "An", ZoneID: lakeID}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"hash with a newline", JoinRequest{ProtocolVersion: CurrentProtocolVersion, GameDataSHA256: hash + "\n", DisplayName: "An", ZoneID: lakeID}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"other data wins over unknown zone", JoinRequest{ProtocolVersion: CurrentProtocolVersion, GameDataSHA256: "junk", DisplayName: "An", ZoneID: "sea_99"}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"bad name", signed(h.mgr, joinReq("\x00")), ufjv1.JoinRejected_REASON_INVALID_NAME},
 	}
 	for _, c := range cases {
 		peer := h.mgr.NewPeer()
@@ -172,7 +190,7 @@ func TestOneSessionPerZoneAndFull(t *testing.T) {
 			t.Fatalf("join %d got id %d: players are not in one shared session", i, m.PlayerID())
 		}
 	}
-	m, reason, err := h.mgr.Join(context.Background(), joinReq("late"), h.mgr.NewPeer())
+	m, reason, err := h.mgr.Join(context.Background(), signed(h.mgr, joinReq("late")), h.mgr.NewPeer())
 	if err != nil || m != nil || reason != ufjv1.JoinRejected_REASON_SESSION_FULL {
 		t.Fatalf("join into full session: member=%v reason=%v err=%v", m, reason, err)
 	}
@@ -284,7 +302,7 @@ func TestShutdownClosesPeersAndStopsSessions(t *testing.T) {
 		t.Errorf("Move after shutdown: %v, want ErrClosed", err)
 	}
 	m.Leave(ReasonGone) // must not block
-	if _, _, err := h.mgr.Join(context.Background(), joinReq("late"), h.mgr.NewPeer()); !errors.Is(err, ErrClosed) {
+	if _, _, err := h.mgr.Join(context.Background(), signed(h.mgr, joinReq("late")), h.mgr.NewPeer()); !errors.Is(err, ErrClosed) {
 		t.Errorf("Join after shutdown: %v, want ErrClosed", err)
 	}
 }
@@ -308,6 +326,39 @@ func TestSubmitHonoursCallerContext(t *testing.T) {
 	cancel()
 	if err := m.Move(ctx, MoveInput{Seq: 2}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("Move with a full channel and cancelled ctx: %v, want context.Canceled", err)
+	}
+}
+
+// CurrentProtocolVersion is the highest value of the generated enum, as the
+// proto requires: a new value without switching the constant (or the other
+// way round) fails here.
+func TestCurrentProtocolVersionIsTheHighest(t *testing.T) {
+	highest := int32(0)
+	for _, v := range ufjv1.ProtocolVersion_value {
+		highest = max(highest, v)
+	}
+	if CurrentProtocolVersion != uint32(highest) {
+		t.Fatalf("CurrentProtocolVersion = %d, highest ProtocolVersion = %d", CurrentProtocolVersion, highest)
+	}
+}
+
+// NewManager refuses data without a well-formed hash: an empty one would
+// match every client that sends none.
+func TestNewManagerNeedsTheDataHash(t *testing.T) {
+	for _, hash := range []string{"", "abc", strings.Repeat("A", 64), strings.Repeat("0", 63) + "g", strings.Repeat("0", 65)} {
+		data := loadData(t)
+		data.Hash = hash
+		if _, err := NewManager(context.Background(), data, DefaultConfig(), quietLogger); err == nil || !strings.Contains(err.Error(), "game data hash") {
+			t.Errorf("hash %q: NewManager returned %v, want a game data hash error", hash, err)
+		}
+	}
+	data := loadData(t)
+	mgr, err := NewManager(context.Background(), data, DefaultConfig(), quietLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mgr.DataHash() != data.Hash {
+		t.Errorf("DataHash %q, want %q", mgr.DataHash(), data.Hash)
 	}
 }
 
@@ -357,7 +408,7 @@ func TestConcurrentClients(t *testing.T) {
 			defer wg.Done()
 			for round := 0; round < 20; round++ {
 				peer := h.mgr.NewPeer()
-				m, _, err := h.mgr.Join(ctx, joinReq("bot"), peer)
+				m, _, err := h.mgr.Join(ctx, signed(h.mgr, joinReq("bot")), peer)
 				if err != nil {
 					t.Errorf("Join: %v", err)
 					return

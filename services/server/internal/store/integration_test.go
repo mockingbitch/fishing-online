@@ -306,8 +306,8 @@ func TestIntegrationMigration0002RefusesNonEmptyTables(t *testing.T) {
 
 func TestIntegrationSchemaConstraints(t *testing.T) {
 	s, ctx := migrated(t)
-	if v := schemaVersion(t, s, ctx); v != 2 {
-		t.Fatalf("schema version = %d, want 2", v)
+	if v := schemaVersion(t, s, ctx); v != 3 {
+		t.Fatalf("schema version = %d, want 3", v)
 	}
 
 	// Named constraints of 0002.
@@ -526,7 +526,8 @@ func TestIntegrationCatchWriterAndRecentCatches(t *testing.T) {
 			SpeciesID: species, WeightG: weight,
 			BaitID: "corn", RodID: "basic_rod", ReelID: "basic_reel", LineID: "basic_line", HookID: "basic_hook",
 			Method: "float", LocationID: "freshwater_lake_01",
-			CaughtAt: started.Add(time.Duration(minute) * time.Minute),
+			CaughtAt:       started.Add(time.Duration(minute) * time.Minute),
+			GameDataSHA256: testDataHash,
 		}
 	}
 
@@ -612,5 +613,132 @@ func TestIntegrationCatchWriterAndRecentCatches(t *testing.T) {
 	nobody, err := s.RecentCatches(ctx, unknownUser, 20)
 	if err != nil || nobody == nil || len(nobody) != 0 {
 		t.Errorf("RecentCatches(unknown) = %v, %v; want an empty, non-nil slice", nobody, err)
+	}
+}
+
+// testDataHash is a well-formed game data hash.
+var testDataHash = strings.Repeat("0123456789abcdef", 4)
+
+// 0003 adds game_sessions.game_data_sha256 to a database that already holds
+// sessions and catches: the old rows stay, with NULL.
+func TestIntegrationMigration0003KeepsOldSessions(t *testing.T) {
+	all, err := EmbeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) < 3 || all[2].Name != "game_data_hash" {
+		t.Fatalf("migration 3 is %+v, want game_data_hash", all[2])
+	}
+	s, ctx := openTestStore(t)
+	if _, err := s.migrate(ctx, discardLogger(), all[:2]); err != nil {
+		t.Fatalf("migrate to 0002: %v", err)
+	}
+	user, err := s.CreateUser(ctx, "olduser", "Old", testHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionID, _ := uuid.New()
+	catchID, _ := uuid.New()
+	started := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	// The insert of 0002's schema, without the new column.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO game_sessions (id, location_id, started_at) VALUES ($1, 'freshwater_lake_01', $2)`,
+		sessionID.String(), started); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `
+		INSERT INTO catch_records (catch_id, player_id, session_id, fish_species_id, weight_g, bait_id, rod_id, reel_id,
+			line_id, hook_id, fishing_method, location_id, caught_at, validation_status)
+		VALUES ($1, $2, $3, 'tilapia', 300, 'b', 'r', 'e', 'l', 'h', 'float', 'freshwater_lake_01', $4, 'validated')`,
+		catchID.String(), user.ID.String(), sessionID.String(), started); err != nil {
+		t.Fatal(err)
+	}
+	if applied, err := s.Migrate(ctx, discardLogger()); err != nil || applied != 1 {
+		t.Fatalf("Migrate over 0002 data: applied %d, %v; want 1", applied, err)
+	}
+	var hash *string
+	if err := s.pool.QueryRow(ctx, `SELECT game_data_sha256 FROM game_sessions WHERE id = $1`, sessionID.String()).Scan(&hash); err != nil {
+		t.Fatal(err)
+	}
+	if hash != nil {
+		t.Errorf("old session has game data hash %q, want NULL", *hash)
+	}
+	var catches int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM catch_records`).Scan(&catches); err != nil || catches != 1 {
+		t.Fatalf("catches after 0003: %d (%v), want 1", catches, err)
+	}
+}
+
+// The session row of a catch records the game data hash; a record without a
+// valid one still lands, its session with NULL, and the writer says so. The
+// column itself refuses anything but 64 lowercase hex characters.
+func TestIntegrationGameDataHash(t *testing.T) {
+	s, ctx := migrated(t)
+	user, err := s.CreateUser(ctx, "hasher", "Hasher", testHash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := time.Date(2026, 12, 15, 8, 0, 0, 0, time.UTC)
+	newRec := func(hash string) CatchRecord {
+		catchID, _ := uuid.New()
+		sessionID, _ := uuid.New()
+		return CatchRecord{
+			CatchID: catchID, UserID: user.ID, SessionID: sessionID, SessionStartedAt: started,
+			SpeciesID: "tilapia", WeightG: 400,
+			BaitID: "bran", RodID: "basic_rod", ReelID: "basic_reel", LineID: "basic_line", HookID: "basic_hook",
+			Method: "float", LocationID: "freshwater_lake_01", CaughtAt: started.Add(time.Minute),
+			GameDataSHA256: hash,
+		}
+	}
+	stored := func(rec CatchRecord) *string {
+		t.Helper()
+		var hash *string
+		if err := s.pool.QueryRow(ctx, `
+			SELECT g.game_data_sha256 FROM catch_records c JOIN game_sessions g ON g.id = c.session_id
+			WHERE c.catch_id = $1`, rec.CatchID.String()).Scan(&hash); err != nil {
+			t.Fatalf("catch %s (hash %q) not stored: %v", rec.CatchID, rec.GameDataSHA256, err)
+		}
+		return hash
+	}
+
+	good := newRec(testDataHash)
+	if err := s.InsertCatch(ctx, good); err != nil {
+		t.Fatal(err)
+	}
+	if h := stored(good); h == nil || *h != testDataHash {
+		t.Errorf("stored hash %v, want %s", h, testDataHash)
+	}
+	for _, bad := range []string{"", "ABC", strings.ToUpper(testDataHash)} {
+		rec := newRec(bad)
+		if err := s.InsertCatch(ctx, rec); err != nil {
+			t.Fatalf("hash %q: %v; the fish must not be lost to the hash", bad, err)
+		}
+		if h := stored(rec); h != nil {
+			t.Errorf("hash %q stored as %q, want NULL", bad, *h)
+		}
+	}
+
+	// Through the writer: written, with a warning.
+	logs := &syncBuffer{}
+	w := NewCatchWriter(s, slog.New(slog.NewTextHandler(logs, nil)), 0)
+	empty := newRec("")
+	w.Submit(empty)
+	w.Submit(newRec(testDataHash))
+	closeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if err := w.Close(closeCtx); err != nil {
+		t.Fatal(err)
+	}
+	if h := stored(empty); h != nil {
+		t.Errorf("writer stored %q for an empty hash", *h)
+	}
+	if n := strings.Count(logs.String(), "catch without game data hash"); n != 1 || strings.Contains(logs.String(), "rejected by the database") {
+		t.Errorf("want exactly one warning and no rejection:\n%s", logs)
+	}
+
+	// The CHECK of 0003.
+	for _, bad := range []string{"", "abc", strings.ToUpper(testDataHash), testDataHash + "0"} {
+		id, _ := uuid.New()
+		_, err := s.pool.Exec(ctx, `INSERT INTO game_sessions (id, location_id, game_data_sha256) VALUES ($1, 'l', $2)`, id.String(), bad)
+		wantSQLState(t, err, "23514")
 	}
 }

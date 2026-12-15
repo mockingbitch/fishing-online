@@ -24,6 +24,12 @@ type BuildInfo struct {
 	Version   string `json:"version"`
 	Phase     string `json:"phase"`
 	GoVersion string `json:"goVersion"`
+	// GameDataSHA256 is the hash of the game data the server runs on
+	// (gamedata.Data.Hash), for a deploy to compare with the client build.
+	GameDataSHA256 string `json:"gameDataSha256"`
+	// GameDataFixtures lists the fixtures of that data; empty (never null)
+	// for the shipped data.
+	GameDataFixtures []string `json:"gameDataFixtures"`
 }
 
 type api struct {
@@ -37,6 +43,9 @@ type api struct {
 // route out. accounts serves the account endpoints; nil makes them answer
 // 503 (a server started without a database).
 func NewHandler(logger *slog.Logger, db Pinger, info BuildInfo, ws http.Handler, accounts *Accounts) http.Handler {
+	if info.GameDataFixtures == nil {
+		info.GameDataFixtures = []string{}
+	}
 	a := &api{logger: logger, db: db, info: info}
 
 	mux := http.NewServeMux()

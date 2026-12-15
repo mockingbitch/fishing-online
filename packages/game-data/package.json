@@ -30,7 +30,11 @@
       "types": "./bell.d.mts",
       "default": "./bell.mjs"
     },
-    "./bottom-tip-vectors": "./testdata/bottom-tip-vectors.json"
+    "./bottom-tip-vectors": "./testdata/bottom-tip-vectors.json",
+    "./datahash": {
+      "types": "./datahash.d.mts",
+      "default": "./datahash.mjs"
+    }
   },
   "scripts": {
     "validate": "node check.mjs",

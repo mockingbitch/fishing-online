@@ -34,10 +34,18 @@ import (
 //   - tilapia notice a bait from 13 m with a chance of 1 per second,
 //     approach at 2 m/s, inspect for 0.1-0.2 s and always take.
 //
-// The directory can also be given to a real server as GAME_DATA_DIR.
+// The directory carries the fixture marker (gamedata.FixtureMarkerFile):
+// the fixtures of realDir's own marker, if any, then "fast-bite". It can
+// also be given to a real server as GAME_DATA_DIR together with
+// GAME_DATA_ALLOW_FIXTURE=1.
 func FastBiteDir(tb testing.TB, realDir string) string {
 	tb.Helper()
 	dir := tb.TempDir()
+	source, err := gamedata.ReadFixtureMarker(realDir)
+	if err != nil {
+		tb.Fatalf("fixture marker of %s: %v", realDir, err)
+	}
+	WriteFixtureMarker(tb, dir, append(source, FastBiteFixture)...)
 	edit := func(name string, change func(root map[string]any)) {
 		raw, err := os.ReadFile(filepath.Join(realDir, name))
 		if err != nil {
@@ -102,6 +110,33 @@ func FastBiteDir(tb testing.TB, realDir string) string {
 		}
 	})
 	return dir
+}
+
+// FastBiteFixture is the name FastBiteDir adds to the fixture marker.
+const FastBiteFixture = "fast-bite"
+
+// WriteFixtureMarker writes dir/fixture.json naming the fixtures, in order,
+// without repeats. It writes nothing when names is empty.
+func WriteFixtureMarker(tb testing.TB, dir string, names ...string) {
+	tb.Helper()
+	if len(names) == 0 {
+		return
+	}
+	seen := map[string]bool{}
+	var unique []string
+	for _, n := range names {
+		if !seen[n] {
+			seen[n] = true
+			unique = append(unique, n)
+		}
+	}
+	out, err := json.Marshal(map[string][]string{"fixtures": unique})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, gamedata.FixtureMarkerFile), append(out, '\n'), 0o600); err != nil {
+		tb.Fatal(err)
+	}
 }
 
 // LoadFastBites loads the fixture of FastBiteDir.
@@ -171,10 +206,13 @@ var fixtureName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 // extension of MergePatch) keyed by data file name without .json, to the
 // data in realDir and writes every data file into a temporary directory.
 // The top level "note" of a patch is documentation and is not applied.
-// packages/game-data/fixtures.mjs applies the same files the same way.
+// packages/game-data/fixtures.mjs applies the same files the same way. The
+// directory carries the fixture marker naming the fixtures (none when names
+// is empty). Its bytes differ from what make-fixture.mjs writes, so its
+// game data hash does too.
 func FixtureDir(tb testing.TB, realDir string, names ...string) string {
 	tb.Helper()
-	files := []string{"species", "gear", "zones", "fishing", "progression"}
+	files := gamedata.DataFiles
 	known := map[string]bool{"note": true}
 	docs := map[string]any{}
 	for _, f := range files {
@@ -217,6 +255,7 @@ func FixtureDir(tb testing.TB, realDir string, names ...string) string {
 		}
 	}
 	dir := tb.TempDir()
+	WriteFixtureMarker(tb, dir, names...)
 	for _, f := range files {
 		out, err := json.MarshalIndent(docs[f], "", "  ")
 		if err != nil {

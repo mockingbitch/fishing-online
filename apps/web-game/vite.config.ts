@@ -1,12 +1,14 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 import pkg from './package.json' with { type: 'json' };
+import { gameDataHashPlugin } from './scripts/gameDataHashPlugin.mjs';
 
 /** The Go server (services/server). The client only ever talks to it through this proxy in dev. */
 const SERVER_ORIGIN = 'http://localhost:8080';
 
 export default defineConfig({
-  plugins: [react()],
+  // gameDataHashPlugin: virtual:ufj-game-data-hash and dist/game-data.sha256 (docs/design/phase-7-game-data-version.md).
+  plugins: [react(), gameDataHashPlugin()],
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },

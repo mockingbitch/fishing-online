@@ -36,7 +36,8 @@ import { fakeClassOf, FakeJournal } from './fakeJournal';
  *   input numbering, and sends the last FishingResult again if it happened at most
  *   lostAfterS before the player stopped being present (design section 4 and 7).
  * - Join checks run in the order version, zone, seat of the account, capacity; a rejection
- *   is followed by a close with code 4000.
+ *   is followed by a close with code 4000. The version is V3; the server's game data hash check
+ *   (REASON_GAME_DATA_MISMATCH) is not copied: the fake runs in the page on the client's own data.
  * - With `enforcePresence` (the Phase 4 server): a fight is frozen while no PlayerMove came
  *   within presentLeaseS (no fishing step; reel and slip speed 0, not wearing); `away` is
  *   set after awayAfterS without PlayerMove; a connection that closes or stays silent for
@@ -687,7 +688,8 @@ export class FakeServer {
   }
 
   private join(version: number, zoneId: string, noTakeover: boolean, account: FakeAccount, peer: Peer): FakePlayer | JoinRejected_Reason {
-    if (version !== ProtocolVersion.V2) return JoinRejected_Reason.PROTOCOL_VERSION;
+    // Only the version is checked: the fake runs in the page, on the same game data as the client.
+    if (version !== ProtocolVersion.V3) return JoinRejected_Reason.PROTOCOL_VERSION;
     if (zoneId !== this.options.zone.id) return JoinRejected_Reason.UNKNOWN_ZONE;
     for (const player of this.players.values()) {
       if (player.userId !== account.userId) continue;

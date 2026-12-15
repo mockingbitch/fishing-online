@@ -189,11 +189,24 @@ async function openPlayer(browser, username, label, viewport) {
   });
   const login = await ensureLoggedIn(page, url, username);
   await page.goto(url, { waitUntil: 'load' });
-  const joined = await page
-    .waitForFunction(() => window.__ufjDebug?.game?.()?.net.state.kind === 'joined' && window.__ufjDebug.game().world.ready, { timeout: 60000, polling: 300 })
-    .then(() => true, () => false);
+  // Phase 7: a refused join (other than already-playing, which the client retries once) is final for this
+  // build: stop waiting at once and say why, instead of a generic timeout after 60 s.
+  const settled = await page
+    .waitForFunction(
+      () => {
+        const game = window.__ufjDebug?.game?.();
+        const state = game?.net.state;
+        if (state?.kind === 'rejected' && state.reason !== 'already-playing') return state;
+        return state?.kind === 'joined' && game.world.ready ? state : null;
+      },
+      { timeout: 60000, polling: 300 },
+    )
+    .then((handle) => handle.jsonValue(), () => null);
+  const joined = settled?.kind === 'joined';
+  const rejected = settled?.kind === 'rejected' ? settled.reason : null;
+  if (rejected) log(`${label}: the server REJECTED the join, reason ${rejected}`);
   const cdp = await page.createCDPSession();
-  return { label, username, context, page, errors, login, joined, cdp, loads, vite };
+  return { label, username, context, page, errors, login, joined, rejected, cdp, loads, vite };
 }
 
 // ---------------------------------------------------------------- A's angler (condensed from fishing-real.mjs)
@@ -372,8 +385,8 @@ let b = null;
 try {
   a = await openPlayer(browserA, USER_A, 'A', { width: viewAW, height: viewAH });
   b = await openPlayer(browser, USER_B, 'B', { width: 1280, height: 720 });
-  check('Hai người chơi vào phòng bằng cookie', pass(a.joined && b.joined), 'ensureLoggedIn (fetch trong page) rồi mở game; chờ net.state.kind === "joined"', { A: a.joined, B: b.joined, displayNameA: a.login.user.displayName, displayNameB: b.login.user.displayName });
-  if (!a.joined || !b.joined) throw new Error('both players must be in the session to go on');
+  check('Hai người chơi vào phòng bằng cookie', pass(a.joined && b.joined), 'ensureLoggedIn (fetch trong page) rồi mở game; chờ net.state.kind === "joined"', { A: a.joined, B: b.joined, rejectedA: a.rejected, rejectedB: b.rejected, displayNameA: a.login.user.displayName, displayNameB: b.login.user.displayName });
+  if (!a.joined || !b.joined) throw new Error(`both players must be in the session to go on${a.rejected || b.rejected ? ` (server rejected the join: A ${a.rejected ?? '-'}, B ${b.rejected ?? '-'})` : ''}`);
   await sleep(2500);
 
   const idA = (await look(a.page)).wire.selfId;

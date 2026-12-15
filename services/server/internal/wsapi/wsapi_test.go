@@ -150,6 +150,8 @@ func cookieHeader(token string) http.Header {
 type client struct {
 	t  *testing.T
 	ws *websocket.Conn
+	// hash is the game data hash of the server, which joinMsg declares.
+	hash string
 }
 
 func (s *testServer) dial() *client {
@@ -178,7 +180,7 @@ func (s *testServer) dialToken(token string) *client {
 		s.t.Fatalf("dial: %v", err)
 	}
 	s.t.Cleanup(func() { _ = ws.CloseNow() })
-	return &client{t: s.t, ws: ws}
+	return &client{t: s.t, ws: ws, hash: s.data.Hash}
 }
 
 func (c *client) send(msg *ufjv1.ClientMessage) {
@@ -254,10 +256,18 @@ func (c *client) expectClose(want websocket.StatusCode) {
 	}
 }
 
-func joinMsg() *ufjv1.ClientMessage {
+// joinMsg is the JoinSession of a current client built with the server's
+// game data.
+func (c *client) joinMsg() *ufjv1.ClientMessage {
+	return joinSessionMsg(session.CurrentProtocolVersion, c.hash, lakeID, false)
+}
+
+func joinSessionMsg(version uint32, hash, zone string, noTakeover bool) *ufjv1.ClientMessage {
 	return &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{
-		ProtocolVersion: uint32(ufjv1.ProtocolVersion_PROTOCOL_VERSION_V2),
-		ZoneId:          lakeID,
+		ProtocolVersion: version,
+		ZoneId:          zone,
+		NoTakeover:      noTakeover,
+		GameDataSha256:  hash,
 	}}}
 }
 
@@ -269,7 +279,7 @@ func moveMsg(seq uint32, dirX, dirZ float32, run bool, yaw float32) *ufjv1.Clien
 
 func (c *client) join() *ufjv1.Welcome {
 	c.t.Helper()
-	c.send(joinMsg())
+	c.send(c.joinMsg())
 	msg := c.recv()
 	if msg.GetWelcome() == nil {
 		c.t.Fatalf("first message after join = %v, want Welcome", msg)
@@ -434,9 +444,17 @@ func TestJoinRejectedThenClosed(t *testing.T) {
 		msg  *ufjv1.ClientMessage
 		want ufjv1.JoinRejected_Reason
 	}{
-		{"protocol version V1", &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{ProtocolVersion: 1, ZoneId: lakeID}}}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
-		{"protocol version from the future", &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{ProtocolVersion: 3, ZoneId: lakeID}}}, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
-		{"unknown zone", &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{ProtocolVersion: 2, ZoneId: "nowhere"}}}, ufjv1.JoinRejected_REASON_UNKNOWN_ZONE},
+		{"protocol version V1", joinSessionMsg(1, "", lakeID, false), ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		// A client from before V3 has no hash; it must hear "out of date",
+		// which it understands, not the reason it does not know.
+		{"protocol version V2", joinSessionMsg(2, "", lakeID, false), ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		{"protocol version V2 with the right hash", joinSessionMsg(2, s.data.Hash, lakeID, false), ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		{"protocol version from the future", joinSessionMsg(session.CurrentProtocolVersion+1, s.data.Hash, lakeID, false), ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		{"no game data hash", joinSessionMsg(session.CurrentProtocolVersion, "", lakeID, false), ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"other game data", joinSessionMsg(session.CurrentProtocolVersion, strings.Repeat("0", 64), lakeID, false), ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"game data hash in upper case", joinSessionMsg(session.CurrentProtocolVersion, strings.ToUpper(s.data.Hash), lakeID, false), ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"other game data and an unknown zone", joinSessionMsg(session.CurrentProtocolVersion, "junk", "nowhere", false), ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"unknown zone", joinSessionMsg(session.CurrentProtocolVersion, s.data.Hash, "nowhere", false), ufjv1.JoinRejected_REASON_UNKNOWN_ZONE},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -463,7 +481,7 @@ func TestSessionFullOverWebSocket(t *testing.T) {
 		t.Fatalf("%d distinct ids for %d players", len(ids), s.zone.MaxPlayers)
 	}
 	late := s.dial()
-	late.send(joinMsg())
+	late.send(late.joinMsg())
 	msg := late.recv()
 	if msg.GetJoinRejected().GetReason() != ufjv1.JoinRejected_REASON_SESSION_FULL {
 		t.Fatalf("extra client got %v, want JoinRejected(SESSION_FULL)", msg)
@@ -482,7 +500,7 @@ func TestMessagesBeforeJoinAreIgnored(t *testing.T) {
 	// The connection is still usable and the first thing sent is the Welcome
 	// (no Pong for the pre-join ping); the pre-join move was not applied.
 	w := cl.join()
-	cl.send(joinMsg()) // a second join is ignored too
+	cl.send(cl.joinMsg()) // a second join is ignored too
 	snap := cl.recvUntil("snapshot", func(m *ufjv1.ServerMessage) bool {
 		if m.GetPong() != nil || m.GetWelcome() != nil || m.GetJoinRejected() != nil {
 			t.Fatalf("unexpected %v after join", m)
@@ -567,9 +585,7 @@ func TestAbruptDisconnectHoldsTheSeat(t *testing.T) {
 		return st != nil && st.GetAway()
 	})
 	back := s.dialToken(token)
-	back.send(&ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{
-		ProtocolVersion: uint32(ufjv1.ProtocolVersion_PROTOCOL_VERSION_V2), ZoneId: lakeID, NoTakeover: true,
-	}}})
+	back.send(joinSessionMsg(session.CurrentProtocolVersion, back.hash, lakeID, true))
 	w := back.recv().GetWelcome()
 	if w == nil || !w.GetResumed() || w.GetPlayerId() != id {
 		t.Fatalf("reconnect got %v, want a resumed Welcome for player %d", w, id)
@@ -942,7 +958,7 @@ func TestOnlyMoveAndPingCountAsActivity(t *testing.T) {
 	defer close(stop)
 	go func() {
 		empty, _ := proto.Marshal(&ufjv1.ClientMessage{})
-		again, _ := proto.Marshal(joinMsg())
+		again, _ := proto.Marshal(squatter.joinMsg())
 		for i := 0; ; i++ {
 			select {
 			case <-stop:

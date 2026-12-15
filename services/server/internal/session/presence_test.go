@@ -46,6 +46,9 @@ type seatRig struct {
 	sink            *fakeSink
 	seat            gamedata.SessionTicks
 	gear            *gamedata.Gear
+	// dataHash is the hash of the rig's game data, which its room's catch
+	// records carry.
+	dataHash string
 }
 
 func newSeatRig(t *testing.T, seed uint32, players int) *seatRig {
@@ -56,7 +59,7 @@ func newSeatRig(t *testing.T, seed uint32, players int) *seatRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &seatRig{rig: g, moving: make([]bool, players), pinging: make([]bool, players), sink: &fakeSink{}, seat: seat, gear: data.Gear}
+	s := &seatRig{rig: g, moving: make([]bool, players), pinging: make([]bool, players), sink: &fakeSink{}, seat: seat, gear: data.Gear, dataHash: data.Hash}
 	for i := range s.moving {
 		s.moving[i] = true
 	}
@@ -384,8 +387,9 @@ func TestFightFreezesWithoutPlayerMoveAndResumesExactly(t *testing.T) {
 			SpeciesID: res.GetSpeciesId(), WeightG: res.GetWeightG(),
 			BaitID: s.gear.BaitID, RodID: s.gear.RodID, ReelID: s.gear.ReelID, LineID: s.gear.LineID, HookID: s.gear.HookID,
 			Method: "float", LocationID: lakeID, CaughtAt: testClock,
+			GameDataSHA256: s.dataHash,
 		}
-		if rec != want || rec.CatchID == uuid.Nil || rec.SessionID == uuid.Nil || rec.HookID == "" {
+		if rec != want || rec.CatchID == uuid.Nil || rec.SessionID == uuid.Nil || rec.HookID == "" || !gamedata.ValidHash(rec.GameDataSHA256) {
 			t.Fatalf("record\n%+v\nwant\n%+v", rec, want)
 		}
 		if s.player(0).reelWanted {
@@ -478,7 +482,7 @@ func TestShutdownWithDetachedPlayers(t *testing.T) {
 	h := newHarness(t, nil)
 	req := joinReq("An")
 	peer := h.mgr.NewPeer()
-	m, _, err := h.mgr.Join(context.Background(), req, peer)
+	m, _, err := h.mgr.Join(context.Background(), signed(h.mgr, req), peer)
 	if err != nil || m == nil {
 		t.Fatal(err)
 	}
@@ -630,12 +634,12 @@ func TestLeaveOfAReplacedConnectionIsIgnored(t *testing.T) {
 	h := newHarness(t, nil)
 	req := joinReq("An")
 	p1 := h.mgr.NewPeer()
-	m1, _, err := h.mgr.Join(context.Background(), req, p1)
+	m1, _, err := h.mgr.Join(context.Background(), signed(h.mgr, req), p1)
 	if err != nil || m1 == nil {
 		t.Fatal(err)
 	}
 	p2 := h.mgr.NewPeer()
-	m2, _, err := h.mgr.Join(context.Background(), req, p2)
+	m2, _, err := h.mgr.Join(context.Background(), signed(h.mgr, req), p2)
 	if err != nil || m2 == nil {
 		t.Fatalf("takeover: %v", err)
 	}

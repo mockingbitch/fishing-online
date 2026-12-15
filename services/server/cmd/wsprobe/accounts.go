@@ -145,3 +145,40 @@ func nextAccount() (int, error) {
 	probeAccounts.next++
 	return probeAccounts.next, nil
 }
+
+var (
+	serverHashMu sync.Mutex
+	serverHash   string
+)
+
+// gameDataHash is the game data hash the probe declares in JoinSession:
+// -game-data-sha256 if given, otherwise the server's own from
+// GET /api/v1/version, fetched once. The probe is a tool for testing a
+// server, so it trusts the server's data; a real client never does this, it
+// sends the hash of the data it was built with.
+func gameDataHash(ctx context.Context) (string, error) {
+	if *dataHash != "" {
+		return *dataHash, nil
+	}
+	serverHashMu.Lock()
+	defer serverHashMu.Unlock()
+	if serverHash != "" {
+		return serverHash, nil
+	}
+	status, body, _, err := apiCall(ctx, http.MethodGet, "/api/v1/version", nil, "")
+	if err != nil {
+		return "", fmt.Errorf("game data hash: %w", err)
+	}
+	var info struct {
+		GameDataSHA256   string   `json:"gameDataSha256"`
+		GameDataFixtures []string `json:"gameDataFixtures"`
+	}
+	if status != http.StatusOK || json.Unmarshal(body, &info) != nil || info.GameDataSHA256 == "" {
+		return "", fmt.Errorf("game data hash: GET /api/v1/version answered %d %s (a server from before the hash? pass -game-data-sha256)", status, body)
+	}
+	serverHash = info.GameDataSHA256
+	if len(info.GameDataFixtures) > 0 {
+		fmt.Printf("server runs fixture game data %v\n", info.GameDataFixtures)
+	}
+	return serverHash, nil
+}

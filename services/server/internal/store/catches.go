@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +37,17 @@ type CatchRecord struct {
 	Method           string
 	LocationID       string
 	CaughtAt         time.Time
+	// GameDataSHA256 is the hash of the game data the session runs on,
+	// stored on its game_sessions row. Always set by the rooms; a record
+	// without a valid one is still written, with NULL, and logged.
+	GameDataSHA256 string
 }
+
+var gameDataHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// hasGameDataHash reports whether the record carries a hash the column
+// accepts.
+func (r CatchRecord) hasGameDataHash() bool { return gameDataHashPattern.MatchString(r.GameDataSHA256) }
 
 // LogValue keeps every field in the log line, so a record that could not be
 // written can be re-entered by hand.
@@ -56,19 +67,28 @@ func (r CatchRecord) LogValue() slog.Value {
 		slog.String("method", r.Method),
 		slog.String("location_id", r.LocationID),
 		slog.Time("caught_at", r.CaughtAt),
+		slog.String("game_data_sha256", r.GameDataSHA256),
 	)
 }
 
 // InsertCatch writes one record in one transaction: the game session row
 // first (created on the first catch of the session, ended_at left NULL),
 // then the catch. A record whose CatchID is already stored is ignored.
+//
+// The session row carries the game data hash; a record without a valid one
+// writes NULL there (NULLIF): the column's CHECK would otherwise refuse the
+// insert with a class 23 error, which drops the fish for good.
 func (s *Store) InsertCatch(ctx context.Context, r CatchRecord) error {
+	hash := r.GameDataSHA256
+	if !r.hasGameDataHash() {
+		hash = ""
+	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO game_sessions (id, location_id, started_at)
-			VALUES ($1, $2, $3)
+			INSERT INTO game_sessions (id, location_id, started_at, game_data_sha256)
+			VALUES ($1, $2, $3, NULLIF($4, ''))
 			ON CONFLICT (id) DO NOTHING`,
-			pgUUID(r.SessionID), r.LocationID, r.SessionStartedAt); err != nil {
+			pgUUID(r.SessionID), r.LocationID, r.SessionStartedAt, hash); err != nil {
 			return fmt.Errorf("upsert game session: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `
@@ -330,6 +350,11 @@ func (w *CatchWriter) run() {
 // write stores one record, retrying by error class. It returns false only
 // when the writer was aborted before the record was written or dropped.
 func (w *CatchWriter) write(rec CatchRecord) bool {
+	if !rec.hasGameDataHash() {
+		// A bug upstream (the rooms always set it); the fish is written
+		// anyway, its session without a hash.
+		w.logger.Warn("catch without game data hash", "record", rec)
+	}
 	delay := w.backoffMin
 	for attempt := 1; ; attempt++ {
 		ctx, cancel := context.WithTimeout(w.abortCtx, w.attemptTimeout)

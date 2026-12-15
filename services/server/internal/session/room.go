@@ -26,7 +26,7 @@ type CatchSink interface {
 }
 
 // CurrentProtocolVersion is the only protocol version this server speaks.
-const CurrentProtocolVersion = uint32(ufjv1.ProtocolVersion_PROTOCOL_VERSION_V2)
+const CurrentProtocolVersion = uint32(ufjv1.ProtocolVersion_PROTOCOL_VERSION_V3)
 
 // JoinRequest is a JoinSession message plus the identity the transport
 // established for the connection. ProtocolVersion, ZoneID and NoTakeover
@@ -41,6 +41,10 @@ type JoinRequest struct {
 	// NoTakeover: do not take the account's seat while it is actively
 	// played (a PlayerMove within awayAfterS). Set by automatic reconnects.
 	NoTakeover bool
+	// GameDataSHA256 is the game data hash the client declares
+	// (JoinSession.game_data_sha256). Untrusted input: Manager.Join compares
+	// it with its own and nothing else reads it.
+	GameDataSHA256 string
 	// SeatToken is set by the Manager, never from the client: the token of
 	// the server-wide seat (seats.go) a new player of this join carries.
 	SeatToken uint64
@@ -222,6 +226,9 @@ type room struct {
 	seat gamedata.SessionTicks
 	// gear is the loadout written into catch records.
 	gear *gamedata.Gear
+	// dataHash is the game data hash written into catch records (the
+	// game_sessions row); the Manager sets it.
+	dataHash string
 	// sessionID and startedAt identify this run of the room in
 	// game_sessions.
 	sessionID uuid.UUID

@@ -5,6 +5,7 @@ import (
 
 	"github.com/ufj/server/internal/gamedata"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
+	"github.com/ufj/server/internal/session"
 )
 
 // The server-wide seat (docs/design/phase-6-river-step0.md section 4) over
@@ -21,12 +22,8 @@ func twoZoneServer(t *testing.T) *testServer {
 	}, nil, nil)
 }
 
-func joinZoneMsg(zone string, noTakeover bool) *ufjv1.ClientMessage {
-	return &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{
-		ProtocolVersion: uint32(ufjv1.ProtocolVersion_PROTOCOL_VERSION_V2),
-		ZoneId:          zone,
-		NoTakeover:      noTakeover,
-	}}}
+func (c *client) joinZoneMsg(zone string, noTakeover bool) *ufjv1.ClientMessage {
+	return joinSessionMsg(session.CurrentProtocolVersion, c.hash, zone, noTakeover)
 }
 
 // Joining the other zone closes the first zone's connection with 4004 and
@@ -40,7 +37,7 @@ func TestJoinOtherZoneClosesTheFirstWith4004(t *testing.T) {
 	watcher.join()
 
 	second := s.dialToken(token)
-	second.send(joinZoneMsg(otherZoneID, false))
+	second.send(second.joinZoneMsg(otherZoneID, false))
 	w := second.recv().GetWelcome()
 	if w == nil || w.GetZoneId() != otherZoneID || w.GetResumed() {
 		t.Fatalf("join to the other zone: %v", w)
@@ -68,7 +65,7 @@ func TestNoTakeoverToOtherZoneWhilePlayed(t *testing.T) {
 	first.send(moveMsg(1, 0, 0, false, 0))
 
 	second := s.dialToken(token)
-	second.send(joinZoneMsg(otherZoneID, true))
+	second.send(second.joinZoneMsg(otherZoneID, true))
 	msg := second.recv()
 	if msg.GetJoinRejected().GetReason() != ufjv1.JoinRejected_REASON_ALREADY_PLAYING {
 		t.Fatalf("got %v, want JoinRejected(ALREADY_PLAYING)", msg)
@@ -80,4 +77,47 @@ func TestNoTakeoverToOtherZoneWhilePlayed(t *testing.T) {
 		st := snapshotState(m.GetSnapshot(), id)
 		return st != nil && st.GetLastInputSeq() == 2
 	})
+}
+
+// A join refused for its protocol version or its game data hash never
+// touches the account's seat in another zone (design phase-7 section 4):
+// the first connection keeps playing, nothing is closed with 4004.
+func TestRefusedJoinKeepsTheSeatInTheOtherZone(t *testing.T) {
+	s := twoZoneServer(t)
+	_, token := s.newAccount("Keeper")
+	first := s.dialToken(token)
+	id := first.join().GetPlayerId()
+	seq := uint32(0)
+	for _, c := range []struct {
+		name string
+		msg  func(c *client) *ufjv1.ClientMessage
+		want ufjv1.JoinRejected_Reason
+	}{
+		{"old client", func(c *client) *ufjv1.ClientMessage { return joinSessionMsg(2, "", otherZoneID, false) }, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION},
+		{"other game data", func(c *client) *ufjv1.ClientMessage {
+			other := "0" + c.hash[1:]
+			if other == c.hash {
+				other = "1" + c.hash[1:]
+			}
+			return joinSessionMsg(session.CurrentProtocolVersion, other, otherZoneID, false)
+		}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+		{"no game data hash", func(c *client) *ufjv1.ClientMessage {
+			return joinSessionMsg(session.CurrentProtocolVersion, "", otherZoneID, false)
+		}, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH},
+	} {
+		second := s.dialToken(token)
+		second.send(c.msg(second))
+		if msg := second.recv(); msg.GetJoinRejected().GetReason() != c.want {
+			t.Fatalf("%s: got %v, want JoinRejected(%v)", c.name, msg, c.want)
+		}
+		second.expectClose(CloseJoinRejected)
+
+		seq++
+		want := seq
+		first.send(moveMsg(want, 0, 0, false, 0))
+		first.recvUntil(c.name+": the first seat still plays", func(m *ufjv1.ServerMessage) bool {
+			st := snapshotState(m.GetSnapshot(), id)
+			return st != nil && st.GetLastInputSeq() == want
+		})
+	}
 }

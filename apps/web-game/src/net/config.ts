@@ -28,6 +28,15 @@ export const reconnectConfig = {
   backoffMs: [500, 1000, 2000, 4000, 8000] as readonly number[],
   /** Added to awayAfterS before the one retry after REASON_ALREADY_PLAYING. */
   alreadyPlayingMarginMs: 500,
+  /**
+   * After REASON_PROTOCOL_VERSION or REASON_GAME_DATA_MISMATCH the join is tried again this often,
+   * in case the server is the side being updated (a new client met an old server during a deploy).
+   * Assumed (docs/design/phase-7-game-data-version.md section 13.2), not measured: sparse enough
+   * that a page left open puts no load on a server, short enough that the player does not wait long.
+   */
+  updateRetryMs: 20_000,
+  /** ... and for this long after the first such refusal; then the page stays on Reload. Assumed, as above. */
+  updateRetryWindowMs: 300_000,
 } as const;
 
 /** HTTP endpoints of the account API (design section 2.1). */

@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -122,11 +123,23 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	if err != nil {
 		return fmt.Errorf("game data (GAME_DATA_DIR=%s): %w", cfg.GameDataDir, err)
 	}
+	// Fixture data is refused before the database is opened: a fixture can
+	// change what a catch means (snakehead-lake puts a fourth species into
+	// the real lake id) and catches and stamps are permanent.
+	if len(data.Fixtures) > 0 && !cfg.GameDataAllowFixture {
+		return fmt.Errorf("game data (GAME_DATA_DIR=%s): fixture data (%s): refused; development sets GAME_DATA_ALLOW_FIXTURE=1",
+			cfg.GameDataDir, strings.Join(data.Fixtures, ","))
+	}
 	origins, err := wsapi.ParseOrigins(cfg.WSAllowedOrigins)
 	if err != nil {
 		return fmt.Errorf("WS_ALLOWED_ORIGINS: %w", err)
 	}
-	logger.Info("game data loaded", "dir", cfg.GameDataDir, "zones", len(data.Zones))
+	logger.Info("game data loaded", "dir", cfg.GameDataDir, "zones", len(data.Zones), "sha256", data.Hash, "fixtures", data.Fixtures)
+	if len(data.Fixtures) > 0 {
+		logger.Warn("GAME_DATA_ALLOW_FIXTURE is set: running on FIXTURE game data. Development only; "+
+			"clients must be built with the same data (UFJ_GAME_DATA_DIR) or every join is refused",
+			"fixtures", data.Fixtures, "sha256", data.Hash)
+	}
 
 	td := &teardown{logger: logger, drainTimeout: catchDrainTimeout}
 	defer td.run()
@@ -242,9 +255,11 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 
 	srv := &http.Server{
 		Handler: httpapi.NewHandler(logger, readiness, httpapi.BuildInfo{
-			Version:   version,
-			Phase:     phase,
-			GoVersion: runtime.Version(),
+			Version:          version,
+			Phase:            phase,
+			GoVersion:        runtime.Version(),
+			GameDataSHA256:   data.Hash,
+			GameDataFixtures: data.Fixtures,
 		}, ws, httpAcc),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,

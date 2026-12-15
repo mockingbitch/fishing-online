@@ -63,11 +63,11 @@ API hiện có:
 | `GET /ws` | WebSocket, frame nhị phân, mỗi frame một message Protobuf. Mã đóng liệt kê ở đầu file `.proto` |
 | Khác | 404 hoặc 405 dạng JSON |
 
-Biến môi trường: `DATABASE_URL` (bắt buộc), `SERVER_ADDR` (mặc định `:8080`), `GAME_DATA_DIR`, `WS_ALLOWED_ORIGINS`, `WS_MAX_CONNS_PER_IP`, `LOG_LEVEL`, `LOG_FORMAT`. `DATABASE_OPTIONAL=1` chỉ dùng khi phát triển: server chạy được khi database không trả lời. `Makefile` đặt sẵn `DATABASE_URL` trỏ tới database dev.
+Biến môi trường: `DATABASE_URL` (bắt buộc), `SERVER_ADDR` (mặc định `:8080`), `GAME_DATA_DIR`, `WS_ALLOWED_ORIGINS`, `WS_MAX_CONNS_PER_IP`, `LOG_LEVEL`, `LOG_FORMAT`. `DATABASE_OPTIONAL=1` chỉ dùng khi phát triển: server chạy được khi database không trả lời. `GAME_DATA_ALLOW_FIXTURE=1` chỉ dùng khi phát triển: cho server khởi động trên dữ liệu fixture (thư mục có `fixture.json`); mặc định tắt, chỉ `make server-short-day` và `make server-fixture` đặt trên dòng lệnh của chúng. `Makefile` đặt sẵn `DATABASE_URL` trỏ tới database dev.
 
 ### Database
 
-Migration đánh số, nhúng trong binary, tự áp dụng lúc khởi động, có checksum để chặn việc sửa file đã áp dụng. Migration `0001_init` tạo ba bảng của MVP:
+Migration đánh số, nhúng trong binary, tự áp dụng lúc khởi động, có checksum để chặn việc sửa file đã áp dụng. Migration `0001_init` tạo ba bảng của MVP (`0003_game_data_hash`, Phase 7, thêm `game_sessions.game_data_sha256`):
 
 | Bảng | Nội dung |
 |---|---|
@@ -105,6 +105,8 @@ Phần thế thân, chưa phải asset cuối: nhân vật là hình nộm dựn
 ### `packages/game-data`
 
 File JSON cho loài cá, thiết bị và khu vực, kèm `validate.mjs`, `geometry.mjs` (`isWalkable`, `inWater`, `worldBounds`: định nghĩa chuẩn của vùng đi được và vùng nước cho hồ và kênh, Phase 6; `validate.mjs` export lại) và `movement.mjs` (luật di chuyển tham chiếu). Mọi giá trị đang ở trạng thái `assumed`, lấy từ prototype Phase −1. Sức chứa người chơi là trường `maxPlayers` của từng khu vực.
+
+**Phiên bản dữ liệu (Phase 7):** `datahash.mjs` và `internal/gamedata/datahash.go` tính cùng một sha256 trên byte thô của 5 file (`species, gear, zones, fishing, progression`). Client nhúng hash lúc build qua plugin Vite (`apps/web-game/scripts/gameDataHashPlugin.mjs`, module ảo `virtual:ufj-game-data-hash`, file `dist/game-data.sha256`) và gửi trong `JoinSession` (V3); server từ chối khi lệch hoặc rỗng (`REASON_GAME_DATA_MISMATCH`), trước khi động tới chỗ của tài khoản. Client bị từ chối vì phiên bản thì hiện nút Reload (kèm query phá cache) và tự thử lại mỗi 20 s trong 5 phút. Thư mục do `make-fixture.mjs` hoặc `gamedatatest` sinh có `fixture.json`; server từ chối khởi động trên nó trừ khi `GAME_DATA_ALLOW_FIXTURE=1` (chỉ `make server-short-day` và `make server-fixture` đặt cờ này). `/api/v1/version` trả `gameDataSha256` và `gameDataFixtures`. Code luật dùng chung client cũng chạy (`movement.mjs`, `geometry.mjs`, `bell.mjs` và file cục bộ chúng import) khóa bằng sha256 trong `rules.lock.json`: đổi code luật mà không tăng phiên bản protocol thì `npm test` fail; đổi dữ liệu thì không cần tăng. Thiết kế: `docs/design/phase-7-game-data-version.md`.
 
 ### `packages/game-protocol`
 

@@ -377,6 +377,7 @@ func (c *conn) readLoop(ctx context.Context) (*session.Member, error) {
 				UserID:          c.user.ID,
 				DisplayName:     c.user.DisplayName,
 				NoTakeover:      j.GetNoTakeover(),
+				GameDataSHA256:  j.GetGameDataSha256(),
 			}, c.peer)
 			if err != nil {
 				c.peer.Close(session.ReasonShutdown)

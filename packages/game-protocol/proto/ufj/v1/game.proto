@@ -42,6 +42,9 @@ enum ProtocolVersion {
   // V2: the account comes from the session cookie of the WebSocket handshake;
   // JoinSession no longer carries a display name.
   PROTOCOL_VERSION_V2 = 2;
+  // V3: JoinSession.game_data_sha256 is required and must equal the hash of
+  // the game data the server runs on (REASON_GAME_DATA_MISMATCH otherwise).
+  PROTOCOL_VERSION_V3 = 3;
 }
 
 // ---------------------------------------------------------------- client -> server
@@ -69,7 +72,9 @@ message ClientMessage {
 // closed with 4004) and resumes it, see Welcome.resumed. Joining another zone
 // first removes the old seat (its connection closes with 4004 and a hooked
 // fish ends ABANDONED, not saved), then gives a fresh seat at a spawn point;
-// if the new zone refuses the join, the old seat is gone all the same.
+// if the new zone refuses the join (session full), the old seat is gone all
+// the same. A join refused for its protocol version, its game data hash or an
+// unknown zone never touches the old seat (see game_data_sha256).
 message JoinSession {
   // V1 field 2 was the display name, now taken from the account.
   reserved 2;
@@ -81,6 +86,21 @@ message JoinSession {
   // actively played (movement input within the last few seconds);
   // a seat that is idle, hidden or lost is taken over.
   bool no_takeover = 4;
+  // V3: the hash of the game data the client was built with, lowercase hex,
+  // 64 characters (packages/game-data/datahash.mjs: sha256 of a manifest of
+  // the sha256 of species, gear, zones, fishing and progression .json, raw
+  // bytes). A declaration of version, not a result: the server only compares
+  // it with its own and refuses the join when they differ. It keeps an honest
+  // client consistent with the server; it is not an anti-cheat measure: a
+  // modified client can send the right hash with other data, and nothing
+  // changes because every gameplay result is computed by the server.
+  //
+  // The server checks a JoinSession in this order, all before it touches the
+  // account's seat (in this zone or another one): protocol_version
+  // (REASON_PROTOCOL_VERSION), then game_data_sha256 (REASON_GAME_DATA_MISMATCH;
+  // empty is a mismatch), then zone_id (REASON_UNKNOWN_ZONE). A join refused
+  // for any of these leaves the old seat as it was.
+  string game_data_sha256 = 5;
 }
 
 // One movement input. The client produces exactly one per server tick
@@ -249,6 +269,10 @@ message JoinRejected {
     // JoinSession.no_takeover was set and the account's seat (in this zone or
     // another one) is being actively played on another connection.
     REASON_ALREADY_PLAYING = 5;
+    // V3: JoinSession.game_data_sha256 is not the hash of the server's game
+    // data (the client was built with other data, or is cached from an older
+    // release, or the server is still updating). Reloading the page may help.
+    REASON_GAME_DATA_MISMATCH = 6;
   }
   Reason reason = 1;
 }

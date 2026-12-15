@@ -205,3 +205,35 @@ func TestBaitProbeFixture(t *testing.T) {
 		}
 	}
 }
+
+// Every directory the helpers write is marked as fixture data, and a
+// fast-bite copy of a fixture keeps the names of its source.
+func TestFixtureMarkers(t *testing.T) {
+	loadFixtures := func(dir string) []string {
+		t.Helper()
+		data, err := gamedata.Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !gamedata.ValidHash(data.Hash) {
+			t.Errorf("hash %q", data.Hash)
+		}
+		return data.Fixtures
+	}
+	if got := loadFixtures(ShortDayDir(t, realDir)); !reflect.DeepEqual(got, []string{"short-day"}) {
+		t.Errorf("short day: %v", got)
+	}
+	twice := FixtureDir(t, realDir, "short-day", "weather-clear")
+	if got := loadFixtures(twice); !reflect.DeepEqual(got, []string{"short-day", "weather-clear"}) {
+		t.Errorf("two fixtures: %v", got)
+	}
+	if got := loadFixtures(FastBiteDir(t, realDir)); !reflect.DeepEqual(got, []string{FastBiteFixture}) {
+		t.Errorf("fast bite: %v", got)
+	}
+	if got := loadFixtures(FastBiteDir(t, twice)); !reflect.DeepEqual(got, []string{"short-day", "weather-clear", FastBiteFixture}) {
+		t.Errorf("fast bite over two fixtures: %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(FixtureDir(t, realDir), gamedata.FixtureMarkerFile)); !os.IsNotExist(err) {
+		t.Errorf("no fixture applied, yet a marker: %v", err)
+	}
+}

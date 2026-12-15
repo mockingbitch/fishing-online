@@ -9,6 +9,7 @@ import (
 	"github.com/coder/websocket"
 
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
+	"github.com/ufj/server/internal/session"
 )
 
 // handshakeStatus dials with header and returns the HTTP status (101 on
@@ -134,9 +135,7 @@ func TestJoinUsesTheAccount(t *testing.T) {
 	// A reconnect with no_takeover while this tab is playing is refused.
 	cl.send(moveMsg(1, 0, 0, false, 0))
 	other := s.dialToken(token)
-	other.send(&ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{
-		ProtocolVersion: uint32(ufjv1.ProtocolVersion_PROTOCOL_VERSION_V2), ZoneId: lakeID, NoTakeover: true,
-	}}})
+	other.send(joinSessionMsg(session.CurrentProtocolVersion, other.hash, lakeID, true))
 	if rej := other.recv().GetJoinRejected(); rej.GetReason() != ufjv1.JoinRejected_REASON_ALREADY_PLAYING {
 		t.Fatalf("got %v, want ALREADY_PLAYING", rej)
 	}

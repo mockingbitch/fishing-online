@@ -1,5 +1,5 @@
 import { reconnectConfig } from './config';
-import type { ConnectionState, NetView } from './gameClient';
+import type { ConnectionState, NetView, RejectReason } from './gameClient';
 import type { SessionTiming } from './sessionTiming';
 
 /**
@@ -17,6 +17,22 @@ const MANUAL_CODES = new Set([1000, 1007, 1008, 1009, 4000, 4003, 4006]);
 /** Close codes after which the connection is tried again by itself. */
 const AUTO_CODES = new Set([1001, 1006, 4001, 4002]);
 
+/**
+ * Refusals that say this build and the server's differ (docs/design/phase-7-game-data-version.md
+ * section 13.2): Reload cures them, or the server finishing its own update.
+ */
+export type UpdateReason = Extract<RejectReason, 'protocol-version' | 'game-data-mismatch'>;
+
+/** The update reason of a refused join, or null for any other state. */
+export function updateReasonOf(state: ConnectionState): UpdateReason | null {
+  if (state.kind !== 'rejected') return null;
+  return state.reason === 'protocol-version' || state.reason === 'game-data-mismatch' ? state.reason : null;
+}
+
+/**
+ * The kind of loss. A refused join is manual (no reconnect loop), except REASON_ALREADY_PLAYING;
+ * the two update reasons are manual too, and the Reconnector adds only its sparse update retry.
+ */
 export function classifyLoss(state: ConnectionState): LossKind | null {
   if (state.kind === 'rejected') return state.reason === 'already-playing' ? 'already-playing' : 'manual';
   if (state.kind !== 'disconnected') return null;
@@ -47,12 +63,23 @@ export type ReconnectStatus =
   | { kind: 'trying'; attempt: number }
   /** The tab is hidden: attempts wait until it shows again. */
   | { kind: 'paused' }
-  /** No more automatic attempts: the window is over, or the loss is not one to retry by itself. Offer Retry. */
-  | { kind: 'gave-up' }
+  /**
+   * No more automatic attempts: the window is over, or the loss is not one to retry by itself. Offer Retry.
+   * `update`: the attempts were the sparse retry after the server refused this build; offer Reload
+   * whatever the last attempt ran into (the server may have been down at that moment).
+   */
+  | { kind: 'gave-up'; update?: UpdateReason }
   /** The seat is played elsewhere. Offer "Play here", which takes it over. */
   | { kind: 'elsewhere' }
   /** The account is no longer logged in. */
-  | { kind: 'logged-out' };
+  | { kind: 'logged-out' }
+  /**
+   * The server refused this build (`reason`). Offer Reload; meanwhile the join is tried again every
+   * updateRetryMs for updateRetryWindowMs after the first refusal, in case the server is the side
+   * being updated, then the status becomes gave-up. `atMs`: when the next attempt is due, null while
+   * one is under way or while the tab is hidden (the attempt then waits until it shows).
+   */
+  | { kind: 'update-wait'; reason: UpdateReason; attempt: number; atMs: number | null };
 
 export type AuthCheck = () => Promise<'ok' | 'unauthorized' | 'unavailable'>;
 
@@ -67,6 +94,10 @@ export interface ReconnectorOptions {
   timing: SessionTiming;
   backoffMs?: readonly number[];
   alreadyPlayingMarginMs?: number;
+  /** Interval of the retry after an update refusal (reconnectConfig.updateRetryMs). */
+  updateRetryMs?: number;
+  /** How long after the first update refusal the retry goes on (reconnectConfig.updateRetryWindowMs). */
+  updateRetryWindowMs?: number;
   /** Milliseconds on a monotonic clock. */
   now: () => number;
   setTimeout: (callback: () => void, ms: number) => unknown;
@@ -91,7 +122,10 @@ export interface ReconnectorOptions {
  * - after REASON_ALREADY_PLAYING tries once more, awayAfterS + 0.5 s later (a link that
  *   only lost the server-to-client direction still looks like playing for that long);
  *   refused again, it offers "Play here";
- * - after a failed handshake asks /auth/me: 401 means logged out, 503 means keep trying.
+ * - after a failed handshake asks /auth/me: 401 means logged out, 503 means keep trying;
+ * - after REASON_PROTOCOL_VERSION or REASON_GAME_DATA_MISMATCH tries again only every 20 s, for
+ *   5 minutes (phase-7-game-data-version.md section 13.2); a lost connection in between (a server
+ *   restarting during its deploy) keeps that pace instead of the backoff.
  * It decides nothing about the game; it only calls connect().
  */
 export class Reconnector {
@@ -103,6 +137,12 @@ export class Reconnector {
   private lostAtMs: number | null = null;
   private attempt = 0;
   private alreadyPlayingRetried = false;
+  /** When the first update refusal of this loss arrived; null outside the update retry. */
+  private updateSinceMs: number | null = null;
+  private updateReason: UpdateReason = 'game-data-mismatch';
+  private updateAttempt = 0;
+  /** An update attempt fell due while the tab was hidden. */
+  private updateDue = false;
   private timer: unknown = null;
   private authToken = 0;
   private disposed = false;
@@ -179,7 +219,20 @@ export class Reconnector {
   }
 
   private handleLoss(state: ConnectionState): void {
+    const update = updateReasonOf(state);
+    if (update !== null) {
+      if (this.updateSinceMs === null) this.updateSinceMs = this.options.now();
+      this.updateReason = update;
+      this.scheduleUpdate();
+      return;
+    }
     const kind = classifyLoss(state);
+    if (kind === 'auto' && this.updateSinceMs !== null) {
+      // The server went away while this page waited for it to be updated: keep the sparse pace.
+      this.askAuth(state);
+      this.scheduleUpdate();
+      return;
+    }
     switch (kind) {
       case null:
         return;
@@ -206,21 +259,59 @@ export class Reconnector {
         return;
       case 'auto': {
         if (this.lostAtMs === null) this.lostAtMs = this.options.now();
-        const checkAuth = this.options.checkAuth;
-        if (state.kind === 'disconnected' && state.reason === 'connect-failed' && checkAuth) {
-          // Keep counting the backoff meanwhile; the answer may stop it.
-          const token = ++this.authToken;
-          void checkAuth().then(
-            (answer) => {
-              if (token === this.authToken && !this.disposed && answer === 'unauthorized') this.loggedOut();
-            },
-            () => {},
-          );
-        }
+        this.askAuth(state);
         this.scheduleBackoff();
         return;
       }
     }
+  }
+
+  /** After a failed handshake, asks whether the account is still logged in; attempts go on meanwhile. */
+  private askAuth(state: ConnectionState): void {
+    const checkAuth = this.options.checkAuth;
+    if (state.kind !== 'disconnected' || state.reason !== 'connect-failed' || !checkAuth) return;
+    const token = ++this.authToken;
+    void checkAuth().then(
+      (answer) => {
+        if (token === this.authToken && !this.disposed && answer === 'unauthorized') this.loggedOut();
+      },
+      () => {},
+    );
+  }
+
+  /** The next attempt of the update retry, or gave-up when it would fall outside the window. */
+  private scheduleUpdate(): void {
+    this.cancelTimer();
+    this.updateDue = false;
+    const since = this.updateSinceMs ?? this.options.now();
+    const interval = this.options.updateRetryMs ?? reconnectConfig.updateRetryMs;
+    const windowMs = this.options.updateRetryWindowMs ?? reconnectConfig.updateRetryWindowMs;
+    const atMs = this.options.now() + interval;
+    if (atMs - since > windowMs) {
+      this.setStatus({ kind: 'gave-up', update: this.updateReason });
+      return;
+    }
+    this.updateAttempt++;
+    const attempt = this.updateAttempt;
+    this.setStatus({ kind: 'update-wait', reason: this.updateReason, attempt, atMs });
+    this.timer = this.options.setTimeout(() => {
+      this.timer = null;
+      if (!this.disposed) this.updateAttemptNow(attempt);
+    }, interval);
+  }
+
+  private updateAttemptNow(attempt: number): void {
+    const windowMs = this.options.updateRetryWindowMs ?? reconnectConfig.updateRetryWindowMs;
+    if (this.updateSinceMs !== null && this.options.now() - this.updateSinceMs > windowMs) {
+      this.setStatus({ kind: 'gave-up', update: this.updateReason });
+      return;
+    }
+    this.setStatus({ kind: 'update-wait', reason: this.updateReason, attempt, atMs: null });
+    if (!this.options.isVisible()) {
+      this.updateDue = true;
+      return;
+    }
+    this.options.client.connect({ noTakeover: true });
   }
 
   private scheduleBackoff(): void {
@@ -260,6 +351,11 @@ export class Reconnector {
   private onVisibility(): void {
     if (this.disposed) return;
     const visible = this.options.isVisible();
+    if (visible && this.updateDue && this.current.kind === 'update-wait') {
+      this.updateDue = false;
+      this.updateAttemptNow(this.current.attempt);
+      return;
+    }
     if (!visible && this.current.kind === 'waiting') {
       this.cancelTimer();
       this.setStatus({ kind: 'paused' });
@@ -284,6 +380,9 @@ export class Reconnector {
     this.lostAtMs = null;
     this.attempt = 0;
     this.alreadyPlayingRetried = false;
+    this.updateSinceMs = null;
+    this.updateAttempt = 0;
+    this.updateDue = false;
     this.authToken++;
   }
 

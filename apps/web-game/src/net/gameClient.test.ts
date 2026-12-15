@@ -3,6 +3,7 @@ import { CastRejected_Reason, ClientMessageSchema, FishingMethod, FishingPhase, 
 import { describe, expect, it, vi } from 'vitest';
 import { loadZone, DEFAULT_ZONE_ID } from '../game/world/zone';
 import { connectionText } from '../ui/connectionText';
+import { GAME_DATA_SHA256 } from './gameDataVersion';
 import { GameClient, RTT_SAMPLES, type ConnectionState, type FishingEvent, type GameClientOptions } from './gameClient';
 import { encode, FakeServer } from './testing/fakeServer';
 import { SimNetwork } from './testing/simNetwork';
@@ -109,10 +110,13 @@ describe('GameClient joining', () => {
     expect(link.sent).toHaveLength(1);
     const payload = fromBinary(ClientMessageSchema, link.sent[0]!).payload;
     expect(payload.case).toBe('joinSession');
-    expect(payload.value).toMatchObject({ protocolVersion: ProtocolVersion.V2, zoneId: zone.id, noTakeover: false });
+    expect(payload.value).toMatchObject({ protocolVersion: ProtocolVersion.V3, zoneId: zone.id, noTakeover: false });
+    // V3 carries the hash of the game data this client was built with (docs/design/phase-7-game-data-version.md).
+    expect(payload.case === 'joinSession' && payload.value.gameDataSha256).toBe(GAME_DATA_SHA256);
+    expect(GAME_DATA_SHA256).toMatch(/^[0-9a-f]{64}$/);
     // The version sent is the highest one the generated enum knows.
     const versions = Object.values(ProtocolVersion).filter((v): v is number => typeof v === 'number');
-    expect(ProtocolVersion.V2).toBe(Math.max(...versions));
+    expect(ProtocolVersion.V3).toBe(Math.max(...versions));
     // An automatic reconnect asks not to take a seat that is being played.
     client.leave();
     client.connect({ noTakeover: true });
@@ -142,7 +146,31 @@ describe('GameClient joining', () => {
     });
   });
 
+  it('sends the game data hash it is given instead of the built one (tests inject it)', () => {
+    const other = 'ab'.repeat(32);
+    const { link, client } = manualClient({ gameDataSha256: other });
+    client.connect({ noTakeover: true });
+    link.handlers!.open();
+    const payload = fromBinary(ClientMessageSchema, link.sent[0]!).payload;
+    expect(payload.case === 'joinSession' && payload.value).toMatchObject({ protocolVersion: ProtocolVersion.V3, gameDataSha256: other, noTakeover: true });
+  });
+
+  it('turns REASON_GAME_DATA_MISMATCH (6) into the neutral update sentence with Reload, not Retry', () => {
+    const { link, client } = manualClient();
+    client.connect();
+    link.handlers!.open();
+    link.handlers!.message(frame(encode({ case: 'joinRejected', value: { reason: JoinRejected_Reason.GAME_DATA_MISMATCH } })));
+    link.handlers!.close(4000);
+    const state = client.getView().state;
+    expect(state).toEqual({ kind: 'rejected', reason: 'game-data-mismatch' });
+    const text = connectionText(state);
+    expect(text.message).toBe('The game was updated. Reload the page. If this message comes back, the server is still updating: wait a minute.');
+    expect(text.canReload).toBe(true);
+    expect(text.canRetry).toBe(false);
+  });
+
   it.each([
+    [JoinRejected_Reason.GAME_DATA_MISMATCH, 'game-data-mismatch'],
     [JoinRejected_Reason.SESSION_FULL, 'session-full'],
     [JoinRejected_Reason.PROTOCOL_VERSION, 'protocol-version'],
     [JoinRejected_Reason.UNKNOWN_ZONE, 'unknown-zone'],

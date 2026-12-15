@@ -431,7 +431,7 @@ func TestShutdownWhileALoaderRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := mgr.Join(context.Background(), joinReq("Ana"), mgr.NewPeer()); err != nil {
+	if _, _, err := mgr.Join(context.Background(), signed(mgr, joinReq("Ana")), mgr.NewPeer()); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -457,7 +457,7 @@ func TestSessionLoadsOncePerAccountThroughChurn(t *testing.T) {
 	req := joinReq("Ana")
 	for range 5 {
 		peer := h.mgr.NewPeer()
-		m, _, err := h.mgr.Join(context.Background(), req, peer)
+		m, _, err := h.mgr.Join(context.Background(), signed(h.mgr, req), peer)
 		if err != nil || m == nil {
 			t.Fatalf("join: %v", err)
 		}

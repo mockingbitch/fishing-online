@@ -20,6 +20,7 @@ import {
 import { isValidTickRate } from '../game/player/inputRate';
 import { checkWorldClock, weatherFromWire } from '../game/world/sky/worldTime';
 import { fishingStateProblem } from './fishingMessages';
+import { GAME_DATA_SHA256 } from './gameDataVersion';
 import { WorldState } from './worldState';
 import type { Transport, TransportFactory } from './transport';
 
@@ -30,6 +31,8 @@ export type RejectReason =
   | 'invalid-name'
   /** The account's seat is being played elsewhere and the join asked not to take it (no_takeover). */
   | 'already-playing'
+  /** This client was built with other game data than the server runs (docs/design/phase-7-game-data-version.md). */
+  | 'game-data-mismatch'
   | 'unspecified';
 
 export type DisconnectReason =
@@ -149,6 +152,11 @@ export interface GameClientOptions {
    * Empty or absent: the zone's default bait. Only the development build sets it (`?bait=`, src/app/devBait.ts).
    */
   baitId?: string;
+  /**
+   * Hash of the game data sent in JoinSession (V3). Absent: the hash of the data this client was
+   * built with (gameDataVersion.ts). Tests set another value.
+   */
+  gameDataSha256?: string;
 }
 
 /** How many Ping round trips the displayed value is the minimum of. */
@@ -178,6 +186,7 @@ const REJECT_REASONS: Record<number, RejectReason> = {
   [JoinRejected_Reason.UNKNOWN_ZONE]: 'unknown-zone',
   [JoinRejected_Reason.INVALID_NAME]: 'invalid-name',
   [JoinRejected_Reason.ALREADY_PLAYING]: 'already-playing',
+  [JoinRejected_Reason.GAME_DATA_MISMATCH]: 'game-data-mismatch',
 };
 
 function toMoveState(state: PlayerState): MoveState {
@@ -382,9 +391,10 @@ export class GameClient {
     this.send({
       case: 'joinSession',
       value: {
-        protocolVersion: ProtocolVersion.V2,
+        protocolVersion: ProtocolVersion.V3,
         zoneId: this.options.zoneId,
         noTakeover: this.noTakeover,
+        gameDataSha256: this.options.gameDataSha256 ?? GAME_DATA_SHA256,
       },
     });
   }

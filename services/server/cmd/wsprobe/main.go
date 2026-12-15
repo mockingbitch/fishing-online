@@ -7,6 +7,10 @@
 // probe01..probe24 (registering them on first use) and sends the session
 // cookie with the handshake. Each new client takes the next account.
 //
+// Since protocol V3 a join declares the game data hash; the probe sends the
+// server's own (GET /api/v1/version) unless -game-data-sha256 overrides it,
+// e.g. to see the refusal REASON_GAME_DATA_MISMATCH.
+//
 // Scenarios:
 //
 //	demo  two clients join; one runs into the lake; positions seen by the other are printed
@@ -54,6 +58,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
+	"github.com/ufj/server/internal/session"
 )
 
 var (
@@ -68,6 +73,7 @@ var (
 	method   = flag.String("method", "float", "fish: fishing method of every cast, float or bottom (the bottom scenario forces bottom)")
 	httpBase = flag.String("http", "", "base URL of the HTTP API (default: scheme and host of -url)")
 	password = flag.String("password", "probe-password-0001", "password of the probe accounts probe01..probe24")
+	dataHash = flag.String("game-data-sha256", "", "game data hash sent in JoinSession (default: the server's, from GET /api/v1/version)")
 )
 
 func main() {
@@ -226,10 +232,15 @@ func (c *client) join(ctx context.Context, name string) (*ufjv1.ServerMessage, e
 
 // joinWith sends JoinSession with the given no_takeover flag.
 func (c *client) joinWith(ctx context.Context, noTakeover bool) (*ufjv1.ServerMessage, error) {
-	err := c.send(ctx, &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{
-		ProtocolVersion: uint32(ufjv1.ProtocolVersion_PROTOCOL_VERSION_V2),
+	hash, err := gameDataHash(ctx)
+	if err != nil {
+		return nil, err
+	}
+	err = c.send(ctx, &ufjv1.ClientMessage{Payload: &ufjv1.ClientMessage_JoinSession{JoinSession: &ufjv1.JoinSession{
+		ProtocolVersion: session.CurrentProtocolVersion,
 		ZoneId:          *zone,
 		NoTakeover:      noTakeover,
+		GameDataSha256:  hash,
 	}}})
 	if err != nil {
 		return nil, err

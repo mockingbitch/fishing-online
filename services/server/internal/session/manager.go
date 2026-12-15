@@ -35,6 +35,9 @@ type Manager struct {
 	rules *progress.Rules
 	// world is the clock and the weather every room shares.
 	world worldSetup
+	// dataHash is the hash of the game data (gamedata.Data.Hash). A join
+	// must declare exactly this value; catch records carry it.
+	dataHash string
 
 	// mu guards the sessions map and the seat book (seats.go): seats,
 	// gates, nextSeatToken. Session state is never behind a lock; it belongs
@@ -53,6 +56,10 @@ type Manager struct {
 func NewManager(ctx context.Context, data *gamedata.Data, cfg Config, logger *slog.Logger) (*Manager, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
+	}
+	// Never an empty hash: "" == "" would let every client without one in.
+	if !gamedata.ValidHash(data.Hash) {
+		return nil, fmt.Errorf("game data hash %q is not 64 lowercase hex characters (data not read by gamedata.Load?)", data.Hash)
 	}
 	// A step must be far smaller than the zone's geometry at this tick rate;
 	// a zone that breaks this would let players cross water.
@@ -95,6 +102,7 @@ func NewManager(ctx context.Context, data *gamedata.Data, cfg Config, logger *sl
 		pondCfgs[id] = pc
 	}
 	return &Manager{
+		dataHash: data.Hash,
 		seat:     seat,
 		gear:     data.Gear,
 		rules:    rules,
@@ -117,6 +125,9 @@ func (m *Manager) NewPeer() *Peer { return NewPeer(m.cfg.OutboundQueueLen) }
 // TickRateHz returns the tick rate of the sessions.
 func (m *Manager) TickRateHz() int { return m.cfg.TickRateHz }
 
+// DataHash returns the game data hash a join must declare.
+func (m *Manager) DataHash() string { return m.dataHash }
+
 // Join handles a JoinSession. Exactly one of the results is meaningful:
 // a Member on success (the Welcome is then already queued on peer), a
 // rejection reason when member is nil and err is nil, or an error when the
@@ -137,11 +148,30 @@ func (m *Manager) TickRateHz() int { return m.cfg.TickRateHz }
 //
 // If the new zone is full after step 2, the old seat is gone all the same
 // (the accepted cost of design section 4).
+//
+// Before step 1 the request itself is checked, in this order, so a request
+// with several problems always gets the same reason and a refused one never
+// touches the account's seat: protocol version (PROTOCOL_VERSION), then the
+// declared game data hash (GAME_DATA_MISMATCH; empty is a mismatch), then
+// the zone (UNKNOWN_ZONE). The room does not check the hash again.
+// docs/design/phase-7-game-data-version.md section 5.
 func (m *Manager) Join(ctx context.Context, req JoinRequest, peer *Peer) (*Member, ufjv1.JoinRejected_Reason, error) {
 	// Version first: a client from another protocol version may not agree
 	// with us on what a zone id is.
 	if req.ProtocolVersion != CurrentProtocolVersion {
 		return nil, ufjv1.JoinRejected_REASON_PROTOCOL_VERSION, nil
+	}
+	// Then the data: a client built with other data may not agree with us
+	// on the zones either. Compared exactly; a client hash in another case
+	// or with spaces is a mismatch too.
+	if req.GameDataSHA256 != m.dataHash {
+		client := req.GameDataSHA256
+		if !gamedata.ValidHash(client) {
+			client = fmt.Sprintf("invalid (%d bytes)", len(req.GameDataSHA256))
+		}
+		m.logger.Info("join rejected: game data mismatch", "user_id", req.UserID,
+			"server_sha256", m.dataHash, "client_sha256", client)
+		return nil, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH, nil
 	}
 	if _, ok := m.zones[req.ZoneID]; !ok {
 		return nil, ufjv1.JoinRejected_REASON_UNKNOWN_ZONE, nil
@@ -203,6 +233,7 @@ func (m *Manager) sessionFor(zoneID string) (*Session, bool, error) {
 	s := newSession(zone, m.fishing[zoneID], m.ponds[zoneID], m.world, m.rules, m.cfg, m.logger)
 	s.room.seat = m.seat
 	s.room.gear = m.gear
+	s.room.dataHash = m.dataHash
 	s.room.onSeatTaken = func(user uuid.UUID, token uint64) { m.takeSeat(user, zoneID, token) }
 	s.room.onSeatFreed = func(user uuid.UUID, token uint64) { m.releaseSeat(user, zoneID, token) }
 	m.sessions[zoneID] = s

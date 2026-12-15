@@ -15,3 +15,6 @@ assets/_review/
 
 # Go binary built in place by `go build` in services/server
 services/server/server
+
+# Fixture game data written by make server-short-day / server-fixture
+.cache/

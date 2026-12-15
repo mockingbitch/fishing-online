@@ -35,6 +35,7 @@ Chạy cả server trong container: **hiện chưa chạy được.** `Dockerfil
 | `LOG_FORMAT` | `text` | `text` hoặc `json` |
 | `GAME_DATA_DIR` | `../../packages/game-data/data` | Thư mục chứa `zones.json`. Đường dẫn tương đối tính từ thư mục đang chạy server |
 | `DATABASE_OPTIONAL` | tắt | **Chỉ dùng khi phát triển.** Đặt `1` hoặc `true` thì server vẫn khởi động khi không có server database nào trả lời (database trả lời mà sai thì vẫn thoát): ghi một dòng WARNING, phục vụ `/ws` và gameplay bình thường, `/readyz` trả 503 với `"db":"not_migrated"` cho đến khi khởi động lại (kể cả khi database trở lại sau đó, vì schema chưa hề được kiểm tra), không chạy migration và không lưu gì. Không đặt (hoặc `0`, `false`) thì hành vi như cũ: thoát mã 1. `DATABASE_URL` vẫn bắt buộc và phải đúng cú pháp |
+| `GAME_DATA_ALLOW_FIXTURE` | tắt | **Chỉ dùng khi phát triển.** Đặt `1` hoặc `true` thì server khởi động được trên thư mục dữ liệu fixture (có `fixture.json`, do `packages/game-data/make-fixture.mjs` hoặc `gamedatatest` ghi). Không đặt (hoặc `0`, `false`) thì server thoát mã 1 trước khi mở database, với lỗi `fixture data (<tên>): refused`. Chỉ `make server-short-day` và `make server-fixture` đặt cờ này, trên dòng lệnh của chúng; không bao giờ đặt ở deployment |
 | `WS_MAX_CONNS_PER_IP` | `16` | Số kết nối `/ws` tối đa từ một địa chỉ (1–1024). Mặc định đủ cho hai hồ đầy tab trên máy dev, nơi mọi tab đi qua proxy Vite và đều đến từ `127.0.0.1` |
 | `WS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Danh sách origin của trình duyệt được mở `/ws`, cách nhau bằng dấu phẩy, dạng `http(s)://host[:port]`. Không hỗ trợ ký tự đại diện |
 
@@ -48,7 +49,7 @@ Trừ `/ws`, mọi phản hồi là JSON (`Content-Type: application/json; chars
 |---|---|
 | `GET /healthz` | 200 `{"status":"ok"}`. Process đang chạy; không chạm database. |
 | `GET /readyz` | 200 `{"status":"ok","db":"ok"}` khi PostgreSQL trả lời ping trong 2 giây. 503 `{"status":"unavailable","db":"unreachable"}` hoặc `"db":"timeout"` nếu không. Với `DATABASE_OPTIONAL` và khởi động không có database: luôn 503 `"db":"not_migrated"`. Lỗi chi tiết chỉ nằm trong log. |
-| `GET /api/v1/version` | 200 `{"version":"0.0.0","phase":"3","goVersion":"go1.27.3"}` |
+| `GET /api/v1/version` | 200 `{"version":"0.0.0","phase":"6","goVersion":"go1.27.1","gameDataSha256":"4544f6b7…","gameDataFixtures":[]}`. `gameDataSha256` là hash của 5 file dữ liệu server đang chạy (64 ký tự hex chữ thường), để bước deploy so với bản build client; `gameDataFixtures` liệt kê fixture của dữ liệu, mảng rỗng với dữ liệu thật |
 | `GET /ws` | Nâng cấp lên WebSocket (101). Xem mục "Realtime" bên dưới. Lỗi bắt tay trả về dạng văn bản: 426 nếu không phải yêu cầu nâng cấp, 403 nếu origin không được phép, 429 nếu địa chỉ này đã dùng hết số kết nối của nó, 503 nếu server đã đủ số kết nối hoặc đang tắt |
 | Đường dẫn khác | 404 `{"error":"not_found"}` |
 | Sai method | 405 `{"error":"method_not_allowed"}`, header `Allow: GET, HEAD` |
@@ -61,7 +62,7 @@ Hợp đồng message nằm ở `packages/game-protocol/proto/ufj/v1/game.proto`
 
 ### Luồng của một kết nối
 
-1. Client mở `/ws` rồi gửi `JoinSession{protocol_version, display_name, zone_id}`.
+1. Client mở `/ws` (tài khoản lấy từ cookie phiên của handshake) rồi gửi `JoinSession{protocol_version, zone_id, no_takeover, game_data_sha256}`. Từ V3 `protocol_version` phải là `PROTOCOL_VERSION_V3` và `game_data_sha256` phải bằng hash dữ liệu của server (`packages/game-data/datahash.mjs`, cùng giá trị với `/api/v1/version`); rỗng cũng tính là lệch.
 2. Server trả `Welcome` (id người chơi, tick rate, sức chứa, trạng thái của chính mình, danh sách người trong session kể cả mình). Người khác trong session nhận `PlayerJoined`.
 3. Mỗi tick client gửi một `PlayerMove` có `seq` tăng dần từ 1. Mỗi tick server gửi một `WorldSnapshot` chứa trạng thái mọi người chơi; `last_input_seq` là `seq` lớn nhất server đã áp dụng cho người đó.
 4. `Ping` được trả bằng `Pong` kèm `server_tick` hiện tại.
@@ -74,7 +75,7 @@ Hợp đồng message nằm ở `packages/game-protocol/proto/ufj/v1/game.proto`
 | Message trước khi join thành công, không phải `JoinSession` | Bỏ qua (vẫn tính vào giới hạn tần suất). Kết nối chưa join sau 10 giây thì bị đóng, mã 4001 |
 | `JoinSession` bị từ chối | Server gửi `JoinRejected{reason}` rồi đóng kết nối, mã 4000. Muốn thử lại thì mở kết nối mới |
 | `JoinSession` lần thứ hai sau khi đã join | Bỏ qua |
-| Thứ tự kiểm tra khi join | Phiên bản protocol (phải bằng `PROTOCOL_VERSION_V1`), khu vực có trong dữ liệu game, tên hiển thị, session còn chỗ (`maxPlayers` của khu vực) |
+| Thứ tự kiểm tra khi join | Phiên bản protocol (phải bằng `PROTOCOL_VERSION_V3`, nếu không: `REASON_PROTOCOL_VERSION`), rồi hash dữ liệu game (`REASON_GAME_DATA_MISMATCH`), rồi khu vực có trong dữ liệu game (`REASON_UNKNOWN_ZONE`); ba bước này nằm trước khi động tới chỗ của tài khoản ở khu vực khác, nên bị từ chối ở đây thì chỗ cũ giữ nguyên. Sau đó mới tới chỗ của tài khoản (`REASON_ALREADY_PLAYING` khi `no_takeover`) và session còn chỗ (`maxPlayers` của khu vực) |
 | Tên hiển thị | Xem mục "Tên hiển thị" bên dưới |
 | Frame không giải mã được thành `ClientMessage`, hoặc frame văn bản | Đóng kết nối, mã 1007 |
 | Frame lớn hơn 1024 byte | Đóng kết nối, mã 1009 |

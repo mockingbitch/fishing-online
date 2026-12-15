@@ -1,5 +1,6 @@
 import { create, fromBinary, toBinary, type MessageInitShape } from '@bufbuild/protobuf';
 import { ClientMessageSchema, FishingPhase, ProtocolVersion, ServerMessageSchema } from '@ufj/game-protocol';
+import { GAME_DATA_SHA256 } from '../gameDataVersion';
 import type { FakeServer } from './fakeServer';
 
 type ClientPayload = NonNullable<MessageInitShape<typeof ClientMessageSchema>['payload']>;
@@ -47,7 +48,7 @@ export class FakeBot {
     const connection = options.server.accept((frame) => this.receive(frame), () => {}, { userId: options.userId, displayName: options.displayName });
     this.send = (payload) => connection.receive(toBinary(ClientMessageSchema, create(ClientMessageSchema, { payload })));
     this.close = () => connection.close();
-    this.send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V2, zoneId: options.zoneId } });
+    this.send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V3, zoneId: options.zoneId, gameDataSha256: GAME_DATA_SHA256 } });
   }
 
   /** Call once per server tick, after it. */

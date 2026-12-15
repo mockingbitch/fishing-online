@@ -98,9 +98,9 @@ Có hai kết nối độc lập:
 
 | Trạng thái | Khi nào |
 |---|---|
-| connecting | Đã mở socket, đã gửi `JoinSession` (phiên bản protocol V1, id khu vực, tên hiển thị) |
+| connecting | Đã mở socket, đã gửi `JoinSession` (phiên bản protocol V3, id khu vực, `no_takeover`, `game_data_sha256`: hash của game-data mà bản build nhúng vào) |
 | joined | Nhận `Welcome` hợp lệ. `Welcome.players` gồm mọi người trong phiên **kể cả người vừa vào**; client giữ danh sách theo `player_id` nên không ai bị đếm hai lần |
-| rejected | Nhận `JoinRejected`: `session-full`, `protocol-version`, `unknown-zone`, `invalid-name`, `unspecified` |
+| rejected | Nhận `JoinRejected`: `session-full`, `protocol-version`, `unknown-zone`, `invalid-name`, `already-playing`, `game-data-mismatch`, `unspecified` |
 | disconnected | Xem bảng dưới |
 
 | Lý do disconnected | Khi nào |
@@ -116,6 +116,8 @@ Có hai kết nối độc lập:
 | `refused-by-server` | Mã đóng 1007, 1008, 1009 |
 
 Message có payload client không biết thì bỏ qua, để server mới hơn không làm hỏng client cũ.
+
+**Phiên bản game-data (Phase 7, `docs/design/phase-7-game-data-version.md`).** Plugin `scripts/gameDataHashPlugin.mjs` tính hash của 5 file game-data mà bundle nhúng vào (qua alias của `vite-alt` nếu có), cung cấp nó qua module ảo `virtual:ufj-game-data-hash` (`src/net/gameDataVersion.ts`) và ghi `dist/game-data.sha256` lúc build để bước deploy so với `GET /api/v1/version` `.gameDataSha256`. Server từ chối hash lệch bằng `game-data-mismatch`. Với `game-data-mismatch` và `protocol-version`, biểu ngữ hiện câu trung tính "The game was updated. Reload the page. If this message comes back, the server is still updating: wait a minute." và nút Reload (điều hướng tới cùng trang kèm `v=<thời điểm>`, giữ các query khác), không có Retry; `Reconnector` thử join lại mỗi 20 giây trong 5 phút (giả định, `reconnectConfig.updateRetryMs`/`updateRetryWindowMs`) rồi dừng. Bản dev in hash bằng `console.warn` và đặt ở `window.__ufjDebug.gameDataSha256`. `vite-alt` chạy với server fixture phải có `UFJ_GAME_DATA_DIR=<thư mục dữ liệu của server, đường tuyệt đối>`.
 
 Sau khi join, client gửi `Ping` mỗi 2 giây bằng timer, không phụ thuộc vòng render. Số "Ping (best)" trên bảng là **giá trị nhỏ nhất của 5 lần đo gần nhất**: một lần đo gồm cả thời gian Pong chờ trang xử lý (tới một frame), nên lấy nhỏ nhất mới gần với phần của mạng. Số này chỉ để hiển thị; không logic nào dùng nó.
 

@@ -108,6 +108,8 @@ func roomForTest(tb testing.TB, data *gamedata.Data, zone *gamedata.Zone, fishCf
 		}
 	}
 	r = newRoom(zone, fishCfg, pondCfg, mustWorld(tb, data, cfg), cfg, quietLogger)
+	// As the Manager does: catch records carry the data's hash.
+	r.dataHash = data.Hash
 	return r
 }
 

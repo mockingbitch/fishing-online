@@ -3,7 +3,7 @@
 - **Nguồn:** agent `game-architect`, 2026-12-15.
 - **Nợ được trả:** `docs/content/backlog.md`, mục "Nợ đưa sang chuẩn bị phát hành", hai dòng "Hash nội dung game-data giữa client và server" và "Chốt chặn fixture ở server production".
 - **Quyết định:** PLAN.md mục 15 (Phase 7) và mục 16 dòng "Thứ tự Phase 7" xếp việc này vào nhóm hạ tầng làm trước. Không đổi quyết định nào ở mục 16.
-- **Trạng thái:** review đối kháng thiết kế xong 2026-12-15 (hai reviewer): 0 BLOCKER, 2 MAJOR, 11 MINOR, 5 NIT. Đã sửa trong tài liệu này; mục 13 ghi các thay đổi và **thắng các mục trước khi mâu thuẫn**. Chưa cài.
+- **Trạng thái:** review đối kháng thiết kế xong 2026-12-15 (hai reviewer): 0 BLOCKER, 2 MAJOR, 11 MINOR, 5 NIT. Đã sửa trong tài liệu này; mục 13 ghi các thay đổi và **thắng các mục trước khi mâu thuẫn**. Đã cài 2026-12-15 (server, dữ liệu dùng chung, client); review đối kháng bản cài cùng ngày: 0 BLOCKER, 1 MAJOR (khóa luật, sửa ở 13.3), các MINOR đã sửa.
 
 ## 1. Vấn đề
 
@@ -266,9 +266,15 @@ Hai reviewer: A (bất biến, gian lận, tính đúng, hiệu năng), B (trả
 ### 13.3. Luật dùng chung: khóa bằng phiên bản protocol
 
 - Hash chỉ phủ dữ liệu. Mục 1 sửa lại cho đúng phạm vi này.
-- File mới `packages/game-data/rules.lock.json`: `protocolVersion` và sha256 của từng file vector dùng chung mà client cũng chạy: `testdata/movement-vectors.json`, `testdata/movement-vectors-channel.json`, `testdata/geometry-vectors.json`, `testdata/bottom-tip-vectors.json`. (`fight-vectors.json` không vào: fight chỉ ở server. `merge-patch-cases.json` không vào: chỉ dùng cho fixture.)
-- Test `node --test` của `game-data` tính lại sha256 của các file trên. Lệch với lock thì fail với câu: luật dùng chung đã đổi, tăng `ProtocolVersion` trong `game.proto` rồi chạy `node packages/game-data/check.mjs --update-rules-lock`.
-- `--update-rules-lock` từ chối ghi khi phiên bản lớn nhất trong enum `ProtocolVersion` của proto không lớn hơn `protocolVersion` trong lock. Đổi luật mà không tăng protocol thì không qua được `make test`.
+- File mới `packages/game-data/rules.lock.json`: `protocolVersion` và sha256 của từng **file code luật** mà client cũng chạy: `movement.mjs`, `geometry.mjs`, `bell.mjs` (`RULES_ENTRIES` trong `rules-lock.mjs`) cùng mọi file `.mjs` cục bộ mà chúng import, tìm bằng cách đọc câu `import`/`export ... from`/`import()` (bỏ qua gói ngoài và file khai báo kiểu `.d.mts`). Hiện là `bell.mjs`, `geometry.mjs`, `movement.mjs`. File dữ liệu JSON và `validate.mjs` không vào, vì không file luật nào import chúng.
+- **Đổi hướng sau review đối kháng bản cài (2026-12-15, MAJOR, cả hai reviewer).** Bản cài đầu khóa các file vector (`testdata/movement-vectors*.json`, `geometry-vectors.json`, `bottom-tip-vectors.json`). Cách đó sai hai chiều:
+  - Vector được sinh từ cả dữ liệu lẫn luật: `bottom-tip-vectors.json` đọc `species.json` và `fishing.json`, vector di chuyển đọc `zones` của hồ và của fixture `flat-channel`. Chỉnh một số cân bằng câu đáy sẽ buộc tăng protocol, trái mục 2 (đổi dữ liệu chỉ đổi hash dữ liệu).
+  - Sửa `bell.mjs` (code client chạy) không làm file vector nào đổi, nên không bị chặn.
+  
+  Khóa code luật thì đổi dữ liệu không đụng tới lock (hash dữ liệu đã lo phần đó), còn mọi thay đổi code luật client chạy đều bị bắt. Phần còn hở: hằng hay hàm client lấy từ `validate.mjs` (`SESSION_TICK_HZ`, `arcContains`, `isWalkable` re-export từ `geometry.mjs`) không bị khóa; trong đó `isWalkable` đã được khóa qua `geometry.mjs`.
+- Test `node --test` của `game-data` (`rules-lock.test.mjs`) tính lại sha256 của các file trên, kiểm danh sách khép kín theo import, và kiểm `protocolVersion` của lock bằng giá trị lớn nhất của enum `ProtocolVersion`. Lệch thì fail với câu: code luật dùng chung đã đổi, tăng `ProtocolVersion` trong `game.proto` rồi chạy `node packages/game-data/check.mjs --update-rules-lock`.
+- `--update-rules-lock` từ chối ghi khi file luật đổi mà phiên bản lớn nhất trong enum `ProtocolVersion` của proto không lớn hơn `protocolVersion` trong lock. Đổi luật mà không tăng protocol thì không qua được `make test`.
+- `.gitattributes` giữ LF cho `packages/game-data/*.mjs`, để checkout trên Windows không làm lệch sha256.
 - Ghi quy tắc này vào `.claude/rules/game-data.md`.
 
 ### 13.4. Hash rỗng

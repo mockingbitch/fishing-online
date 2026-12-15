@@ -48,6 +48,13 @@ type Data struct {
 	Fishing *Fishing
 	// Progression holds the weight classes and journal stamps.
 	Progression *Progression
+	// Hash is the version hash of the five files as read (HashFiles):
+	// lowercase hex, 64 characters. A client must declare the same value to
+	// join. Set by Load; Data built by hand has none until a test sets it.
+	Hash string
+	// Fixtures lists the fixtures the data was made from, from the
+	// directory's fixture.json; nil for the shipped data.
+	Fixtures []string
 }
 
 // ZoneBaits returns the bait ids a cast may carry in the zone, the default
@@ -159,14 +166,18 @@ func (z *Zone) checkChannelTickRate(tickRateHz int, step float64) error {
 }
 
 // Load reads and validates the game data in dir: zones, species, gear, the
-// fishing constants and progression, plus the references between them.
+// fishing constants and progression, plus the references between them. It
+// hashes the very bytes it parsed (Data.Hash) and reads the fixture marker,
+// if any (Data.Fixtures); a malformed marker is an error.
 func Load(dir string) (*Data, error) {
+	files := make(map[string][]byte, len(DataFiles))
 	read := func(name string) ([]byte, string, error) {
 		path := filepath.Join(dir, name)
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			return nil, path, fmt.Errorf("read game data: %w", err)
 		}
+		files[name[:len(name)-len(".json")]] = raw
 		return raw, path, nil
 	}
 	data := &Data{}
@@ -213,6 +224,12 @@ func Load(dir string) (*Data, error) {
 
 	if err := data.checkReferences(); err != nil {
 		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	if data.Hash, err = HashFiles(files); err != nil {
+		return nil, fmt.Errorf("%s: %w", dir, err)
+	}
+	if data.Fixtures, err = ReadFixtureMarker(dir); err != nil {
+		return nil, err
 	}
 	return data, nil
 }

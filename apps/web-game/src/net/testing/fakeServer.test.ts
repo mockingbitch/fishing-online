@@ -29,7 +29,7 @@ function connect(server: FakeServer, name = 'Tester') {
   );
   const send = (payload: NonNullable<Parameters<typeof create<typeof ClientMessageSchema>>[1]>['payload']) =>
     connection.receive(toBinary(ClientMessageSchema, create(ClientMessageSchema, { payload })));
-  send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V2, zoneId: zone.id } });
+  send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V3, zoneId: zone.id } });
   const move = (seq: number, dirX = 1) => send({ case: 'playerMove', value: { seq, dirX, dirZ: 0, run: false, yaw: 0 } });
   return { received, move };
 }
@@ -122,7 +122,7 @@ describe('FakeServer fishing', () => {
     const connection = server.accept((frame) => received.push(fromBinary(ServerMessageSchema, frame).payload), () => {});
     const send = (payload: NonNullable<Parameters<typeof create<typeof ClientMessageSchema>>[1]>['payload']) =>
       connection.receive(toBinary(ClientMessageSchema, create(ClientMessageSchema, { payload })));
-    send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V2, zoneId: zone.id } });
+    send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V3, zoneId: zone.id } });
     const fishing = () => {
       const last = [...received].reverse().find((payload) => payload.case === 'snapshot');
       return last?.case === 'snapshot' ? (last.value.fishing[0] ?? null) : null;
@@ -714,7 +714,7 @@ describe('FakeServer on a channel (flat-channel fixture)', async () => {
     const connection = server.accept((frame) => received.push(fromBinary(ServerMessageSchema, frame).payload), () => {});
     const send = (payload: NonNullable<Parameters<typeof create<typeof ClientMessageSchema>>[1]>['payload']) =>
       connection.receive(toBinary(ClientMessageSchema, create(ClientMessageSchema, { payload })));
-    send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V2, zoneId: channel.id } });
+    send({ case: 'joinSession', value: { protocolVersion: ProtocolVersion.V3, zoneId: channel.id } });
     server.step();
     send({ case: 'castRequest', value: { yaw, power } });
     server.step();

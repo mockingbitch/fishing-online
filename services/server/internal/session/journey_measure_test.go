@@ -190,6 +190,7 @@ func playJourneyFor(t *testing.T, data *gamedata.Data, fishCfg *fishing.Config, 
 	// wall clock, and the world clock turns at exactly game speed.
 	cfg.Now = func() time.Time { return tickTime(start, tick) }
 	r := newRoom(data.Zones[lakeID], fishCfg, pondCfg, mustWorld(t, data, cfg), cfg, quietLogger)
+	r.dataHash = data.Hash
 	var sa *strikeAngler
 	r.newAngler = func(rng fishing.Rand) angler {
 		sa = &strikeAngler{Angler: fishing.NewAngler(fishCfg, rng), rng: rng.(*fishing.RNG), data: data}

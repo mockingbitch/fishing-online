@@ -40,6 +40,12 @@
 // one float and one bottom cast, then, with more than one zone, switches zone through "Change spot" and
 // checks that a second tab back in <id> closes the first with 4004. The main run checks that "Change spot"
 // is absent with the shipped data (one zone).
+// --expect-reject=<reason> (only that case, after logging in; Phase 7, docs/design/phase-7-game-data-version.md): the
+// server must refuse the join with that reason (game-data-mismatch, protocol-version, ...): the session ends
+// rejected with it, the banner says so and offers Reload and no Retry, and Reload loads the same page with
+// v=<time> added and the other query parameters kept. Exit 0 when all of that holds, 1 otherwise.
+// Phase 7: every case that waits for the real server stops at once with exit 1 and the reason when the join
+// is refused (a refusal is not retried in a loop, so waiting out the timeout would tell nothing more).
 // Needs Google Chrome; set CHROME_PATH if it is not in a usual macOS or Linux location (lib/chrome.mjs).
 import zones from '@ufj/game-data/zones' with { type: 'json' };
 import os from 'node:os';
@@ -64,6 +70,8 @@ const bottomOnly = args.includes('--bottom');
 const zoneOnly = args.find((arg) => arg.startsWith('--zone='))?.slice('--zone='.length) ?? null;
 // Only the case where the game's chunk cannot be fetched (runs on the in-page fake server).
 const gameChunkFailure = args.includes('--game-chunk-failure');
+// --expect-reject=<reason>: only the refused-join case (expectRejectCase).
+const expectReject = args.find((arg) => arg.startsWith('--expect-reject='))?.slice('--expect-reject='.length) ?? null;
 const positional = args.filter((arg) => !arg.startsWith('--'));
 const url = positional[0] ?? 'http://localhost:5173/';
 const screenshotPath = positional[1];
@@ -242,6 +250,36 @@ async function openWorld(browser, url, { intercept } = {}) {
 const unexpectedErrors = (errors) => errors.filter((text) => !/Failed to load resource/.test(text) && !/WebSocket connection to .*\/ws' failed/.test(text));
 
 /**
+ * The connection state once it is joined, or refused for a reason the client does not retry by itself
+ * (already-playing is retried once, so it is waited through); null on timeout.
+ */
+const joinedOrRejected = (page, timeout) =>
+  page
+    .waitForFunction(
+      () => {
+        const state = window.__ufjDebug?.game?.()?.net.state;
+        return state && (state.kind === 'joined' || (state.kind === 'rejected' && state.reason !== 'already-playing')) ? state : null;
+      },
+      { timeout, polling: 200 },
+    )
+    .then((handle) => handle.jsonValue(), () => null);
+
+/**
+ * Phase 7: a join the server refused is final for this build, so there is nothing to wait for. Prints the
+ * reason and exits 1 at once. Left alone: anything but rejected, and already-playing (retried once).
+ */
+async function exitIfRejected(state, where) {
+  if (state?.kind !== 'rejected' || state.reason === 'already-playing') return;
+  const hint =
+    state.reason === 'game-data-mismatch'
+      ? ": the client embeds other game data than the server runs (a fixture server needs vite-alt with UFJ_GAME_DATA_DIR=<the server's data directory, absolute>)"
+      : '';
+  console.error(`SMOKE FAILED\n- ${where}: the server rejected the join, reason ${state.reason}${hint}`);
+  await browser.close().catch(() => {});
+  process.exit(1);
+}
+
+/**
  * Phase 6: the ground photo is blocked. The world still draws (loading cover gone, character
  * and terrain drawn, engine running) and the missing photo is reported to the player.
  */
@@ -410,7 +448,9 @@ async function dayCycleCase(browser, url, screenshotPath, failures) {
   const result = {};
   try {
     if (!ready) fail('the world never became ready');
-    await page.waitForFunction(() => window.__ufjDebug.game()?.net.state.kind === 'joined', { timeout: 30000 }).catch(() => fail('did not join the server'));
+    const joinState = await joinedOrRejected(page, 30000);
+    await exitIfRejected(joinState, 'day-cycle');
+    if (joinState?.kind !== 'joined') fail('did not join the server');
     const first = await page.evaluate(() => window.__ufjDebug.sky());
     result.hasClock = first.hasClock;
     if (!first.hasClock) fail('the server sent no world clock (is it the Phase 6 server?)');
@@ -1057,6 +1097,7 @@ async function bottomCase(browser, url, screenshotPath, failures) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       const g = await game();
+      await exitIfRejected(g?.net?.state, `bottom (waiting for ${what})`);
       if (test(g)) return g;
       if (Date.now() > deadline) {
         fail(`timed out waiting for ${what} (status ${g?.fishing.status}, phase ${g?.fishing.phase})`);
@@ -1210,6 +1251,7 @@ async function zoneCase(browser, url, zoneId, screenshotPath, failures) {
     const deadline = Date.now() + timeoutMs;
     for (;;) {
       const g = await on.evaluate(() => window.__ufjDebug?.game?.() ?? null);
+      await exitIfRejected(g?.net?.state, `zone (waiting for ${what})`);
       if (g && test(g)) return g;
       if (Date.now() > deadline) {
         fail(`timed out waiting for ${what} (net ${JSON.stringify(g?.net?.state)}, status ${g?.fishing?.status}, phase ${g?.fishing?.phase})`);
@@ -1452,6 +1494,105 @@ async function zoneCase(browser, url, zoneId, screenshotPath, failures) {
   return result;
 }
 
+/**
+ * Phase 7, --expect-reject=<reason>: against a server that refuses this build (for example a short-day server
+ * with a client built from the shipped data). The join ends rejected with `expected`, the banner shows the
+ * neutral update sentence with Reload and without Retry, no reconnect loop starts, and Reload loads the same
+ * page with v=<time> added (other query parameters kept), where the same build is refused again.
+ */
+async function expectRejectCase(browser, url, expected, screenshotPath, failures) {
+  const fail = (text) => failures.push(`expect-reject: ${text}`);
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (error) => errors.push(`pageerror: ${error.message}`));
+  // Every game socket that opens sends one JoinSession: one join attempt (performance.now() of the open).
+  await page.evaluateOnNewDocument(() => {
+    window.__joinSockets = [];
+    const Native = window.WebSocket;
+    window.WebSocket = class extends Native {
+      constructor(target, protocols) {
+        super(target, protocols);
+        if (new URL(String(target), location.href).pathname === '/ws') this.addEventListener('open', () => window.__joinSockets.push(Math.round(performance.now())));
+      }
+    };
+  });
+  const result = { expected };
+  const settle = () =>
+    page
+      .waitForFunction(
+        () => {
+          const state = window.__ufjDebug?.game?.()?.net.state;
+          return state && ['joined', 'rejected', 'disconnected'].includes(state.kind) ? state : null;
+        },
+        { timeout: 60000, polling: 200 },
+      )
+      .then((handle) => handle.jsonValue(), () => null);
+  const banner = () =>
+    page.evaluate(() => {
+      const el = document.querySelector('[data-testid="connection-banner"]');
+      return el
+        ? { state: el.dataset.state ?? null, reason: el.dataset.reason ?? null, text: el.querySelector('strong')?.textContent ?? null, reload: el.querySelector('[data-testid="reload"]') !== null, retry: el.querySelector('[data-testid="retry"]') !== null, dev: el.querySelector('[data-testid="dev-game-data"]')?.textContent ?? null }
+        : null;
+    });
+  try {
+    await page.goto(url, { waitUntil: 'load' });
+    result.state = await settle();
+    result.clientHash = await page.evaluate(() => window.__ufjDebug?.gameDataSha256 ?? null);
+    result.serverVersion = await page.evaluate(() => fetch('/api/v1/version').then((r) => r.json(), () => null)).catch(() => null);
+    if (result.state?.kind !== 'rejected' || result.state.reason !== expected) {
+      // Nothing else of this case can hold: stop here.
+      fail(`the join ended ${JSON.stringify(result.state)}, not rejected for ${expected}`);
+      return result;
+    }
+    // 60 s: on software WebGL under load the main thread can be busy compiling shaders for many seconds.
+    await page
+      .waitForFunction(() => document.querySelector('[data-testid="connection-banner"] [data-testid="reload"]') !== null, { timeout: 60000, polling: 250 })
+      .catch(() => fail('no banner with a Reload button within 60 s'));
+    await sleep(1500);
+    result.banner = await banner();
+    if (result.banner?.state !== 'rejected' || result.banner.reason !== expected) fail(`banner: ${JSON.stringify(result.banner)}`);
+    if (!/Reload the page/.test(result.banner?.text ?? '')) fail(`banner text: ${result.banner?.text}`);
+    if (!result.banner?.reload) fail('the banner has no Reload button');
+    if (result.banner?.retry) fail('the banner offers Retry, which the same build cannot pass');
+    // Development builds name the hash they embed, to compare with the server's.
+    if (expected === 'game-data-mismatch' && result.clientHash && !result.banner?.dev?.includes(result.clientHash)) fail(`no development line with this build's hash: ${result.banner?.dev}`);
+    // The world loads whether or not the server lets the player in; picture the banner over it.
+    result.worldReady = await page.waitForFunction(() => window.__ufjDebug.game()?.world.ready === true, { timeout: 60000, polling: 250 }).then(() => true, () => false);
+    if (screenshotPath) await page.screenshot({ type: 'png', path: screenshotPath });
+    // No reconnect loop: the join is tried again only every 20 s (src/net/config.ts updateRetryMs). Watch the
+    // attempts for 45 s after the first one: two or three retries, each 19-25 s after the previous attempt.
+    await page
+      .waitForFunction(() => window.__joinSockets.length > 0 && performance.now() - window.__joinSockets[0] >= 45000, { timeout: 120000, polling: 500 })
+      .catch(() => fail('no join attempt seen, or the page stopped'));
+    const opens = await page.evaluate(() => window.__joinSockets.filter((at) => at - window.__joinSockets[0] <= 45000));
+    result.joinRetriesIn45s = opens.length - 1;
+    result.joinAttemptGapsMs = opens.slice(1).map((at, i) => at - opens[i]);
+    if (result.joinRetriesIn45s < 2 || result.joinRetriesIn45s > 3) fail(`${result.joinRetriesIn45s} retries within 45 s of the first join attempt, expected 2 or 3 (one every 20 s)`);
+    const offBeat = result.joinAttemptGapsMs.filter((gap) => gap < 19000 || gap > 25000);
+    if (offBeat.length > 0) fail(`join attempts ${result.joinAttemptGapsMs.join(', ')} ms apart; each must be 19-25 s (${offBeat.some((gap) => gap < 19000) ? 'a reconnect loop' : 'the retry is late or stalled'})`);
+    result.bannerAfterRetries = await banner();
+    if (result.bannerAfterRetries?.reason !== expected || !result.bannerAfterRetries.reload) fail(`banner after the retries: ${JSON.stringify(result.bannerAfterRetries)}`);
+    // Reload: the same page with v=<time>; the other query parameters stay.
+    const before = new URL(page.url());
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 30000 }), page.click('[data-testid="reload"]')]);
+    const after = new URL(page.url());
+    result.reloadUrl = after.href;
+    const others = (u) => [...u.searchParams].filter(([key]) => key !== 'v').map((pair) => pair.join('=')).join('&');
+    if (!after.searchParams.get('v')) fail(`Reload went to ${after.href}, without v=`);
+    if (after.pathname !== before.pathname || others(after) !== others(before)) fail(`Reload changed the page: ${before.href} -> ${after.href}`);
+    result.afterReload = await settle();
+    if (result.afterReload?.kind !== 'rejected' || result.afterReload.reason !== expected) fail(`after Reload the join ended ${JSON.stringify(result.afterReload)}`);
+    result.consoleErrors = unexpectedErrors(errors);
+    if (result.consoleErrors.length > 0) fail(`console errors: ${result.consoleErrors.join(' | ')}`);
+  } finally {
+    await page.close();
+  }
+  return result;
+}
+
 const browser = await puppeteer.launch({
   executablePath: chromePath,
   headless: true,
@@ -1610,6 +1751,22 @@ if (firstPerson) {
   console.log('SMOKE OK (--first-person)');
   process.exit(0);
 }
+if (expectReject) {
+  let result = null;
+  try {
+    if (!login.loggedIn) failures.push(`expect-reject: could not log in (${login.why}); --expect-reject needs a game server`);
+    else result = await expectRejectCase(browser, url, expectReject, screenshotPath, failures);
+  } finally {
+    await browser.close();
+  }
+  console.log(JSON.stringify(result, null, 2));
+  if (failures.length > 0) {
+    console.error(`SMOKE FAILED\n- ${failures.join('\n- ')}`);
+    process.exit(1);
+  }
+  console.log(`SMOKE OK (--expect-reject=${expectReject})`);
+  process.exit(0);
+}
 if (zoneOnly) {
   let result = null;
   try {
@@ -1746,6 +1903,7 @@ try {
     () => ['joined', 'rejected', 'disconnected'].includes(document.querySelector('[data-testid="connection"]')?.dataset.state),
     { timeout: 20000 },
   );
+  await exitIfRejected(await page.evaluate(() => window.__ufjDebug?.game?.()?.net.state ?? null), 'main page');
   // Textures, lighting and props arrive after the first frames.
   await page
     .waitForFunction(() => !('__ufjDebug' in window) || window.__ufjDebug.game()?.assetsSettled === true, { timeout: 40000 })

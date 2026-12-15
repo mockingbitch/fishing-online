@@ -1,0 +1,97 @@
+{
+  "comment": "Shared cases of the game data hash (packages/game-data/datahash.mjs, docs/design/phase-7-game-data-version.md section 2). Files are base64 of raw bytes, keyed by name without .json; want is lowercase hex. Written once by an independent implementation (Python hashlib); run by datahash.test.mjs (node --test) and by gamedata.TestHashVectors (Go). A case has either \"want\" or \"error\": true.",
+  "manifestHeader": "ufj-game-data/1\n",
+  "files": [
+    "species",
+    "gear",
+    "zones",
+    "fishing",
+    "progression"
+  ],
+  "cases": [
+    {
+      "name": "utf8-vietnamese-lf",
+      "note": "UTF-8 Vietnamese text, LF line endings",
+      "files": {
+        "species": "ewogICJuYW1lIjogIkPDoSByw7QgcGhpIiwKICAibm90ZSI6ICJUcuG6r20gY+G7jyDEg24g4bufIHThuqduZyBnaeG7r2E7IG3hu5NpIGPDoW0iCn0K",
+        "gear": "eyJyb2RzIjpbXX0K",
+        "zones": "ewogICJ6b25lcyI6IFtdCn0K",
+        "fishing": "eyJ0aWNrUmF0ZSI6MzB9Cg==",
+        "progression": "eyJzdGFtcHMiOltdfQo="
+      },
+      "want": "b95b08476bb81e9a1dcc074b8478a4eb40ec301ddb3480168849f03cc8bae9b1"
+    },
+    {
+      "name": "crlf",
+      "note": "same text as utf8-vietnamese-lf with CRLF: raw bytes, so a different hash",
+      "files": {
+        "species": "ew0KICAibmFtZSI6ICJDw6EgcsO0IHBoaSIsDQogICJub3RlIjogIlRy4bqvbSBj4buPIMSDbiDhu58gdOG6p25nIGdp4buvYTsgbeG7k2kgY8OhbSINCn0NCg==",
+        "gear": "eyJyb2RzIjpbXX0K",
+        "zones": "ew0KICAiem9uZXMiOiBbXQ0KfQ0K",
+        "fishing": "eyJ0aWNrUmF0ZSI6MzB9Cg==",
+        "progression": "eyJzdGFtcHMiOltdfQo="
+      },
+      "want": "41b8dcf20cbeb5225566936c3e8b5f926ff88a650776508311e0eb8439529f85"
+    },
+    {
+      "name": "empty-file",
+      "note": "fishing.json is empty (zero bytes)",
+      "files": {
+        "species": "ewogICJuYW1lIjogIkPDoSByw7QgcGhpIiwKICAibm90ZSI6ICJUcuG6r20gY+G7jyDEg24g4bufIHThuqduZyBnaeG7r2E7IG3hu5NpIGPDoW0iCn0K",
+        "gear": "eyJyb2RzIjpbXX0K",
+        "zones": "ewogICJ6b25lcyI6IFtdCn0K",
+        "fishing": "",
+        "progression": "eyJzdGFtcHMiOltdfQo="
+      },
+      "want": "2be4c51500f7a8d9cb63a9a4f41ba2c344c2cd88be072c7c6de7e19e2de28cf1"
+    },
+    {
+      "name": "no-final-newline",
+      "note": "progression.json has no newline at the end",
+      "files": {
+        "species": "ewogICJuYW1lIjogIkPDoSByw7QgcGhpIiwKICAibm90ZSI6ICJUcuG6r20gY+G7jyDEg24g4bufIHThuqduZyBnaeG7r2E7IG3hu5NpIGPDoW0iCn0K",
+        "gear": "eyJyb2RzIjpbXX0K",
+        "zones": "ewogICJ6b25lcyI6IFtdCn0K",
+        "fishing": "eyJ0aWNrUmF0ZSI6MzB9Cg==",
+        "progression": "eyJzdGFtcHMiOltdfQ=="
+      },
+      "want": "5edea60169b0bfb4108a7e29561dd216b0c1a2da91f01fe85bd0be9bda2db94e"
+    },
+    {
+      "name": "order-matters",
+      "note": "gear and fishing contents swapped: the file name is part of the manifest",
+      "files": {
+        "species": "ewogICJuYW1lIjogIkPDoSByw7QgcGhpIiwKICAibm90ZSI6ICJUcuG6r20gY+G7jyDEg24g4bufIHThuqduZyBnaeG7r2E7IG3hu5NpIGPDoW0iCn0K",
+        "gear": "eyJ0aWNrUmF0ZSI6MzB9Cg==",
+        "zones": "ewogICJ6b25lcyI6IFtdCn0K",
+        "fishing": "eyJyb2RzIjpbXX0K",
+        "progression": "eyJzdGFtcHMiOltdfQo="
+      },
+      "want": "3bbf9341abd8694b0fc4d5be306dfa4003f1da3372d6f72a87328b423070d4ef"
+    },
+    {
+      "name": "missing-file",
+      "note": "zones.json is absent: an error, never a hash",
+      "files": {
+        "species": "ewogICJuYW1lIjogIkPDoSByw7QgcGhpIiwKICAibm90ZSI6ICJUcuG6r20gY+G7jyDEg24g4bufIHThuqduZyBnaeG7r2E7IG3hu5NpIGPDoW0iCn0K",
+        "gear": "eyJyb2RzIjpbXX0K",
+        "fishing": "eyJ0aWNrUmF0ZSI6MzB9Cg==",
+        "progression": "eyJzdGFtcHMiOltdfQo="
+      },
+      "error": true
+    },
+    {
+      "name": "extra-file-ignored",
+      "note": "a file outside the five (the fixture marker) does not change the hash",
+      "files": {
+        "species": "ewogICJuYW1lIjogIkPDoSByw7QgcGhpIiwKICAibm90ZSI6ICJUcuG6r20gY+G7jyDEg24g4bufIHThuqduZyBnaeG7r2E7IG3hu5NpIGPDoW0iCn0K",
+        "gear": "eyJyb2RzIjpbXX0K",
+        "zones": "ewogICJ6b25lcyI6IFtdCn0K",
+        "fishing": "eyJ0aWNrUmF0ZSI6MzB9Cg==",
+        "progression": "eyJzdGFtcHMiOltdfQo=",
+        "fixture": "eyJmaXh0dXJlcyI6WyJzaG9ydC1kYXkiXX0K"
+      },
+      "want": "b95b08476bb81e9a1dcc074b8478a4eb40ec301ddb3480168849f03cc8bae9b1"
+    }
+  ]
+}

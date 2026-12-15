@@ -46,6 +46,7 @@ func newWorldRig(t *testing.T, start time.Time, mutate func(*Config)) *worldRig 
 	}
 	g.ws = mustWorld(t, g.data, cfg)
 	g.r = newRoom(g.data.Zones[lakeID], fishCfg, mustPond(g.data), g.ws, cfg, quietLogger)
+	g.r.dataHash = g.data.Hash
 	return g
 }
 

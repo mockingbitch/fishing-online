@@ -3,8 +3,9 @@ import type { RendererInfo } from '../game/engine/GameEngine';
 import { QUALITY_LEVELS, type QualityLevel } from '../game/quality';
 import type { GameNet } from '../game/startGame';
 import { RTT_SAMPLES, type NetView } from '../net/gameClient';
+import type { ReconnectStatus } from '../net/reconnect';
 import type { ServerStatus } from '../net/serverStatus';
-import { connectionText } from './connectionText';
+import { sessionLabel } from './bannerContent';
 
 interface StatusPanelProps {
   clientVersion: string;
@@ -36,6 +37,14 @@ export function useNetView(net: GameNet | null): NetView {
   return useSyncExternalStore(net?.subscribe ?? noSubscription, net?.getView ?? noView);
 }
 
+const IDLE: ReconnectStatus = { kind: 'idle' };
+const idleReconnect = () => IDLE;
+
+/** What automatic reconnection is doing. Changes on attempts, never per frame. */
+export function useReconnect(net: GameNet | null): ReconnectStatus {
+  return useSyncExternalStore(net?.reconnect.subscribe ?? noSubscription, net?.reconnect.get ?? idleReconnect);
+}
+
 function serverText(server: ServerStatus): { label: string; detail: string } {
   switch (server.kind) {
     case 'checking':
@@ -59,7 +68,7 @@ export function StatusPanel(props: StatusPanelProps) {
   const { fpsRef, positionRef, pendingRef, correctionRef, cameraRef } = props;
   const serverInfo = serverText(server);
   const view = useNetView(net);
-  const connection = connectionText(view.state);
+  const connection = sessionLabel(view.state, useReconnect(net));
   const joined = view.state.kind === 'joined' ? view.state : null;
 
   return (
@@ -67,7 +76,7 @@ export function StatusPanel(props: StatusPanelProps) {
       <h1>Ultimate Fishing Journey</h1>
       <dl>
         <dt>Session</dt>
-        <dd data-testid="connection" data-state={view.state.kind} aria-live="polite">
+        <dd data-testid="connection" data-state={connection.state} aria-live="polite">
           <span className="status-dot" aria-hidden="true" />
           {connection.label}
           {joined && <small>{joined.tickRateHz} Hz tick</small>}

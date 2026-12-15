@@ -5,11 +5,17 @@
  * Also checks progression.lock.json: stamp and weight-class conditions may only be loosened
  * (docs/design/phase-5-journal.md section 2). `--update-lock` rewrites the lock from the
  * current data, and only when every check, the lock check included, has passed.
+ *
+ * `--update-rules-lock` rewrites rules.lock.json (rules-lock.mjs) from the shared rule vectors and
+ * the protocol version of game.proto; it refuses when the vectors changed and the protocol
+ * version did not go up. The check of that lock itself runs in `node --test` (rules-lock.test.mjs).
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { maxProtocolVersion, nextRulesLock, PROTO_URL, readRulesLock, RULES_LOCK_URL, rulesHashes } from './rules-lock.mjs';
 import { checkProgressionLock, progressionLock, validateAll } from './validate.mjs';
 
 const updateLock = process.argv.includes('--update-lock');
+const updateRulesLock = process.argv.includes('--update-rules-lock');
 const lockUrl = new URL('./progression.lock.json', import.meta.url);
 const load = (name) => JSON.parse(readFileSync(new URL(`./data/${name}.json`, import.meta.url), 'utf8'));
 
@@ -52,4 +58,15 @@ if (updateLock) {
   console.log('game-data: valid; progression.lock.json updated');
 } else {
   console.log('game-data: valid');
+}
+
+if (updateRulesLock) {
+  let next;
+  try {
+    next = nextRulesLock(readRulesLock(), rulesHashes(), maxProtocolVersion(readFileSync(PROTO_URL, 'utf8')));
+  } catch (error) {
+    fail([`rules.lock.json not updated: ${error.message}`]);
+  }
+  writeFileSync(RULES_LOCK_URL, `${JSON.stringify(next, null, 2)}\n`);
+  console.log(`game-data: rules.lock.json updated (protocol version ${next.protocolVersion})`);
 }
