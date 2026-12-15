@@ -22,6 +22,15 @@ export interface LandedShow {
 }
 
 /**
+ * A player's name wrapped in Unicode bidi isolates (FSI … PDI), so a right-to-left name
+ * cannot reorder the text around it, e.g. to make a fake "– Species 9.9 kg" read as part
+ * of someone else's catch (security review N3).
+ */
+export function isolateName(name: string): string {
+  return `\u2068${name}\u2069`;
+}
+
+/**
  * "Name – Common Carp 2.3 kg" for a landed fish, or null for every other outcome: a
  * broken line, a lost fish or a missed bite is nobody else's news (decision b).
  */
@@ -29,7 +38,7 @@ export function landedText(result: FishingResult, displayName: string): string |
   if (result.outcome !== FishingResult_Outcome.LANDED) return null;
   const species = speciesName(result.speciesId) ?? 'a fish';
   const kg = (result.weightG / 1000).toFixed(1);
-  return `${displayName || 'Someone'} – ${species} ${kg} kg`;
+  return `${displayName ? isolateName(displayName) : 'Someone'} – ${species} ${kg} kg`;
 }
 
 /** The badge for a landed fish: the name of its weight class when game-data highlights it, else null. */

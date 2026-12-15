@@ -38,8 +38,8 @@ describe('RemoteActivity: the lake-wide board', () => {
   it('announces a fish someone else landed, with name, species and weight, for 5 s', () => {
     const { a, published } = activity();
     a.receive(result(OTHER, FishingResult_Outcome.LANDED, { speciesId: 'common_carp', weightG: 2350 }));
-    expect(a.get().map((n) => n.text)).toEqual(['Lan – Common Carp 2.4 kg']);
-    expect(a.landed.get(OTHER)?.text).toBe('Lan – Common Carp 2.4 kg');
+    expect(a.get().map((n) => n.text)).toEqual(['\u2068Lan\u2069 – Common Carp 2.4 kg']);
+    expect(a.landed.get(OTHER)?.text).toBe('\u2068Lan\u2069 – Common Carp 2.4 kg');
     expect(published()).toBe(1);
     // Frames go by without publishing anything until the line expires.
     for (let t = 0; t < remoteConfig.lakeNoticeSeconds - 0.1; t += 0.1) a.update(0.1);
@@ -67,6 +67,10 @@ describe('RemoteActivity: the lake-wide board', () => {
     expect(a.landed.size).toBe(0);
     expect(published()).toBe(0);
     expect(landedText(create(FishingResultSchema, { outcome: FishingResult_Outcome.LINE_BREAK }), 'Lan')).toBeNull();
+    // A right-to-left name stays inside its own bidi isolate (security review N3).
+    const rtl = '\u05d0\u05d1 – Golden Carp 9.9 kg';
+    const text = landedText(create(FishingResultSchema, { outcome: FishingResult_Outcome.LANDED, speciesId: 'common_carp', weightG: 1200 }), rtl);
+    expect(text).toBe(`\u2068${rtl}\u2069 – Common Carp 1.2 kg`);
   });
 
   it('keeps at most a few lines, the oldest going first', () => {

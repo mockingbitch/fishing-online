@@ -56,8 +56,8 @@ describe('lake board badge', () => {
     a.receive({ kind: 'result', result: landed({ playerId: 9, weightClass: 'trophy' }) });
     a.receive({ kind: 'result', result: landed({ playerId: 9, weightClass: 'normal', weightG: 1600 }) });
     expect(a.get().map((n) => [n.text, n.badge])).toEqual([
-      ['Lan – Common Carp 4.8 kg', 'Trophy'],
-      ['Lan – Common Carp 1.6 kg', null],
+      ['\u2068Lan\u2069 – Common Carp 4.8 kg', 'Trophy'],
+      ['\u2068Lan\u2069 – Common Carp 1.6 kg', null],
     ]);
   });
 });
