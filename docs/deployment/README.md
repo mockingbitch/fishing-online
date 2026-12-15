@@ -1,0 +1,139 @@
+# Triển khai production
+
+Tài liệu cho người dựng máy chạy game. Phạm vi Phase 7 (PLAN.md mục 15): một máy, nginx đứng trước, một service Go, một PostgreSQL. Chưa có CDN, object storage, CD (PLAN.md mục 8.1 "Sau MVP").
+
+Trạng thái: cấu hình nginx đã chạy thử trên một máy với bản build client production và server thật (mục "Kiểm tra trên máy"). Chưa dựng trên máy thật có tên miền và TLS, nên khối TLS (`ufj-tls.conf.example`) chưa chạy lần nào.
+
+## Thành phần
+
+| Thành phần | Ở đâu | Ghi chú |
+|---|---|---|
+| nginx | `infrastructure/deployment/nginx/` | TLS, phục vụ client tĩnh, header bảo mật, proxy `/api/`, `/ws`, `/healthz`, `/readyz` sang server |
+| Server Go | image từ `services/server/Dockerfile` | nghe ở loopback hoặc mạng riêng, không mở ra internet |
+| Client | `apps/web-game/dist` (`make build`) | chỉ file tĩnh; không có server giả và `__ufjDebug` trong bản production |
+| PostgreSQL 18 | ngoài phạm vi tài liệu này | sao lưu, quyền truy cập: chưa làm |
+
+## File cấu hình nginx
+
+- `ufj-site.conf`: các `location`, dùng chung cho production và kiểm tra trên máy. Cần ở khối `server` bên ngoài: `root`, biến `$ufj_hsts`, upstream tên `ufj_server`.
+- `ufj-headers.conf`: header bảo mật. Mỗi `location` có `add_header` riêng phải `include` lại file này, vì nginx bỏ header của cấp ngoài khi cấp trong có `add_header`.
+- `ufj-tls.conf.example`: khối `server` cho production (chuyển 80 sang 443, TLS, HSTS). Thay tên miền và đường dẫn chứng chỉ.
+- `ufj-local-test.conf`: khối HTTP thường cho kiểm tra trên máy. Không dùng ở production.
+
+Hai file `ufj-site.conf` và `ufj-headers.conf` đặt ở `/etc/nginx/ufj/`.
+
+## Header và cache
+
+| Đường dẫn | Cache-Control | Lý do |
+|---|---|---|
+| `/`, `/index.html` | `no-cache` | `index.html` trỏ tới chunk có hash; nút Reload sau khi lệch `game-data` phải lấy bản mới (`docs/design/phase-7-game-data-version.md` mục 13.2) |
+| `/assets/*-xxxxxxxx.js`, `.css` | 1 năm, `immutable` | tên có hash nội dung |
+| `/assets/*.glb`, `/env/*` | `no-cache` (ETag, trả 304) | tên giữ nguyên qua các bản phát hành |
+| `/game-data.sha256` | `no-cache` | dùng khi phát hành |
+| `/api/` | do server đặt | |
+
+Header bảo mật (security review S6): CSP, `X-Content-Type-Options`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`, `frame-ancestors 'none'` (thay `X-Frame-Options`), HSTS chỉ trên TLS. HSTS bắt đầu với `max-age=86400`; tăng lên một năm khi HTTPS đã chắc chắn giữ, vì trình duyệt đã nhận HSTS thì không rút lại được.
+
+### Kiểm tra CSP
+
+CSP hiện tại không có `'unsafe-inline'` và `'unsafe-eval'`:
+
+```
+default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+```
+
+Đã kiểm ngày 2026-12-15 với bản build production qua nginx và server thật (dữ liệu thật), trình duyệt headless trên máy dev:
+
+| Trình duyệt | Kết quả |
+|---|---|
+| Chrome 155 (`smoke.mjs --no-debug-hook`) | SMOKE OK: vào phòng, đi bộ, không lỗi console, không request hỏng |
+| Firefox 162 (Playwright) | vào hồ (Connected), WebGL2, không vi phạm CSP, không lỗi console |
+| WebKit 27.2 (Playwright) | vào hồ, WebGL2, không vi phạm CSP; lỗi console duy nhất là 401 của `/api/v1/auth/me` trước khi đăng nhập (đúng thiết kế) |
+
+Lần đầu WebKit báo "Refused to apply a stylesheet". Nguồn là thẻ `<style>` Playwright chèn khi chụp ảnh màn hình để ẩn con trỏ, không phải code của game: bỏ lệnh chụp ảnh thì lỗi mất, và không có code nào của trang tạo thẻ `<style>`.
+
+Chưa kiểm: Safari thật trên macOS/iOS, Chrome Android, trình duyệt có tiện ích chặn quảng cáo. Khi nới CSP, chạy lại các lệnh ở mục "Kiểm tra trên máy" và ghi vào bảng này.
+
+## Biến môi trường của server khi production
+
+Danh sách đầy đủ ở `services/server/README.md`. Những biến phải đặt đúng ở production:
+
+| Biến | Giá trị production |
+|---|---|
+| `DATABASE_URL` | PostgreSQL production; `sslmode` theo mạng giữa hai máy |
+| `AUTH_TOKEN_KEY` | ≥ 32 byte ngẫu nhiên (`openssl rand -base64 48`), giữ ngoài repo; đổi khóa là đăng xuất mọi người |
+| `AUTH_COOKIE_SECURE` | để mặc định (bật) |
+| `WS_ALLOWED_ORIGINS` | đúng origin công khai, ví dụ `https://game.example.org` |
+| `TRUSTED_PROXIES` | địa chỉ của nginx nhìn từ server, ví dụ `127.0.0.1/32` khi cùng máy. Thiếu biến này thì mọi người chơi bị tính là một IP: năm lần đăng nhập sai của một người khóa tài khoản của người khác (security review S1) |
+| `SERVER_ADDR` | loopback hoặc địa chỉ mạng riêng, không phải `0.0.0.0` trên máy có IP công khai |
+| `GAME_DATA_ALLOW_FIXTURE` | không đặt |
+
+Các giới hạn `AUTH_*` mà Makefile nâng lên 1000 lần chỉ dành cho máy dev; production dùng mặc định.
+
+## Proxy và địa chỉ người chơi
+
+nginx là proxy duy nhất: nó ghi đè `X-Forwarded-For` bằng `$remote_addr`, nên người chơi không giả được địa chỉ. Server chỉ đọc `X-Forwarded-For` khi kết nối đến từ một địa chỉ trong `TRUSTED_PROXIES`.
+
+Nếu đặt thêm CDN hoặc load balancer trước nginx:
+
+1. Đổi `X-Forwarded-For $remote_addr` thành `$proxy_add_x_forwarded_for` trong `ufj-site.conf`.
+2. Cho nginx lấy địa chỉ thật bằng `real_ip` (chỉ tin dải địa chỉ của CDN), hoặc thêm dải đó vào `TRUSTED_PROXIES`.
+3. CDN phải chuyển tiếp WebSocket và không cache `/api/`.
+
+`Host` được chuyển nguyên (`proxy_set_header Host $host`). Server so `Origin` của POST và của `/ws` với `Host` hoặc với `WS_ALLOWED_ORIGINS`; proxy viết lại `Host` thì đăng nhập trả 403 (security review S7).
+
+Giới hạn đã biết: người chơi sau CGNAT (mạng di động, trường học) dùng chung một địa chỉ và chung giới hạn theo IP.
+
+## `/readyz` và `/healthz`
+
+- `/healthz`: server còn sống. Không chạm database.
+- `/readyz`: server và database. Client gọi mỗi 5 giây để hiện trạng thái server, nên không chặn ở proxy được. Server giới hạn số lần hỏi database của `/readyz` (security review S5, xem `services/server/README.md`).
+
+## Phát hành
+
+Client và server phải cùng một bản `game-data`: server từ chối client lệch hash (`docs/design/phase-7-game-data-version.md` mục 13.2).
+
+1. Build client và image server từ cùng một commit.
+2. Khởi động server mới, chờ `/readyz` trả `ok`.
+3. So hash trước khi chuyển traffic:
+   ```bash
+   curl -s https://game.example.org/api/v1/version | jq -r .gameDataSha256
+   cat apps/web-game/dist/game-data.sha256
+   ```
+   Hai giá trị phải bằng nhau.
+4. Chép `dist/` vào `root` của nginx (chép sang thư mục mới rồi đổi symlink, để không có lúc nửa cũ nửa mới), rồi `nginx -s reload`.
+
+Người đang chơi với client cũ sẽ bị từ chối khi kết nối lại, thấy biểu ngữ và nút Reload.
+
+## Kiểm tra trên máy
+
+Kiểm cấu hình nginx với bản build production, không cần tên miền. Cổng 18101 và 18180 là ví dụ; chọn cổng trống.
+
+```bash
+make build
+cd services/server && go build -o /tmp/ufj-server ./cmd/server && cd ../..
+# Server với database dev, nghe ở 127.0.0.1:18101 (giá trị dev của AUTH_* lấy từ Makefile)
+SERVER_ADDR=127.0.0.1:18101 AUTH_COOKIE_SECURE=0 \
+  AUTH_TOKEN_KEY=dev-only-session-key-never-use-in-production-0123 \
+  DATABASE_URL='postgres://ufj:ufj_dev_password@127.0.0.1:5433/ufj?sslmode=disable' \
+  WS_ALLOWED_ORIGINS=http://127.0.0.1:18180,http://localhost:18180 \
+  TRUSTED_PROXIES=127.0.0.1/32 /tmp/ufj-server
+# Ở terminal khác: nginx trong Docker, mạng của máy
+docker run --rm --name ufj-nginx-check --network host \
+  -v $PWD/infrastructure/deployment/nginx/ufj-local-test.conf:/etc/nginx/conf.d/default.conf:ro \
+  -v $PWD/infrastructure/deployment/nginx:/etc/nginx/ufj:ro \
+  -v $PWD/apps/web-game/dist:/srv/ufj/web:ro nginx:alpine
+# Kiểm
+cd apps/web-game && node scripts/smoke.mjs http://127.0.0.1:18180/ --no-debug-hook
+curl -sI http://127.0.0.1:18180/ | grep -i content-security
+```
+
+Server có thể cần thêm biến tùy bản (khóa dev, cờ dev); nếu nó từ chối khởi động thì log ghi rõ biến nào.
+
+## Chưa làm
+
+- Dựng trên máy thật có TLS và tên miền; khối `ufj-tls.conf.example` chưa chạy.
+- Monitoring (Phase 7, làm sau).
+- Sao lưu PostgreSQL, quyền tài khoản database.
+- Ghim hash `game-data` mong đợi của server qua biến môi trường (`docs/content/backlog.md`, dòng "Yêu cầu deploy cho phiên bản game-data").
+- CD, CDN.

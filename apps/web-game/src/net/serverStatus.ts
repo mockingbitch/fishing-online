@@ -1,7 +1,7 @@
 /**
  * Status check against the Go server's HTTP endpoints (Phase 0 contract):
  *   GET /readyz         -> 200 {"status":"ok","db":"ok"} | 503 {"status":"unavailable","db":"..."}
- *   GET /api/v1/version -> 200 {"version":"0.0.0","phase":"0","goVersion":"..."}
+ *   GET /api/v1/version -> 200 {"version":"0.0.0","phase":"0",...} (other fields ignored)
  *
  * These are plain HTTP diagnostics, not game messages. Game messages will come
  * from generated code in packages/game-protocol and must not be declared here.
@@ -10,7 +10,6 @@
 export interface ServerVersion {
   version: string;
   phase: string;
-  goVersion: string;
 }
 
 export type ServerStatus =
@@ -41,11 +40,13 @@ async function readJson(response: Response): Promise<unknown> {
 
 function parseVersion(body: unknown): ServerVersion | null {
   if (!isRecord(body)) return null;
-  const { version, phase, goVersion } = body;
-  if (typeof version !== 'string' || typeof phase !== 'string' || typeof goVersion !== 'string') {
+  // goVersion was dropped from the endpoint before release (security review N1); an older
+  // server still sends it, and it is ignored.
+  const { version, phase } = body;
+  if (typeof version !== 'string' || typeof phase !== 'string') {
     return null;
   }
-  return { version, phase, goVersion };
+  return { version, phase };
 }
 
 async function fetchVersion(fetchImpl: FetchLike, signal?: AbortSignal): Promise<ServerVersion | null> {
@@ -100,8 +101,7 @@ export function sameStatus(a: ServerStatus, b: ServerStatus): boolean {
       if (a.version === null || other === null) return a.version === other;
       return (
         a.version.version === other.version &&
-        a.version.phase === other.phase &&
-        a.version.goVersion === other.goVersion
+        a.version.phase === other.phase
       );
     }
     case 'db-unavailable':

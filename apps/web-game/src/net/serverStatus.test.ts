@@ -7,7 +7,7 @@ import {
   type ServerStatus,
 } from './serverStatus';
 
-const VERSION = { version: '0.0.0', phase: '0', goVersion: 'go1.25.0' };
+const VERSION = { version: '0.0.0', phase: '0' };
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -112,11 +112,19 @@ describe('fetchServerStatus', () => {
     expect(await fetchServerStatus(fetchImpl)).toEqual({ kind: 'db-unavailable', detail: 'unknown' });
   });
 
+  it('ignores goVersion from an older server', async () => {
+    const { fetchImpl } = fakeFetch({
+      '/readyz': () => json(200, { status: 'ok', db: 'ok' }),
+      '/api/v1/version': () => json(200, { ...VERSION, goVersion: 'go1.25.0', gameDataSha256: 'ab' }),
+    });
+    expect(await fetchServerStatus(fetchImpl)).toEqual({ kind: 'online', version: VERSION });
+  });
+
   it('stays online with a null version when the version endpoint misbehaves', async () => {
     const cases: Array<() => Response | Promise<Response>> = [
       () => json(500, {}),
       () => new Response('not json', { status: 200 }),
-      () => json(200, { version: 1, phase: '0', goVersion: 'go' }),
+      () => json(200, { version: 1, phase: '0' }),
       () => json(200, { version: '0.0.0' }),
       () => Promise.reject(new TypeError('Failed to fetch')),
     ];

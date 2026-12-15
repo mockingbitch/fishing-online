@@ -1,0 +1,35 @@
+# Production server blocks: copy to /etc/nginx/conf.d/ufj.conf, replace
+# game.example.org and the certificate paths, and put ufj-site.conf and
+# ufj-headers.conf in /etc/nginx/ufj/. Read docs/deployment/README.md first.
+
+upstream ufj_server {
+    # The Go server; SERVER_ADDR on that host. Keep it off the public network.
+    server 127.0.0.1:8080;
+    keepalive 16;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name game.example.org;
+    server_tokens off;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name game.example.org;
+
+    ssl_certificate     /etc/letsencrypt/live/game.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/game.example.org/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Start with a short max-age; raise it to a year once HTTPS is known to
+    # stay (HSTS cannot be taken back from browsers that saw it).
+    set $ufj_hsts "max-age=86400";
+
+    root /srv/ufj/web;
+    include /etc/nginx/ufj/ufj-site.conf;
+}

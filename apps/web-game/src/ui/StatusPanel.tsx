@@ -53,7 +53,7 @@ function serverText(server: ServerStatus): { label: string; detail: string } {
       return {
         label: 'Online',
         detail: server.version
-          ? `v${server.version.version} · phase ${server.version.phase} · ${server.version.goVersion}`
+          ? `v${server.version.version} · phase ${server.version.phase}`
           : 'version unknown',
       };
     case 'db-unavailable':
