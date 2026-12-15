@@ -3,7 +3,7 @@
 > Ghi chú 2026-12-12: tên "P8" trong tài liệu này là luật bù cá thả nháp của ao. Luật P8 chính thức của Fish AI là "nước chung hồi lại" (`docs/content/fish-ai/crowding.md`), áp cho mọi khu vực. Khi làm lại ao, đổi tên luật bù cá thả.
 
 - **Loại:** khu vực.
-- **Phạm vi:** Phase 6 (PLAN.md mục 15 "Commercial pond"; mục 2.2, 7.4, 11.3, 16). Người mới vẫn vào hồ tự nhiên. Không có thi đấu hay bảng xếp hạng, vì cả hai bị chặn theo mục 12.4.
+- **Phạm vi:** sau phát hành (người dùng chuyển khỏi Phase 6 ngày 2026-12-15, PLAN.md mục 16 dòng "Phạm vi Phase 6"); viết cho Phase 6 (PLAN.md mục 15 "Commercial pond"; mục 2.2, 7.4, 11.3, 16). Người mới vẫn vào hồ tự nhiên. Không có thi đấu hay bảng xếp hạng, vì cả hai bị chặn theo mục 12.4.
 - **Trạng thái:** đề xuất v1 (2026-12-11), do agent `game-designer` soạn. Đã review đối kháng với hai reviewer cùng ngày: 0 BLOCKER, 14 MAJOR. Người dùng tạm dừng ao ngày 2026-12-11, chờ trả nợ Phase 4 và sửa tranh cá cho mọi khu vực.
 - **Phát hiện (1) bị review bác ở cách hiểu.** Chờ lâu khi đông người là luật tranh cá chủ đích (PLAN 16, T34), và hồ thật cũng có. P8 thiên lệch (đẩy số cá lên trên E kể cả khi một người). Có lỗi P3 ở bờ thẳng. Xem backlog.
 - **Số liệu:** mọi số là `assumed`, trừ chỗ ghi "đo". Các bài thử chạy trên một bản sao repo trong scratchpad, không phải code repo.

@@ -1,6 +1,6 @@
 # Khe suối có vực (`stream_pools_01`), v2 — HOÃN
 
-> **Trạng thái (2026-12-12): hoãn sau hai vòng review đối kháng.** Không implement, không đưa vào `game-data`. Mở lại theo các điều kiện ở dòng "Suối" của `docs/content/backlog.md`.
+> **Trạng thái (2026-12-12): hoãn sau hai vòng review đối kháng. Ngày 2026-12-15 người dùng chuyển suối khỏi Phase 6 sang sau phát hành (PLAN.md mục 16 dòng "Phạm vi Phase 6").** Không implement, không đưa vào `game-data`. Mở lại theo các điều kiện ở dòng "Suối" của `docs/content/backlog.md`.
 >
 > Phần dưới khung này là đề xuất v2 nguyên văn do `game-designer` viết. Các test overlay và fixture tạm mà v2 nhắc tới nằm trong scratchpad của phiên làm việc và **không được giữ lại**: số "đo (v2)" và số của review là kết quả của các lần chạy đó, đã được chạy lại một lần ngoài reviewer (bài fight theo bề rộng, bài tán cây, bài fight sông), nhưng không còn mã nguồn trong repo để chạy lại.
 

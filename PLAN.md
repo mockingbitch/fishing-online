@@ -1,6 +1,6 @@
 # ULTIMATE FISHING JOURNEY
 ## Product Vision, Game Design & Technical Architecture
-**Version:** 1.17  
+**Version:** 1.18  
 **Platform:** Browser-based 3D Game  
 **Status:** Project Blueprint
 
@@ -1528,17 +1528,17 @@ Thứ tự (người dùng chốt ngày 2026-12-03): làm **ngày/đêm và th�
 
 Công việc (trạng thái ghi ngày 2026-12-14; chi tiết ở mục 16 và `docs/content/backlog.md`):
 - River: Bước 0 (hạ tầng, kênh phẳng chỉ có ở fixture) đã làm. Bước 1 (sông graybox) chờ buổi playtest ba loài và mục tiêu đuôi chờ P8 đặt lại bằng dữ liệu playtest.
-- Stream: **hoãn** (2026-12-12) theo khuyến nghị sau hai vòng review đối kháng; người dùng cho lưu bản hoãn. Đề xuất ở `docs/content/world/stream.md`; điều kiện mở lại ở dòng "Suối" của backlog.
-- Commercial pond: **người dùng tạm dừng** (2026-12-11), chờ trả nợ Phase 4 (hai người thật cùng hồ, FPS trên GPU thật) và sửa xong đuôi chờ của tranh cá. Đề xuất ở `docs/content/world/service-pond.md`.
-- Fishing competition: **chặn** theo mục 12.4 cho tới khi có chống bot (Phase 7).
-- Sea fishing: **hoãn** (2026-12-14) theo khuyến nghị sau một vòng review đối kháng; người dùng cho lưu bản hoãn. Đề xuất ở `docs/content/world/sea-shore.md`; điều kiện mở lại ở dòng "Ghềnh đá ven biển" của backlog.
+- Stream: **chuyển sang sau phát hành** (mục 19; người dùng chốt 2026-12-15). Trước đó hoãn (2026-12-12) theo khuyến nghị sau hai vòng review đối kháng. Đề xuất ở `docs/content/world/stream.md`; điều kiện mở lại ở dòng "Suối" của backlog.
+- Commercial pond: **chuyển sang sau phát hành** (mục 19; người dùng chốt 2026-12-15). Trước đó người dùng tạm dừng (2026-12-11), chờ trả nợ Phase 4 (hai người thật cùng hồ, FPS trên GPU thật) và sửa xong đuôi chờ của tranh cá. Đề xuất ở `docs/content/world/service-pond.md`.
+- Fishing competition: **chuyển sang sau phát hành** (mục 19; người dùng chốt 2026-12-15); vẫn chặn theo mục 12.4 cho tới khi có chống bot (Phase 7).
+- Sea fishing: **chuyển sang sau phát hành** (mục 19; người dùng chốt 2026-12-15). Trước đó hoãn (2026-12-14) theo khuyến nghị sau một vòng review đối kháng. Đề xuất ở `docs/content/world/sea-shore.md`; điều kiện mở lại ở dòng "Ghềnh đá ven biển" của backlog.
 - Weather, Day/night: đã làm (`docs/content/world/day-night-weather.md`).
 - New fish species: cá lóc đã làm nhưng chỉ có qua fixture; vào hồ thật sau buổi playtest ba loài và sau quyết định T12d.
 - New equipment: mồi theo loài dạng thăm dò, chỉ có trong fixture `bait-probe` cho tới khi buổi playtest đạt P-B1.
 - Bottom fishing: đã làm; còn mở cổng "cắn ở cảnh chính" (mục 16.1).
 - First-person camera: đã làm.
 
-Phase 6 có qua cổng được khi suối, ao, biển và thi đấu chưa làm hay không: chưa chốt (mục 16.1).
+Cổng Phase 6 xét phạm vi còn lại: ngày/đêm, thời tiết, câu đáy, góc nhìn thứ nhất, sông Bước 0 và Bước 1, cá lóc và mồi theo loài (mục 16, dòng "Phạm vi Phase 6").
 
 ## Phase 7 – Optimization & Release
 
@@ -1588,6 +1588,7 @@ Công việc:
 | Cá lóc (Phase 6) | Bản V1 (người dùng duyệt 2026-12-09, đề xuất `docs/content/species/snakehead.md` v2): Loài và tín hiệu: loài thứ tư của `freshwater_lake_01`, ở mép sậy, đông lúc chạng vạng và rạng sáng. Phao kiểu mới `plunge`: mất hút, ở dưới 0,7–1,3 s, nổi lại thì cửa sổ mở. Câu đáy dùng `pull` với `knocks [0,0]`, giữ luật chuông "keng là giật". Tín hiệu `plunge` chỉ viết và kiểm bằng Go. Fight: chỉ bằng dữ liệu, không văng lưỡi. Cá thua được trong fight để sau playtest fight. Dấu hiệu và phản hồi: dấu hiệu `signs.kind: none`, ngoại lệ của luật mỗi loài một kind. Báo loài khi giật trượt bằng `FishingResult.missed_species_id` (trường 8), chỉ điền cho MISS_EARLY/MISS_LATE và chỉ trong bản gửi chủ phao; người xem không bao giờ nhận. Trong lúc phao ở dưới nước, phao không trôi, để không lộ trước lúc cửa sổ mở. Không loài nào khác được chìm quá ngưỡng cue "bụp" vào bất kỳ lúc nào. Thiết kế: `docs/design/phase-6-snakehead.md`. Cổng đo: T10e mới theo buổi; cổng trắm tức thời ≥ 0,80 lần cùng buổi khi không có cá lóc (D3 chỉ báo cáo cho trắm); T12d phải đạt trước khi chốt số. Sổ cá: chỉ thêm dấu mốc, `journal_complete` giữ nguyên. Thời điểm vào hồ (nhánh a): code và dữ liệu làm ngay, nhưng `snakehead` chỉ vào `zones.json` thật sau buổi playtest ba loài; trước đó chỉ chạy qua fixture. Golden trace: hash ba loài phải trùng từng bit trước khi sinh lại golden. |
 | MVP Multiplayer | Mục tiêu 8 người/phòng |
 | Hồ dịch vụ | Tối đa 24 người/hồ, cấu hình theo khu vực |
+| Phạm vi Phase 6 | Người dùng chốt 2026-12-15: suối, hồ dịch vụ, biển và thi đấu chuyển khỏi Phase 6 sang sau phát hành (mục 19). Phase nhận "sau phát hành" do Claude chọn, vì Phase 7 là chuẩn bị phát hành, và người dùng có thể đổi. Phase 6 giữ ngày/đêm, thời tiết, câu đáy, góc nhìn thứ nhất, sông (Bước 0 đã làm, Bước 1 chờ playtest ba loài), cá lóc và mồi theo loài qua fixture. Lý do: cả ba khu vực đều chờ dữ liệu playtest (fight, ba loài, hai người thật) mà chưa ai có; suối và biển đã được khuyến nghị hoãn sau review đối kháng, ao đã bị người dùng tạm dừng, thi đấu bị chặn theo mục 12.4. Cái giá: Phase 6 giao chủ yếu hệ thống, không có chỗ câu mới trong dữ liệu thật. Đề xuất và điều kiện mở lại giữ ở `docs/content/backlog.md` |
 | Cá trong hồ | Tài nguyên chung của cả hồ: mỗi phòng một hồ cá, hai mồi gần nhau tranh cùng con cá, một cú giật làm cá quanh đó bỏ đi; mật độ theo vùng không cạn (người dùng chốt 2026-12-03). Nước chung của nhiều mồi đã lắng hồi lại về mật độ trong khoảng τ = 20 s (luật P8, assumed), áp cho mọi khu vực: đông người vẫn chậm hơn một mình nhưng không chết chỗ và không đảo tỉ lệ loài; hai phao cạnh nhau chậm ≥ 1,1 lần (T34, trước là 1,3); chấp nhận tài khoản phụ ném lại cạnh người câu làm người đó nhanh hơn khoảng 14 % (đo sau bản sửa luật P4 ngày 2026-12-14: nhỏ nhất 0,857 ± 0,027 lần, 48 seed; ngày 2026-12-12 là 0,897, lúc chốt ước 11–13 %) khi chưa có kinh tế hay bảng xếp hạng (người dùng chốt 2026-12-12, chấp nhận lại mức mới 2026-12-14; `docs/content/fish-ai/crowding.md`) |
 | Phiên đăng nhập | Cookie httpOnly ký HMAC, `SameSite=Strict`, hạn tuyệt đối 30 ngày; đăng xuất là thoát mọi nơi (tăng `session_epoch`); không có bảng phiên (người dùng chốt 2026-12-03) |
 | Tên hiển thị | Tách khỏi tên đăng nhập, chọn lúc đăng ký, không cần duy nhất, chưa đổi được; tên đăng nhập không gửi cho người chơi khác (người dùng chốt 2026-12-03) |
@@ -1609,7 +1610,6 @@ Các điểm sau chưa được chốt và cần quyết định trước phase 
 | Cổng đọc được với vật lớn (bóng cá, xoáy) | Cổng Phase 6 | Đếm 20 px dễ hơn p95 với vật có ROI lớn: bóng cá High ban ngày mưa đạt với 33 trong khoảng 470 px của bóng (trước bản sửa 2026-12-09; sau bản sửa phần lớn dòng ban ngày có hàng trăm px, một dòng buổi sáng âm u High còn 18 px). Thêm tiêu chí theo tỉ lệ diện tích vật hay giữ như hiện tại? Review đối kháng 2026-12-08 |
 | Câu đáy C+: lọc loài theo cá thể ở B1 | Sau playtest ba loài và P1, P2 câu đáy | Chỉ làm nếu P2 cho thấy C′ thiếu lý do chọn; hệ số ≤ 1, đo theo buổi, chạy lại D3 và `TestJourneyMeasure` (`docs/content/techniques/bottom-fishing.md` mục 0.3) |
 | Cổng "cắn ở cảnh chính" của câu đáy | Trước khi xong câu đáy | Nếu framing "chờ đáy" không đạt ≥ 20 px: đếm cả chuông đang lắc, hay coi chuông là kênh thay cho gate hình ở cảnh chính (đề xuất mục 3.4) |
-| Phạm vi cổng Phase 6 | Cổng Phase 6 | Suối và biển hoãn theo khuyến nghị sau review đối kháng, ao do người dùng tạm dừng, thi đấu chặn theo mục 12.4 (mục 15, Phase 6). Chưa chốt: Phase 6 qua cổng khi các mục này chuyển sang phase sau, hay phải chờ chúng mở lại. Nếu chuyển, ghi chúng vào phase nhận và sửa mục 15. Nếu chờ, điều kiện mở lại của cả ba khu vực đều cần playtest hoặc người thật |
 | Tên game | Trước khi công bố | Tên gần với một game câu cá đã phát hành; cần kiểm tra nhãn hiệu |
 | Cá vẽ ra đứng im ở bờ khi cá thật ở xa hơn mặt nước | Trước khi xong sông Bước 1 | Từ 2026-12-14 cá không còn được vẽ trên cạn mà ở điểm nước gần nhất (mục 16, dòng "Fight ở nước hẹp"). Khi cá thật đi thẳng về phía bờ (người chơi thu dây), điểm nước gần nhất gần như không đổi nên cá vẽ ra đứng im, dù HUD "Line out" vẫn giảm. Hai trường hợp: (a) hồ, người chơi đứng lùi khỏi mép nước, cuối trận khi `D` nhỏ hơn khoảng cách tới nước; cả 8 điểm xuất hiện của hồ thật cách mép nước 4,0–5,0 m nên đây là trường hợp mặc định. Đo 2026-12-14 (`TestFishOnWaterLakeFights -fishing.lakereport`, 4 chỗ × 81 trận, đoạn mà điểm hiển thị đi < 0,3 m trong khi điểm thô đi ≥ 0,3 m): đứng lùi 4 m trung vị 0,5 s, p90 1,6 s, dài nhất 12,2 s; 8 m dài nhất 17,3 s. Review đối kháng (cá dời < 5 cm trong ≥ 1 s khi điểm thô dời ≥ 0,5 m): 13 % trận ở 4 m, 20 % ở 8 m. (b) kênh, cá thật ở xa sau bờ bên kia trong khi người chơi thu dây: 2–5 % trận có đoạn ≥ 3 s, dài nhất 14,5–34 s. Trước 2026-12-14 cá được vẽ kéo lê trên cỏ hoặc bên kia bờ. Không cách vẽ nào chỉ đổi hiển thị mà vừa giữ cá trong nước vừa thể hiện được khoảng cách đó (cách giữ `D` thì nhảy). Chọn: chấp nhận; nén khoảng cách ở dải gần bờ (cá vẫn nhích theo lúc thu dây, đổi cả điểm đang ở trong nước gần bờ); chặn đứng lùi quá xa khi câu (chỉ chữa được a); client vẽ cá đi từ mép nước vào tay lúc lên bờ (chỉ chữa được a); hay fight biết bờ (đổi mô hình, sau playtest fight). Chưa ai xem trên trình duyệt. **Tạm chấp nhận tới buổi playtest ba loài (người dùng chốt 2026-12-14);** buổi thử quan sát lúc kéo cá vào bờ (kịch bản, mục 1 "Cá lúc kéo vào bờ"), rồi chọn hướng sửa |
 
@@ -1748,6 +1748,8 @@ Sau MVP, Ultimate Fishing Journey có thể phát triển theo các hướng:
 - Hồ dịch vụ.
 - Biển.
 - Các khu vực thi đấu.
+
+Suối, hồ dịch vụ, biển và thi đấu được chuyển về đây từ Phase 6 ngày 2026-12-15 (mục 16, dòng "Phạm vi Phase 6"). Đề xuất và điều kiện mở lại của suối, hồ dịch vụ và biển nằm ở `docs/content/backlog.md`. Thi đấu chưa có đề xuất; nó vẫn chặn theo mục 12.4 cho tới khi có chống bot.
 
 ---
 

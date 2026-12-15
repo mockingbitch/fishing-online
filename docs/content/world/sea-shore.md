@@ -30,7 +30,7 @@ Bản v1 nguyên văn bên dưới.
 
 
 Loại: khu vực (kèm hai loài cá mới, chỉ phác ở mức cần để đo lõi)
-Phạm vi: sau MVP, Phase 6 (PLAN.md mục 15 dòng "Sea fishing"; mục 2.2 dòng "Biển | Sóng, dòng chảy và loài cá biển | Sea Fishing")
+Phạm vi: sau phát hành (người dùng chuyển khỏi Phase 6 ngày 2026-12-15, PLAN.md mục 16 dòng "Phạm vi Phase 6"); viết cho Phase 6 (PLAN.md mục 15 dòng "Sea fishing"; mục 2.2 dòng "Biển | Sóng, dòng chảy và loài cá biển | Sea Fishing")
 
 - **Trạng thái:** đề xuất v1 (2026-12-14) do `game-designer` soạn. Chưa review đối kháng, chưa được người dùng duyệt. Tôi không sửa file nào trong repo.
 - **Số liệu:**
