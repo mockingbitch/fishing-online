@@ -281,8 +281,8 @@ const (
 	JoinRejected_REASON_UNKNOWN_ZONE     JoinRejected_Reason = 3
 	// V1 only: the display name in JoinSession was invalid. No longer sent.
 	JoinRejected_REASON_INVALID_NAME JoinRejected_Reason = 4
-	// JoinSession.no_takeover was set and the account's seat in this lake is
-	// being actively played on another connection.
+	// JoinSession.no_takeover was set and the account's seat (in this zone or
+	// another one) is being actively played on another connection.
 	JoinRejected_REASON_ALREADY_PLAYING JoinRejected_Reason = 5
 )
 
@@ -764,9 +764,12 @@ func (*ClientMessage_RetrieveRequest) isClientMessage_Payload() {}
 //
 // The player is the account authenticated by the WebSocket handshake; the
 // display name shown to others is the one chosen at registration. Each
-// account holds at most one seat per lake: joining while the account already
-// has a seat takes that seat over (the old connection is closed with 4004)
-// and resumes it, see Welcome.resumed.
+// account holds at most one seat on the whole server. Joining the zone where
+// the account already has a seat takes that seat over (the old connection is
+// closed with 4004) and resumes it, see Welcome.resumed. Joining another zone
+// first removes the old seat (its connection closes with 4004 and a hooked
+// fish ends ABANDONED, not saved), then gives a fresh seat at a spawn point;
+// if the new zone refuses the join, the old seat is gone all the same.
 type JoinSession struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ProtocolVersion uint32                 `protobuf:"varint,1,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`

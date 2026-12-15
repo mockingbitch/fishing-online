@@ -138,11 +138,11 @@ Server là bên duy nhất quyết định kết quả gameplay; client gửi in
 
 Mô phỏng câu cá chỉ tồn tại ở server, trong `services/server/internal/fishing`. Client gửi ý định và vẽ lại thứ server gửi về.
 
-1. **Ném**: client gửi `CastRequest` (hướng, lực). Server tính điểm rơi, từ chối nếu đang câu, vừa câu xong chưa tới 1 giây, đang di chuyển, input không hợp lệ, hoặc điểm rơi không phải mặt nước.
+1. **Ném**: client gửi `CastRequest` (hướng, lực; từ Phase 6 thêm `method` và `bait_id`, cả hai là ý định). Server tính điểm rơi, từ chối nếu đang câu, vừa câu xong chưa tới 1 giây, đang di chuyển, input không hợp lệ, điểm rơi không phải mặt nước, kỹ thuật khu vực không có (`REASON_METHOD_NOT_ALLOWED`), hoặc mồi khu vực không có hay không biết (`REASON_BAIT_NOT_ALLOWED`, kiểm theo `zones[].baits`).
 2. **Chờ và cắn**: Fish AI (mục dưới) quyết định con cá nào tới mồi và lúc nào; cân nặng rút khi cá nhận mồi. Khi cá tới, tư thế phao được gửi **từng tick** trong `FishingState`; server không bao giờ gửi trước chuyển động tương lai, loài, cân nặng hay cửa sổ giật.
 3. **Giật**: `StrikeRequest` được xét theo đồng hồ của server, có nới 0,1 giây ở cuối cửa sổ.
-4. **Fight**: client gửi `ReelInput` khi trạng thái thu dây hoặc hãm thay đổi. Mỗi tick server chạy 2 bước mô hình (60 bước mỗi giây) và gửi lực căng, vị trí cá, dây đã ra, các cờ.
-5. **Kết quả**: `FishingResult` do server quyết định. Loài chỉ lộ khi cá đã mắc câu, cân nặng chỉ lộ khi bắt được.
+4. **Fight**: client gửi `ReelInput` khi trạng thái thu dây hoặc hãm thay đổi. Mỗi tick server chạy 2 bước mô hình (60 bước mỗi giây) và gửi lực căng, vị trí cá, dây đã ra, các cờ. Vị trí cá gửi đi (`fish_x/z`) chỉ để vẽ: từ 2026-12-14 nó là điểm nước gần nhất với điểm thô của mô hình (`fishing/fishview.go`, PLAN.md mục 16 "Fight ở nước hẹp"), nên cá không bao giờ được vẽ trên cạn; mô hình fight không đổi.
+5. **Kết quả**: `FishingResult` do server quyết định. Loài chỉ lộ khi cá đã mắc câu, cân nặng chỉ lộ khi bắt được. Ngoại lệ có chủ đích (cá lóc, Phase 6): giật hụt (MISS_EARLY/MISS_LATE) báo loài qua `missed_species_id`, chỉ trong bản gửi chủ phao, không trong bản gửi cả phòng.
 
 Trong lúc câu người chơi đứng yên: server vẫn nhận mỗi tick một `PlayerMove` nhưng coi hướng bằng 0.
 
@@ -160,6 +160,8 @@ Nằm trong `services/server/internal/fish`, chạy 2 bước mỗi giây trong 
 - **Cá thể quanh mồi**: khi một phao rơi xuống, cá được sinh ra trong bán kính 14 m quanh nó theo mật độ tại chỗ (tối đa 40 con mỗi mồi). Mỗi phòng có một hồ cá chung cho mọi người chơi.
 - **Trạng thái**: bơi quanh → nhận ra mồi → tiến lại → kiểm tra → nhận hoặc bỏ. Con cá nhận mồi được trao cho `fishing` qua `OfferBite(loài, cân nặng)`; từ đó mô hình cắn và fight của Phase 2 chạy như cũ.
 - **Làm cá sợ**: phao rơi làm cá đang bơi quanh dạt ra; một cú giật xóa cá ở gần, trừ con đã khóa vào mồi của người khác.
+- **Mồi theo loài (B1′, Phase 6, thăm dò)**: mỗi mồi có độ hấp dẫn theo loài trong `gear.json`; mồi mặc định của khu vực bằng 1 với mọi loài. Lần đầu một con cá vào bán kính để ý của một loại mồi có độ hấp dẫn dưới 1, nó rút một lần và giữ câu trả lời cho mọi mồi cùng loại (`fish/pond.go`, `eatsBait`). Dữ liệu thật chỉ có mồi cám; ngô chỉ có ở fixture `bait-probe`. Thiết kế: `docs/content/equipment/species-baits.md`.
+- **Nước chung khi đông người (P8, Phase 6)**: vùng nước nằm trong đĩa của từ hai mồi đã lắng trở lên được đo theo ô 1 m; số cá trong đó hồi về tích phân mật độ với hằng số thời gian `fishAi.crowdBalanceTauS` (20 s), sinh thêm hoặc bớt cá lang thang. Không có nước chung thì luật không rút số ngẫu nhiên nào. Thiết kế và số đo: `docs/content/fish-ai/crowding.md`.
 - **Dấu hiệu mặt nước** (`SurfaceSign`: gợn lăn tăn, bọt tăm, xoáy): thứ để người chơi đọc mặt hồ trong lúc chờ. Server gửi một dấu hiệu cho người chơi đứng cách nó dưới 20 m (`signs.viewM`), hoặc có phao của chính mình đang trên mặt nước cách nó dưới 6 m (`signs.floatViewM`). Xa mồi, dấu hiệu sinh theo thống kê từ mật độ vùng; gần mồi, nó đến từ cá thể thật.
 - Dấu hiệu gần mồi mang kiểu của loài, nên người chơi tinh ý có thể đoán loài trước khi phao động. Đây là chủ ý: đọc nước là kỹ năng. Loài và cân nặng vẫn không được gửi dưới dạng dữ liệu trước khi mắc câu và bắt được.
 
@@ -173,8 +175,8 @@ Trên client, `src/game/signs` chỉ vẽ và phát tiếng cho dấu hiệu nh�
 - Giới hạn đăng nhập sai giữ trong bộ nhớ: theo cặp tên + IP, theo khối IP, làm chậm theo tài khoản; bucket theo khối IP trước login và register. Tên sai định dạng bị từ chối ngay, không băm.
 - `/ws` chỉ nhận kết nối có cookie hợp lệ; tên hiển thị lấy từ tài khoản, client không gửi tên. `DATABASE_OPTIONAL=1` chỉ còn để kiểm server khởi động; đăng nhập và `/ws` trả 503.
 
-**Một tài khoản một chỗ trong hồ** (`internal/session`):
-- Kết nối mới của cùng tài khoản tiếp quản chỗ cũ (kết nối cũ nhận 4004). Kết nối lại tự động gửi `no_takeover`, nên không đá được tab đang chơi.
+**Một tài khoản một chỗ** (`internal/session`; từ Phase 6 là một chỗ trên toàn server, xem "Nhiều khu vực" bên dưới):
+- Kết nối mới của cùng tài khoản vào cùng khu vực tiếp quản chỗ cũ (kết nối cũ nhận 4004). Vào khu vực khác thì chỗ cũ bị xóa trước (4004, cá đang mắc thành ABANDONED) và chỗ mới bắt đầu ở điểm xuất phát. Kết nối lại tự động gửi `no_takeover`, nên không đá được tab đang chơi.
 - Bốn trạng thái theo luồng `PlayerMove` và mọi message: có mặt, không điều khiển (quá 0,5 giây), tab ẩn (chỉ còn Ping; giữ chỗ 5 phút), mất kết nối (không có gì trong 5 giây; giữ chỗ 20 giây). Thông số ở khối `session` của `fishing.json`.
 - Khi người chơi không có mặt, trận kéo cá **đóng băng** nguyên trạng (`Angler.SetFrozen`); chờ cắn và đang cắn vẫn chạy. Hết chỗ thì kết quả `ABANDONED`, không lưu cá, rời hồ (4006).
 

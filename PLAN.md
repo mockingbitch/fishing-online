@@ -748,7 +748,7 @@ Từ Phase 4, protocol là V2 (chi tiết ở `docs/design/phase-4-multiplayer.m
 - `FishingResult` có thêm `OUTCOME_ABANDONED`, dùng khi người chơi rời hoặc vắng quá thời gian giữ chỗ trong lúc cá đang mắc câu.
 - `JoinRejected` có thêm `REASON_ALREADY_PLAYING`.
 - Mã đóng kết nối mới: 4004 (bị thay bởi kết nối khác của cùng tài khoản), 4005 (đã đăng xuất), 4006 (hết thời gian giữ chỗ).
-- Phase 6 (chỉ thêm field, vẫn V2): `Welcome` mang `WorldClock` (pha ngày tính bằng tick, không có số âm) và `WeatherState`; message `WorldClock` khi server hiệu chỉnh đồng hồ và `WeatherChanged` khi thời tiết đổi. Không gửi tên buổi hay dự báo. Câu đáy: enum `FishingMethod`, `CastRequest.method` (ý định; UNSPECIFIED đọc là phao), `FishingState.method` và `FishingState.tip_dy` (tư thế ngọn cần của tick hiện tại, chỉ khi BITING và câu đáy), lý do từ chối `REASON_METHOD_NOT_ALLOWED`. Cá lóc: `FishingResult.missed_species_id` (trường 8), chỉ cho MISS_EARLY/MISS_LATE và chỉ trong bản gửi chủ phao.
+- Phase 6 (chỉ thêm field, vẫn V2): `Welcome` mang `WorldClock` (pha ngày tính bằng tick, không có số âm) và `WeatherState`; message `WorldClock` khi server hiệu chỉnh đồng hồ và `WeatherChanged` khi thời tiết đổi. Không gửi tên buổi hay dự báo. Câu đáy: enum `FishingMethod`, `CastRequest.method` (ý định; UNSPECIFIED đọc là phao), `FishingState.method` và `FishingState.tip_dy` (tư thế ngọn cần của tick hiện tại, chỉ khi BITING và câu đáy), lý do từ chối `REASON_METHOD_NOT_ALLOWED`. Mồi theo loài (thăm dò): `CastRequest.bait_id` (trường 4, ý định; rỗng là mồi đầu tiên của khu vực; chỉ bản dev gửi giá trị) và lý do từ chối `REASON_BAIT_NOT_ALLOWED`. Cá lóc: `FishingResult.missed_species_id` (trường 8), chỉ cho MISS_EARLY/MISS_LATE và chỉ trong bản gửi chủ phao.
 
 ## 7.3. Tick Rate
 
