@@ -3,7 +3,7 @@
 - **Nguồn:** agent `game-architect`, 2026-12-15.
 - **Nợ được trả:** `docs/content/backlog.md`, mục "Nợ đưa sang chuẩn bị phát hành", hai dòng "Hash nội dung game-data giữa client và server" và "Chốt chặn fixture ở server production".
 - **Quyết định:** PLAN.md mục 15 (Phase 7) và mục 16 dòng "Thứ tự Phase 7" xếp việc này vào nhóm hạ tầng làm trước. Không đổi quyết định nào ở mục 16.
-- **Trạng thái:** bản thiết kế, chưa cài. Đổi protocol (V3) và schema (migration 0003), nên phải qua review đối kháng.
+- **Trạng thái:** review đối kháng thiết kế xong 2026-12-15 (hai reviewer): 0 BLOCKER, 2 MAJOR, 11 MINOR, 5 NIT. Đã sửa trong tài liệu này; mục 13 ghi các thay đổi và **thắng các mục trước khi mâu thuẫn**. Chưa cài.
 
 ## 1. Vấn đề
 
@@ -225,3 +225,91 @@ Hiện `make-fixture.mjs` không ghi dấu gì, và `note` của patch bị bỏ
    - `.env.example`;
    - backlog;
    - các dòng lệnh dev trong CLAUDE.md.
+
+## 13. Review đối kháng thiết kế (2026-12-15) và thay đổi
+
+Hai reviewer: A (bất biến, gian lận, tính đúng, hiệu năng), B (trải nghiệm, phạm vi, kiểm chứng). Phần đứng vững: thứ tự kiểm trước `lockUser`/`evict`; trường 5 và lý do 6 còn trống; hash byte thô; plugin Vite resolve đúng file bundle nhúng vào, cả qua alias của `vite-alt` (A chạy thử với Vite 8.4.0, dev và build); NULLIF tránh lỗi lớp 23; hash không phải chốt chống gian lận.
+
+| Phát hiện | Mức | Phán quyết | Thay đổi |
+|---|---|---|---|
+| Checklist playtest (`docs/playtests/2026-12-09-facilitator-checklist.md` bước 4) chạy fixture bằng `make server`, sẽ bị từ chối giữa buổi playtest (A, B) | MAJOR | Xác nhận (dòng 81) | 13.1 |
+| Lệch phiên bản lúc deploy: client mới gặp server cũ thì Reload không cứu, câu hiển thị sai; CDN giữ `index.html` cũ thì Reload quay vòng; bản build client không cho biết hash (A, B) | MAJOR | Xác nhận: server không phục vụ file tĩnh, nên client và server deploy tách nhau | 13.2 |
+| Hash không phủ code luật dùng chung (`movement.mjs`, `geometry.mjs`, `bell.mjs`); commit `9a666bc` đổi luật mà dữ liệu không đổi (A, B) | MINOR | Xác nhận | 13.3 |
+| Hash rỗng ở server thì `"" == ""` mở cửa; hash rỗng thành NULL lặng lẽ; 17 `JoinRequest{` trong test sẽ hỏng và dễ bị "sửa" bằng cách bỏ qua phép so (A, B) | MINOR | Xác nhận | 13.4 |
+| Đường dẫn `.cache/...` tương đối: `vite-alt` chạy ở `apps/web-game`, server ở `services/server`; bước kiểm 5.4 chỉ xem exit code nên đạt sai (A, B) | MINOR | Xác nhận (`Makefile:50`, `vite-alt.config.mjs`) | 13.5 |
+| Plugin `.mjs` import từ `vite.config.ts` làm `tsc` báo TS7016 (B chạy thử); file khai báo là `src/env.d.ts`, không phải `vite-env.d.ts` (A, B) | MINOR | Xác nhận | 13.6 |
+| Migration 0003 làm checkout cũ (worktree, bisect) không khởi động được trên database dev chung; chặn rollback (A, B) | MINOR | Xác nhận (`migrate.go` từ chối migration lạ) | Chấp nhận, ghi ở mục 10 (13.7) |
+| Kế hoạch test thiếu: tab đang chơi gặp server restart với dữ liệu khác; `reconnect` không có test cho lý do mới; không kiểm `server-fixture` (B) | MINOR | Xác nhận | 13.8 |
+| Script trình duyệt chờ 60 s rồi báo timeout chung khi bị từ chối (B) | MINOR | Xác nhận (`fishing-real.mjs`, `two-players.mjs`, `smoke.mjs`) | 13.8 |
+| File tạm tên cố định thì hai server cùng sinh fixture va nhau; `fixture.json` ghi cuối thì lần ghi đứt để lại fixture không dấu (A); ghi từng file không nguyên tử cả bộ (B) | MINOR / NIT | Xác nhận | 13.9 |
+| `/api/v1/version` không cho biết fixture nào (B) | NIT | Xác nhận, rẻ | 13.10 |
+| `FastBiteDir` ghép với `FixtureDir` làm mất tên fixture nguồn (B) | NIT | Xác nhận | 13.9 |
+| "export" trong Makefile dễ thành export toàn cục, bật cờ cho cả `make server` (A) | NIT | Xác nhận (`Makefile:13-21` dùng `export X ?=` toàn cục) | 13.9 |
+
+### 13.1. Checklist và tài liệu playtest
+
+- Bước 4 của checklist thêm `GAME_DATA_ALLOW_FIXTURE=1`. Grep `GAME_DATA_DIR=` và `UFJ_GAME_DATA_DIR` trong toàn bộ `docs/` và sửa mọi chỗ chạy fixture.
+- Mục 12.6 thêm `docs/playtests/2026-12-09-facilitator-checklist.md` và `docs/playtests/2026-12-09-three-species-script.md`.
+- Mục 12.5 thêm một bước: chạy đúng bước 2–4 của checklist (`pt_data` rồi server), server phải lên.
+
+### 13.2. Lệch phiên bản lúc deploy
+
+- **Yêu cầu cho việc deploy** (ghi vào backlog dòng deploy, áp khi làm build Docker và deploy của Phase 7): client và server ra cùng một bản phát hành. Nếu hai bên đổi ở hai thời điểm thì bước deploy phải so `GET /api/v1/version` `.gameDataSha256` với hash của bản build client trước khi chuyển traffic. `index.html` phục vụ với `Cache-Control: no-cache`.
+- **Bản build client ghi hash ra file:** plugin phát `dist/game-data.sha256` (một dòng hex) bằng `emitFile` lúc build, để bước deploy so được.
+- **Client khi gặp `game-data-mismatch` hoặc `protocol-version`:**
+  - câu trung tính: "The game was updated. Reload the page. If this message comes back, the server is still updating: wait a minute.";
+  - nút Reload điều hướng tới cùng đường dẫn kèm query phá cache (`?v=<thời điểm>`, giữ các query khác), không dùng `location.reload()`;
+  - tự thử join lại thưa: mỗi 20 s, tối đa 5 phút, rồi dừng ở trạng thái thủ công. Cách này chữa chiều "client mới, server cũ" mà không cần người chơi làm gì. Lần thử lại dùng `no_takeover` như kết nối lại hiện có.
+  - Hằng 20 s và 5 phút nằm trong config mạng của client, ghi `assumed`.
+- Mục 5 bỏ câu "chỉ xảy ra lúc dev": lệch hai chiều xảy ra ở mọi lần deploy có đổi dữ liệu hoặc protocol.
+
+### 13.3. Luật dùng chung: khóa bằng phiên bản protocol
+
+- Hash chỉ phủ dữ liệu. Mục 1 sửa lại cho đúng phạm vi này.
+- File mới `packages/game-data/rules.lock.json`: `protocolVersion` và sha256 của từng file vector dùng chung mà client cũng chạy: `testdata/movement-vectors.json`, `testdata/movement-vectors-channel.json`, `testdata/geometry-vectors.json`, `testdata/bottom-tip-vectors.json`. (`fight-vectors.json` không vào: fight chỉ ở server. `merge-patch-cases.json` không vào: chỉ dùng cho fixture.)
+- Test `node --test` của `game-data` tính lại sha256 của các file trên. Lệch với lock thì fail với câu: luật dùng chung đã đổi, tăng `ProtocolVersion` trong `game.proto` rồi chạy `node packages/game-data/check.mjs --update-rules-lock`.
+- `--update-rules-lock` từ chối ghi khi phiên bản lớn nhất trong enum `ProtocolVersion` của proto không lớn hơn `protocolVersion` trong lock. Đổi luật mà không tăng protocol thì không qua được `make test`.
+- Ghi quy tắc này vào `.claude/rules/game-data.md`.
+
+### 13.4. Hash rỗng
+
+- `NewManager` trả lỗi khi `data.Hash` không đúng dạng 64 ký tự hex chữ thường.
+- `Manager.Join` từ chối `GameDataSHA256 == ""` như mọi hash lệch.
+- `Manager.DataHash()` cho helper test điền hash. Không có nhánh "rỗng thì bỏ qua".
+- Các case "protocol version from the future" trong `wsapi_test.go` dùng `CurrentProtocolVersion + 1`.
+- `room.recordCatch` luôn có hash (từ Manager). Giữ `NULLIF` trong `InsertCatch` để một lỗi lập trình không làm mất cá, nhưng log Warn `"catch without game data hash"` khi hash rỗng.
+- Room test tạo bằng `Data` không qua `Load` (ví dụ `progress_test.go`) phải điền hash giả hợp lệ.
+
+### 13.5. Đường dẫn tuyệt đối
+
+- Makefile in gợi ý bằng `$(CURDIR)/.cache/game-data/<FIXTURE>`.
+- Mọi lệnh trong tài liệu, CLAUDE.md và kế hoạch kiểm dùng đường dẫn tuyệt đối (`$PWD/.cache/...` chạy từ gốc repo).
+- Bước kiểm 5.4: exit khác 0 **và** stderr chứa "fixture data".
+
+### 13.6. Kiểu cho plugin
+
+- Plugin viết ở `apps/web-game/scripts/gameDataHashPlugin.mjs` kèm `gameDataHashPlugin.d.mts`, hoặc viết bằng TS. Người cài chọn; `npm run typecheck` và `npm run build` phải qua.
+- `declare module 'virtual:ufj-game-data-hash'` thêm vào `src/env.d.ts`, file đã có.
+
+### 13.7. Migration và checkout cũ
+
+Mục 10 thêm rủi ro: sau khi 0003 đã áp vào database dev `ufj` và `ufj_fixture`, checkout cũ hơn (worktree agent, `git bisect`) không chạy `make server` trên database đó được nữa. Cách xử lý ở dev: dùng database riêng qua `DATABASE_URL`. Ở production: rollback binary sau 0003 cần sửa database bằng tay. Chấp nhận.
+
+### 13.8. Kiểm chứng bổ sung
+
+- vitest: `classifyLoss` của lý do `game-data-mismatch` là `manual`; Reconnector không tự kết nối lại ngoài lịch thử lại thưa ở 13.2; lịch thử lại dừng sau 5 phút.
+- Trình duyệt: smoke đang ở trạng thái joined trên server thật; khởi động lại server với `$PWD/.cache/game-data/short-day` và cờ cho phép; trang phải về biểu ngữ `rejected` có nút Reload, không vòng kết nối lại dày.
+- `make server-fixture FIXTURE=snakehead-lake` lên được (cờ đặt riêng cho target).
+- `smoke.mjs`, `fishing-real.mjs`, `two-players.mjs`: khi `net.state.kind === 'rejected'` thì in `reason` và thoát ngay, không chờ hết 60 s.
+
+### 13.9. Sinh fixture
+
+- File tạm có pid và chuỗi ngẫu nhiên trong tên.
+- `fixture.json` ghi **trước** 5 file dữ liệu. Một lần ghi đứt giữa chừng vẫn để lại dấu fixture.
+- Không làm nguyên tử cả bộ 5 file. Nửa bộ cũ nửa bộ mới chỉ xảy ra khi dữ liệu nguồn đổi đúng lúc sinh; chấp nhận.
+- `FastBiteDir` đọc `fixture.json` của thư mục nguồn nếu có, rồi ghi hợp các tên cùng `fast-bite`.
+- Cờ `GAME_DATA_ALLOW_FIXTURE=1` chỉ đặt trên dòng lệnh của target `server-short-day` và `server-fixture`, không bao giờ `export` toàn cục trong Makefile.
+
+### 13.10. `/api/v1/version`
+
+`BuildInfo` thêm `gameDataFixtures` (mảng, rỗng khi dữ liệu thật). Không lưu tên fixture vào database.
