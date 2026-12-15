@@ -4,7 +4,6 @@ Nội dung ngoài phạm vi phase hiện tại. Không đưa vào `packages/game
 
 | Tên | Loại | Phase dự kiến | Phụ thuộc | Trạng thái |
 |---|---|---|---|---|
-| Hồ dịch vụ (`service_pond`) | Khu vực | Phase 6 | Interest management, 24 vị trí câu, quản lý loài và mật độ cá | Đã chốt sức chứa tối đa 24 người/hồ (PLAN.md mục 2.2, 7.4, 16); chưa thiết kế |
 | Cá lóc (`snakehead`) | Loài cá | Phase 6 | Kiểu phao `plunge`, dấu hiệu `none`, báo loài khi giật trượt (protocol); nhánh (a): chỉ vào `zones.json` thật sau buổi playtest ba loài | Đề xuất v2 đã qua review đối kháng và được người dùng duyệt 2026-12-09 (V1, nhánh a), đang làm: `docs/content/species/snakehead.md` |
 | Cá lóc: mục tiêu T10e2 (chép ở mép sậy) khi có cá lóc | Cân bằng / đo | Phase 6, trước khi cá lóc vào hồ thật | Quyết định của người dùng hoặc game-designer | Review đối kháng 2026-12-12: cá lóc lấy phần của cả ba loài theo tỉ lệ, không chỉ của trắm, nhưng đặc tả chỉ đổi mục tiêu T10e. Lúc chạng vạng chép 24,6 % (cận 23 %); cá lóc lên trên khoảng 25,6 % (vẫn trong 18–28 % của đặc tả) thì T10e2 hỏng. Hướng: chuẩn hóa `chép / (1 − cá lóc)` trong 23–39. `TestMeasurements` trên fixture có in dòng chuẩn hóa này (chỉ báo cáo) |
 | Đầu cần `snatch` cho cá lóc ("keng, im, keng") | Tín hiệu câu đáy | Sau playtest | Luật chuông mới (phá luật "keng là giật"), nhánh mới trong `actionTickS` | Bỏ khỏi cá lóc v2 2026-12-09; V1 dùng `pull` với `knocks [0,0]` |
