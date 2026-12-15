@@ -274,6 +274,9 @@ body {
   z-index: 2;
   right: 12px;
   bottom: 12px;
+  /* Right of the fishing HUD (520 px wide, centred), so the tension bar and its lines stay clear. */
+  max-width: max(300px, calc(50vw - 260px - 24px));
+  box-sizing: border-box;
   display: grid;
   gap: 8px;
   justify-items: end;
@@ -290,8 +293,13 @@ body {
 
 .controls-hint dl div {
   display: grid;
-  grid-template-columns: 9.5em auto;
+  grid-template-columns: 8.5em minmax(0, 1fr);
   gap: 10px;
+}
+
+/* While a cast is out the panel steps aside: on a narrow window it would cover the HUD. */
+body:has(.fishing-hud[data-cast='out']) .controls-hint {
+  display: none;
 }
 
 .controls-hint dt {

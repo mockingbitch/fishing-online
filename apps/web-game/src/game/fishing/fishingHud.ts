@@ -90,6 +90,9 @@ export function createFishingHud(targets: FishingHudTargets, frame: FishingFrame
       hidden('method', true);
       return;
     }
+    // A cast is out (waiting, biting, fighting): the new player's controls panel steps aside (app.css),
+    // the HUD's own line carries the keys that matter now.
+    data('root', 'cast', frame.status === 'fishing' ? 'out' : 'in');
     text('prompt', m.prompt);
     text('hint', m.hint ? HINT_TEXT[m.hint] : '');
     data('hint', 'hint', m.hint ?? '');

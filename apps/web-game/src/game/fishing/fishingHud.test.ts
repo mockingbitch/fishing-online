@@ -40,6 +40,7 @@ describe('fishing HUD writer', () => {
     h.update();
     const t = h.targets;
     expect(t.root.hidden).toBe(false);
+    expect(t.root.dataset.cast).toBe('out');
     expect(t.prompt.textContent).toBe(PROMPTS.fighting);
     expect(t.hint.textContent).toBe(HINT_TEXT.break);
     expect(t.gauge.dataset.active).toBe('true');
