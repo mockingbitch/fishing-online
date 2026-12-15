@@ -1,6 +1,6 @@
 # ULTIMATE FISHING JOURNEY
 ## Product Vision, Game Design & Technical Architecture
-**Version:** 1.19  
+**Version:** 1.20  
 **Platform:** Browser-based 3D Game  
 **Status:** Project Blueprint
 
@@ -749,6 +749,7 @@ Từ Phase 4, protocol là V2 (chi tiết ở `docs/design/phase-4-multiplayer.m
 - `JoinRejected` có thêm `REASON_ALREADY_PLAYING`.
 - Mã đóng kết nối mới: 4004 (bị thay bởi kết nối khác của cùng tài khoản), 4005 (đã đăng xuất), 4006 (hết thời gian giữ chỗ).
 - Phase 6 (chỉ thêm field, vẫn V2): `Welcome` mang `WorldClock` (pha ngày tính bằng tick, không có số âm) và `WeatherState`; message `WorldClock` khi server hiệu chỉnh đồng hồ và `WeatherChanged` khi thời tiết đổi. Không gửi tên buổi hay dự báo. Câu đáy: enum `FishingMethod`, `CastRequest.method` (ý định; UNSPECIFIED đọc là phao), `FishingState.method` và `FishingState.tip_dy` (tư thế ngọn cần của tick hiện tại, chỉ khi BITING và câu đáy), lý do từ chối `REASON_METHOD_NOT_ALLOWED`. Mồi theo loài (thăm dò): `CastRequest.bait_id` (trường 4, ý định; rỗng là mồi đầu tiên của khu vực; chỉ bản dev gửi giá trị) và lý do từ chối `REASON_BAIT_NOT_ALLOWED`. Cá lóc: `FishingResult.missed_species_id` (trường 8), chỉ cho MISS_EARLY/MISS_LATE và chỉ trong bản gửi chủ phao.
+- Phase 7: **V3**. `JoinSession.game_data_sha256` (trường 5, bắt buộc): hash sha256 của 5 file game-data mà client nhúng lúc build; server so với hash của dữ liệu nó nạp và từ chối bằng `REASON_GAME_DATA_MISMATCH` (6) khi lệch hoặc rỗng. Thứ tự kiểm: phiên bản, hash, khu vực, đều trước khi động tới chỗ của tài khoản. Client V2 cũ nhận `REASON_PROTOCOL_VERSION`. Hash giữ client trung thực nhất quán với server, không phải biện pháp chống gian lận. Đổi luật dùng chung mà client cũng chạy (di chuyển, hình học, chuông) phải tăng phiên bản protocol, khóa bằng `packages/game-data/rules.lock.json`. Thiết kế: `docs/design/phase-7-game-data-version.md`.
 
 ## 7.3. Tick Rate
 
@@ -976,7 +977,7 @@ wallet_transactions
 marketplace_listings
 ```
 
-Các nhóm trên là thiết kế dài hạn. MVP chỉ triển khai ba bảng: `users`, `game_sessions` và `catch_records`. Đăng nhập không có bảng phiên: phiên là cookie ký HMAC, thu hồi bằng cột `users.session_epoch`. Dữ liệu loài cá, thiết bị và môi trường nằm trong file cấu hình, chưa đưa vào database.
+Các nhóm trên là thiết kế dài hạn. MVP chỉ triển khai ba bảng: `users`, `game_sessions` và `catch_records`. Từ Phase 7 (migration 0003), `game_sessions.game_data_sha256` ghi hash game-data của lần chạy phòng; dòng trước đó để NULL. Đăng nhập không có bảng phiên: phiên là cookie ký HMAC, thu hồi bằng cột `users.session_epoch`. Dữ liệu loài cá, thiết bị và môi trường nằm trong file cấu hình, chưa đưa vào database.
 
 ## 9.2. Catch Record
 
@@ -1611,6 +1612,7 @@ Các điểm sau chưa được chốt và cần quyết định trước phase 
 | Quy mô đội và mốc thời gian từng phase | Phase 0 | Chưa có trong tài liệu này |
 | Khôi phục mật khẩu | Trước khi công bố | Đăng nhập bằng tên + mật khẩu không thu email nên chưa có cách lấy lại tài khoản khi quên mật khẩu. MVP chấp nhận mất tài khoản |
 | Câu đáy C+: lọc loài theo cá thể ở B1 | Sau playtest ba loài và P1, P2 câu đáy | Chỉ làm nếu P2 cho thấy C′ thiếu lý do chọn; hệ số ≤ 1, đo theo buổi, chạy lại D3 và `TestJourneyMeasure` (`docs/content/techniques/bottom-fishing.md` mục 0.3) |
+| Chỗ trong hồ bị chiếm giữ | Trước khi công bố | Dữ liệu thật chỉ có một khu vực, mỗi khu vực một phòng 8 chỗ; chỗ chỉ hết khi không có `PlayerMove` trong 300 s. Tám tài khoản (đăng ký được từ hai IPv4 trong một giờ) gửi một `PlayerMove` vài phút một lần là giữ kín cả game, người thật nhận "đầy" (review bảo mật 2026-12-15, S3, `docs/security/2026-12-15-pre-release-review.md`). Không phải chống bot câu cá (mục 12.4 để sau playtest) mà là tính sẵn sàng. Chọn: nhiều phòng cho một khu vực (đổi mô hình "cá là tài nguyên chung của hồ"); tăng sức chứa; đuổi người đứng yên lâu theo tín hiệu server thấy (không ném, không đi); siết đăng ký hoặc thêm xác minh |
 | Tên game | Trước khi công bố | Tên gần với một game câu cá đã phát hành; cần kiểm tra nhãn hiệu |
 | Cá vẽ ra đứng im ở bờ khi cá thật ở xa hơn mặt nước | Trước khi xong sông Bước 1 | Từ 2026-12-14 cá không còn được vẽ trên cạn mà ở điểm nước gần nhất (mục 16, dòng "Fight ở nước hẹp"). Khi cá thật đi thẳng về phía bờ (người chơi thu dây), điểm nước gần nhất gần như không đổi nên cá vẽ ra đứng im, dù HUD "Line out" vẫn giảm. Hai trường hợp: (a) hồ, người chơi đứng lùi khỏi mép nước, cuối trận khi `D` nhỏ hơn khoảng cách tới nước; cả 8 điểm xuất hiện của hồ thật cách mép nước 4,0–5,0 m nên đây là trường hợp mặc định. Đo 2026-12-14 (`TestFishOnWaterLakeFights -fishing.lakereport`, 4 chỗ × 81 trận, đoạn mà điểm hiển thị đi < 0,3 m trong khi điểm thô đi ≥ 0,3 m): đứng lùi 4 m trung vị 0,5 s, p90 1,6 s, dài nhất 12,2 s; 8 m dài nhất 17,3 s. Review đối kháng (cá dời < 5 cm trong ≥ 1 s khi điểm thô dời ≥ 0,5 m): 13 % trận ở 4 m, 20 % ở 8 m. (b) kênh, cá thật ở xa sau bờ bên kia trong khi người chơi thu dây: 2–5 % trận có đoạn ≥ 3 s, dài nhất 14,5–34 s. Trước 2026-12-14 cá được vẽ kéo lê trên cỏ hoặc bên kia bờ. Không cách vẽ nào chỉ đổi hiển thị mà vừa giữ cá trong nước vừa thể hiện được khoảng cách đó (cách giữ `D` thì nhảy). Chọn: chấp nhận; nén khoảng cách ở dải gần bờ (cá vẫn nhích theo lúc thu dây, đổi cả điểm đang ở trong nước gần bờ); chặn đứng lùi quá xa khi câu (chỉ chữa được a); client vẽ cá đi từ mép nước vào tay lúc lên bờ (chỉ chữa được a); hay fight biết bờ (đổi mô hình, sau playtest fight). Chưa ai xem trên trình duyệt. **Tạm chấp nhận tới buổi playtest ba loài (người dùng chốt 2026-12-14);** buổi thử quan sát lúc kéo cá vào bờ (kịch bản, mục 1 "Cá lúc kéo vào bờ"), rồi chọn hướng sửa |
 
