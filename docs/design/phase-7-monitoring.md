@@ -1,7 +1,7 @@
 # Thiết kế monitoring cho server Go (Phase 7)
 
 - **Ngày:** 2026-12-15. Agent `game-architect`, chỉ đọc.
-- **Trạng thái:** bước 1–4 (mục 9) đã implement (endpoint `/metrics`, dòng `room summary`, request id; tên metric thật ở `services/server/README.md`, mục "Monitoring"). Bước 5 đã viết ngày 2026-12-16: `infrastructure/monitoring/` (`prometheus.yml`, `alerts.yml` với 16 cảnh báo của mục 2.7 và mọi ngưỡng `# assumed`, `alerts.test.yml`, `alertmanager.yml.example` với receiver để trống), profile compose `monitoring` (image ghim digest, giao diện chỉ ở 127.0.0.1), xoay vòng log json-file 50m × 5 (giả định); cách chạy ở `docs/deployment/README.md`, mục "Monitoring". Bước 6–8 chưa làm. Các quyết định còn mở theo PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8": cách đọc bất biến 8, kênh nhận cảnh báo, uptime bên ngoài gọi `/healthz`, thời gian giữ số đo (đang để 15 ngày, giả định) và log.
+- **Trạng thái:** bước 1–4 (mục 9) đã implement (endpoint `/metrics`, dòng `room summary`, request id; tên metric thật ở `services/server/README.md`, mục "Monitoring"). Bước 5 đã viết ngày 2026-12-16: `infrastructure/monitoring/` (`prometheus.yml`, `alerts.yml` với 16 cảnh báo của mục 2.7 và mọi ngưỡng `# assumed`, `alerts.test.yml`, `alertmanager.yml.example` với receiver để trống), profile compose `monitoring` (image ghim digest, giao diện chỉ ở 127.0.0.1), xoay vòng log json-file 50m × 5 (giả định); cách chạy ở `docs/deployment/README.md`, mục "Monitoring". Bước 6 (kiểm chứng) đã chạy 2026-12-16, cả 12 dòng ĐẠT (mục 6.1). Bước 7–8 chưa làm. Các quyết định còn mở theo PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8": cách đọc bất biến 8, kênh nhận cảnh báo, uptime bên ngoài gọi `/healthz`, thời gian giữ số đo (đang để 15 ngày, giả định) và log.
 - **Đã xử lý sau khi viết:** mâu thuẫn `/readyz` ở mục 7 đã sửa trong `ufj-site.conf` (2026-12-15): `/readyz` mở cho trình duyệt, server tự giới hạn số lần hỏi database.
 
 ## 1. Phán quyết
@@ -214,10 +214,33 @@ case <-ticks:
 | `config` | `METRICS_ADDR` rỗng thì tắt, sai định dạng thì lỗi | |
 | Định dạng thật | `curl -s 127.0.0.1:9464/metrics \| docker run --rm -i --entrypoint promtool prom/prometheus check metrics` | Prometheus đọc được |
 | Luật cảnh báo | `promtool check rules alerts.yml` và `promtool test rules alerts.test.yml` với series tổng hợp cho từng alert (bắn và không bắn) | Ngưỡng và biểu thức đúng |
-| End-to-end | `make db-up`; `METRICS_ADDR=127.0.0.1:9464 make server`; `go run ./cmd/wsprobe -scenario load -duration 20s`: hai lần curl cách 10 s thì `ticks_total` chênh 300 ± 3; `players` = số bot trong lúc chạy, 0 sau đó. `-scenario full` → có `session_full`. `-game-data-sha256=000…0` → `game_data_mismatch`. `-scenario fish -plan land`: `catch_writer_queue_depth` về 0 | Số khớp hành vi thật |
+| End-to-end | `make db-up`; `METRICS_ADDR=127.0.0.1:9464 make server`; `go run ./cmd/wsprobe -url ws://<SERVER_ADDR>/ws -scenario load -duration 20s` (luôn ghi `-url`: mặc định của wsprobe là cổng 8080, có thể là một service khác trên máy): hai lần curl cách 10 s thì `ticks_total` chênh 300 ± 3; `players` = số bot trong lúc chạy, giữ nguyên khi bot ngắt (chỗ còn giữ) và về 0 khi chỗ hết hạn (`seat_released`). `-scenario full` → có `session_full`. `-game-data-sha256=000…0` → `game_data_mismatch`. `-scenario fish -plan land`: `catch_writer_queue_depth` về 0 | Số khớp hành vi thật |
 | Không lộ ra ngoài | Qua nginx (`ufj-local-test.conf`): `curl -i http://127.0.0.1:18180/metrics` → 404; `curl -i 127.0.0.1:8080/metrics` → 404 JSON | Cổng metrics không ra internet |
-| Tick không chậm đi | `LOG_LEVEL=debug`, `wsprobe -scenario load -duration 60s` trước và sau thay đổi, so `work_avg_ms` / `work_max_ms` của `tick stats` | Không hồi quy (chênh trong mức nhiễu) |
+| Tick không chậm đi | `BenchmarkObserveTick` và `BenchmarkTickClock` (`go test -run xxx -bench 'Observe\|TickClock' ./internal/metrics ./internal/session`), 0 alloc; thêm `LOG_LEVEL=debug`, `wsprobe -url … -scenario load -duration 60s` trước và sau thay đổi, so `tick stats` và `room summary` (`ticks_missed`, `overruns`, `busy_max_ms`). `work_*` của `tick stats` chỉ tính `room.step`, không gồm `observeTick` (`session.go`), nên một mình nó không bắt được hồi quy do monitoring | Không hồi quy (chênh trong mức nhiễu) |
 | Toàn bộ | `make check` | |
+
+### 6.1. Kết quả kiểm chứng (bước 6, 2026-12-16)
+
+Chạy bởi `qa-engineer` trên máy dev (Xeon E5-2680 v4, 56 luồng, go1.27.1, load average khoảng 15 vì một bài đo SwiftShader chạy song song). Server chạy ở cổng riêng (18110, 18101, 18111), không ở 8080. Bản "trước" build từ `fc85a64`, commit ngay trước `1a07409` (bước 1). Cả 12 dòng ĐẠT; không tìm thấy lỗi trong code sản phẩm.
+
+| Mức | Kết quả | Bằng chứng |
+|---|---|---|
+| Unit `metrics` | ĐẠT | 8 test PASS với `-race` (golden toàn văn, escape, overflow sang `other`, receiver nil, `_count` = bucket); `BenchmarkObserve` 16,0–17,5 ns/op, 0 alloc |
+| Unit `session` | ĐẠT | 5 test PASS; ticker giả 7 tick → `ticks_total 7`, `_count 7`, `players` 1 rồi 0; `fishResets` 3, `catchesLost` 2 qua `runOnRoom`. `BenchmarkObserveTick` 88,8–93,4 ns/op, 0 alloc; `BenchmarkTickClock` 46 ns |
+| Unit `wsapi` | ĐẠT | `game_data_mismatch 1`, `session_full 1`, `closed{reason="join_rejected"}` 1 rồi 2; label không chứa IP hay tên |
+| Unit `httpapi` | ĐẠT | 6 test PASS: `route="/api/v1/version",code="200"`, `/khong-co` → `route="/"`, `/ws` không có histogram |
+| Test `store` | ĐẠT | 3 test PASS trên PostgreSQL thật, không skip. `ErrNoRows`, context hủy và ping không bị đếm là lỗi (trả lời câu hỏi ở mục 7); đủ 5 cause của `dropped` |
+| `config` | ĐẠT | Rỗng = tắt, sai định dạng = lỗi nêu tên biến; cổng metrics đã bị chiếm thì server từ chối khởi động |
+| Định dạng thật | ĐẠT | `promtool check metrics` exit 0 lúc mới khởi động (102 dòng) và sau tải (147 dòng, 28 họ metric) |
+| Luật cảnh báo | ĐẠT | `check config`, `check rules` (16 luật), `test rules`, `amtool check-config` đều SUCCESS. Mỗi cảnh báo có ca bắn và ca không bắn; đổi ngưỡng `TicksDropped` từ `< 29` thành `< 31` trên bản chép thì `test rules` fail |
+| End-to-end | ĐẠT | `ticks_total` chênh 301 trong 10,035 s; `players` 8 lúc chạy, 0 sau `seat_released` 12 s; `session_full` và `game_data_mismatch` đều 1; `fish` lên bờ 2 con, có trong `catch_records`; `queue_depth` 0 ở 2264 lần lấy mẫu mỗi 50 ms, nên giá trị khác 0 chỉ được chứng minh ở test store |
+| Không lộ ra ngoài | ĐẠT | nginx (`ufj-local-test.conf` trong container `nginx:alpine`, cổng 18180): `/metrics`, `HEAD`, `/metrics/`, `/metrics?x=1`, `/api/../metrics` đều 404; `/api/metrics` nhận 404 JSON của server; cổng game trả `404 {"error":"not_found"}` |
+| Tick không chậm đi | ĐẠT | Xen kẽ trước, sau, trước, sau, mỗi lượt 60 s với 8 người: `work_avg_ms` 0,070 / 0,049 / 0,047 / 0,056, chênh là nhiễu; 300 tick mỗi cửa sổ, 0 tick bị bỏ; `room summary` `ticks_missed=0 overruns=0`. Chi phí thêm theo benchmark khoảng 0,14 µs mỗi tick |
+| Toàn bộ | ĐẠT | `make check` exit 0: 22 gói Go ok (store với PostgreSQL), vitest 873 đạt và 1 bỏ qua, build server và client xong |
+
+Chưa kiểm: profile compose `monitoring` chạy cùng server trong compose (profile `full` publish cổng 8080 đang bị container khác chiếm trên máy này; `docker compose --profile full --profile monitoring config -q` exit 0); `ufj_db_up = 0` khi database chết trên server thật (chỉ có test `TestReadinessSharedWithMetrics`).
+
+Mâu thuẫn `/readyz` ghi ở mục 7 đã hết: cấu hình nginx không còn `allow`/`deny`, `ufj-site.conf` để `/readyz` mở cho mọi người, khớp với client và README.
 
 ## 7. Rủi ro và điểm chưa chắc
 
@@ -243,7 +266,7 @@ case <-ticks:
 
 **Không phát hiện được:** máy chết hoặc mất mạng, vì Prometheus chạy cùng máy. Cần một dịch vụ uptime bên ngoài, người dùng chọn; chỉ gửi URL công khai `/healthz`.
 
-**Mâu thuẫn tìm thấy khi đọc, ngoài phạm vi thiết kế này, cần người đang làm bảo mật xem:**
+**Mâu thuẫn tìm thấy khi đọc, ngoài phạm vi thiết kế này, cần người đang làm bảo mật xem (đã giải quyết, kiểm lại ở mục 6.1):**
 - `infrastructure/deployment/nginx/ufj-site.conf` chặn `/readyz` với mọi địa chỉ trừ loopback ("monitoring only, never the public").
 - Nhưng client gọi `/readyz` mỗi 5 s (`apps/web-game/src/net/serverStatus.ts:26`), và `services/server/README.md` cùng `httpapi/readiness.go` ghi "/readyz mở cho trình duyệt".
 - Hệ quả: ở production, mọi người chơi sẽ nhận 403 và chỉ báo trạng thái có thể sai. Smoke qua nginx không bắt được vì chạy từ 127.0.0.1.

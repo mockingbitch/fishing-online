@@ -350,7 +350,7 @@ level=INFO msg="room summary" zone=freshwater_lake_01 players=8 capacity=8 ticks
 
 ## Công cụ thử `/ws`
 
-`cmd/wsprobe` là client dòng lệnh để thử một server đang chạy; nó không nằm trong binary của server.
+`cmd/wsprobe` là client dòng lệnh để thử một server đang chạy; nó không nằm trong binary của server. Mặc định nó nối tới `ws://127.0.0.1:8080/ws`; server chạy ở địa chỉ khác thì thêm `-url ws://<SERVER_ADDR>/ws`, nếu không tải sẽ rơi vào bất kỳ thứ gì đang nghe cổng 8080.
 
 ```bash
 cd services/server
