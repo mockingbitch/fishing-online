@@ -198,7 +198,7 @@ Thiết kế: `docs/design/phase-5-journal.md`; nội dung: `docs/content/progre
 - **Trong phòng:** sổ cá của mỗi chỗ ngồi được nạp ngoài vòng tick (một lần nạp cho mỗi tài khoản), gộp cả bản ghi `CatchWriter` chưa ghi xong. `FishingResult` có `weight_class` (cả hồ thấy); `CatchNews` (kỷ lục mới, dấu mốc mới) chỉ gửi cho chủ phao.
 - **Endpoint:** `GET /api/v1/me/journal`, một lần đọc mỗi tài khoản, cache 5 giây, bỏ cache khi có cá lên bờ.
 - **Client:** phím J mở sổ cá; HUD hiện hạng; thông báo hồ có huy hiệu Cúp; dòng "kỷ lục cá nhân mới" và âm báo chỉ cho chính mình. Client không tự tính hạng.
-- **Mô phỏng** (`TestJourneyMeasure`, bot giật hoàn hảo nên là cận dưới): trung vị tới con Cúp đầu tiên 7,0 phút ở bến, 22,8 phút ở thềm, 27,7 phút ở mép sậy (đo lại 2026-12-15 sau bản sửa luật P4; trước đó khoảng 8 / 28 / 37 phút). Bot vẫn không làm đứt dây hay tuột cá lần nào.
+- **Mô phỏng** (`TestJourneyMeasure`, bot giật hoàn hảo nên là cận dưới): trung vị tới con Cúp đầu tiên 7,0 phút ở bến, 22,8 phút ở thềm, 27,7 phút ở mép sậy (đo lại 2026-12-15 sau bản sửa luật P4; trước đó khoảng 8 / 28 / 37 phút; đó là số 200 lượt mặc định, với 1 000 lượt là 7,4–7,6 / 23,8–24,2 / 31,7–32,6 phút, `phase-5-journal-and-hooks.md` mục 2.1). Bot vẫn không làm đứt dây hay tuột cá lần nào.
 
 ## Ngày/đêm và thời tiết (Phase 6, đang làm)
 
