@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/ufj/server/internal/auth"
 	"github.com/ufj/server/internal/origin"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
+	"github.com/ufj/server/internal/ratelimit"
 	"github.com/ufj/server/internal/session"
 	"github.com/ufj/server/internal/uuid"
 )
@@ -27,11 +30,19 @@ type Handler struct {
 	logger   *slog.Logger
 	origins  *origin.Policy
 
-	mu      sync.Mutex // guards closing, open, perIP, users, minEpoch and wg.Add against Wait
+	// Handshake buckets per address key and per account.
+	ipShakes      *ratelimit.Buckets
+	accountShakes *ratelimit.Buckets
+
+	mu      sync.Mutex // guards closing, open, perIP, perAccount, users, minEpoch and wg.Add against Wait
 	closing bool
 	wg      sync.WaitGroup
 	open    int
 	perIP   map[string]*ipSlots
+	// perAccount counts the registered sockets of each account, joined or
+	// not, from register (after the database confirmed the cookie's epoch)
+	// to unregister. acquire only reads it, as an early refusal.
+	perAccount map[uuid.UUID]int
 	// users holds every authenticated connection, joined or not, by
 	// account, so a logout can close all of them.
 	users map[uuid.UUID]map[*conn]struct{}
@@ -55,9 +66,23 @@ func NewHandler(ctx context.Context, sessions *session.Manager, cfg Config, logg
 	if cfg.LookupTimeout <= 0 {
 		cfg.LookupTimeout = 2 * time.Second
 	}
+	// Zero values (a Config not built by DefaultConfig) get the defaults:
+	// a limit of zero would refuse everything.
+	if cfg.MaxConnsPerAccount <= 0 {
+		cfg.MaxConnsPerAccount = DefaultMaxConnsPerAccount
+	}
+	if cfg.HandshakeIPRate <= 0 || cfg.HandshakeIPBurst <= 0 {
+		cfg.HandshakeIPRate, cfg.HandshakeIPBurst = DefaultHandshakeIPRate, DefaultHandshakeIPBurst
+	}
+	if cfg.HandshakeAccountRate <= 0 || cfg.HandshakeAccountBurst <= 0 {
+		cfg.HandshakeAccountRate, cfg.HandshakeAccountBurst = DefaultHandshakeAccountRate, DefaultHandshakeAccountBurst
+	}
 	return &Handler{
 		ctx: ctx, cfg: cfg, sessions: sessions, logger: logger, origins: origin.New(cfg.AllowedOrigins),
-		perIP: make(map[string]*ipSlots), users: make(map[uuid.UUID]map[*conn]struct{}), minEpoch: make(map[uuid.UUID]int32),
+		ipShakes:      ratelimit.New(cfg.HandshakeIPRate, cfg.HandshakeIPBurst, maxHandshakeBuckets),
+		accountShakes: ratelimit.New(cfg.HandshakeAccountRate, cfg.HandshakeAccountBurst, maxHandshakeBuckets),
+		perIP:         make(map[string]*ipSlots), perAccount: make(map[uuid.UUID]int),
+		users: make(map[uuid.UUID]map[*conn]struct{}), minEpoch: make(map[uuid.UUID]int32),
 	}
 }
 
@@ -75,6 +100,18 @@ func (h *Handler) Revoke(userID uuid.UUID, epoch int32) {
 	}
 }
 
+// RaiseMinEpoch raises the lowest epoch admitted for the account without
+// closing anything: the account lookup found that a cookie's epoch is no
+// longer the account's. Connections of the current epoch are untouched.
+// Implements auth.Revoker.
+func (h *Handler) RaiseMinEpoch(userID uuid.UUID, epoch int32) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if epoch > h.minEpoch[userID] {
+		h.minEpoch[userID] = epoch
+	}
+}
+
 // MinEpoch is the lowest epoch admitted for the account. Implements
 // auth.Revoker.
 func (h *Handler) MinEpoch(userID uuid.UUID) int32 {
@@ -84,25 +121,38 @@ func (h *Handler) MinEpoch(userID uuid.UUID) int32 {
 }
 
 // register adds an authenticated connection to the registry unless its
-// epoch was revoked meanwhile.
-func (h *Handler) register(c *conn) bool {
+// epoch was revoked meanwhile (401) or the account already holds
+// MaxConnsPerAccount sockets (429). The account's socket is counted here,
+// once the database has confirmed the cookie's epoch, not at acquire: a
+// stale cookie whose lookup is still running must not take the owner's
+// place. unregister gives it back.
+func (h *Handler) register(c *conn) (status int, ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c.epoch < h.minEpoch[c.user.ID] {
-		return false
+		return http.StatusUnauthorized, false
 	}
+	if h.perAccount[c.user.ID] >= h.cfg.MaxConnsPerAccount {
+		return http.StatusTooManyRequests, false
+	}
+	h.perAccount[c.user.ID]++
 	set := h.users[c.user.ID]
 	if set == nil {
 		set = make(map[*conn]struct{})
 		h.users[c.user.ID] = set
 	}
 	set[c] = struct{}{}
-	return true
+	return 0, true
 }
 
 func (h *Handler) unregister(c *conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if n := h.perAccount[c.user.ID] - 1; n > 0 {
+		h.perAccount[c.user.ID] = n
+	} else {
+		delete(h.perAccount, c.user.ID)
+	}
 	if set := h.users[c.user.ID]; set != nil {
 		delete(set, c)
 		if len(set) == 0 {
@@ -142,17 +192,29 @@ func (h *Handler) Wait(ctx context.Context) error {
 	}
 }
 
-// acquire reserves a slot for a new, not yet joined connection from the
-// address behind key. It answers 503 when the server as a whole is full or
-// stopping and 429 when this address has used up its own allowance.
-func (h *Handler) acquire(key string) (status int, ok bool) {
+// Why acquire refused, for the log.
+const (
+	limitServer  = "server"
+	limitAddress = "address"
+	limitAccount = "account"
+)
+
+// acquire reserves a slot for a new, not yet joined connection of account
+// user from the address behind key. It answers 503 when the server as a
+// whole is full or stopping and 429 when this address or this account has
+// used up its own allowance.
+func (h *Handler) acquire(key string, user uuid.UUID) (status int, limit string, ok bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closing || h.ctx.Err() != nil {
-		return http.StatusServiceUnavailable, false
+		return http.StatusServiceUnavailable, limitServer, false
 	}
 	if h.open >= h.cfg.MaxConnections {
-		return http.StatusServiceUnavailable, false
+		return http.StatusServiceUnavailable, limitServer, false
+	}
+	// Early refusal only; the account's socket is counted at register.
+	if h.perAccount[user] >= h.cfg.MaxConnsPerAccount {
+		return http.StatusTooManyRequests, limitAccount, false
 	}
 	slots := h.perIP[key]
 	if slots == nil {
@@ -163,13 +225,13 @@ func (h *Handler) acquire(key string) (status int, ok bool) {
 		if slots.total == 0 {
 			delete(h.perIP, key)
 		}
-		return http.StatusTooManyRequests, false
+		return http.StatusTooManyRequests, limitAddress, false
 	}
 	slots.total++
 	slots.unjoined++
 	h.open++
 	h.wg.Add(1)
-	return 0, true
+	return 0, "", true
 }
 
 // markJoined moves a connection out of its address's unjoined allowance.
@@ -197,16 +259,29 @@ func (h *Handler) release(key string, joined bool) {
 	h.wg.Done()
 }
 
-// ServeHTTP performs the handshake in the order of section 2.6:
+// ServeHTTP performs the handshake in the order of section 2.6, with the
+// limits of the pre-release security review (S1, S2, S5) in front:
 //
 //  1. origin;
-//  2. cookie signature and expiry, without the database (401);
-//  3. a connection slot (429 or 503);
-//  4. the account and its epoch from the database, within LookupTimeout
+//  2. cookie signature and expiry, and an epoch not known to be revoked,
+//     without the database (401);
+//  3. the handshake bucket of the account at the cookie's epoch, then the
+//     bucket of the client's address (429). Only requests with a valid
+//     signature spend tokens;
+//  4. a connection slot: server (503), address (429), and an early
+//     check of the account's sockets (429);
+//  5. the account and its epoch from the database, within LookupTimeout
 //     (503 on a database error, 401 when gone or revoked);
-//  5. a peer, then registration under h.mu unless the epoch was revoked
-//     in the meantime (401);
-//  6. the upgrade. Every failure after step 3 gives the slot back.
+//  6. a peer, then registration under h.mu unless the epoch was revoked
+//     in the meantime (401) or the account holds MaxConnsPerAccount
+//     sockets (429): the account's socket is counted only here, once the
+//     database has confirmed the cookie's epoch;
+//  7. the upgrade. Every failure after step 4 gives the slot back.
+//
+// Every 429 is answered before the upgrade, with Retry-After where a
+// bucket knows when it refills. A browser cannot read the status of a
+// failed WebSocket handshake: the client sees a failed connection and
+// retries with its backoff.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.origins.Allowed(r) {
 		h.logger.Warn("websocket origin rejected", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
@@ -223,21 +298,50 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		return
 	}
-	userID, epoch, err := accounts.Verify(cookie.Value, time.Now())
+	now := time.Now()
+	userID, epoch, err := accounts.Verify(cookie.Value, now)
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
 		return
 	}
-	key := ipKey(r.RemoteAddr)
-	status, ok := h.acquire(key)
+	// A cookie this process knows is logged out is refused before it can
+	// spend anything: neither the address's nor the account's tokens.
+	if epoch < h.MinEpoch(userID) {
+		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+		return
+	}
+	client := h.cfg.ClientIP.ClientIP(r)
+	key := ipKey(client)
+	// The account's bucket comes first and is per cookie epoch: a
+	// logged-out cookie the process does not know about (after a restart)
+	// spends its own bucket, never the live session's, and once that is
+	// empty it no longer spends the address's tokens either.
+	if wait, ok := h.accountShakes.Allow(userID.String()+":"+strconv.Itoa(int(epoch)), now); !ok {
+		h.logger.Warn("websocket refused: handshake rate of one account", "user_id", userID.String(), "address", key)
+		tooMany(w, wait)
+		return
+	}
+	if wait, ok := h.ipShakes.Allow(key, now); !ok {
+		h.logger.Warn("websocket refused: handshake rate of one address", "address", key, "remote", r.RemoteAddr)
+		tooMany(w, wait)
+		return
+	}
+	status, limit, ok := h.acquire(key, userID)
 	if !ok {
-		if status == http.StatusTooManyRequests {
+		switch limit {
+		case limitAddress:
 			h.logger.Warn("websocket refused: too many connections from one address", "address", key)
+		case limitAccount:
+			h.logger.Warn("websocket refused: too many connections of one account", "user_id", userID.String(), "address", key)
+		}
+		if status == http.StatusTooManyRequests {
+			tooMany(w, 0)
+			return
 		}
 		http.Error(w, http.StatusText(status), status)
 		return
 	}
-	c := &conn{h: h, ipKey: key, epoch: epoch, logger: h.logger.With("remote", r.RemoteAddr)}
+	c := &conn{h: h, ipKey: key, epoch: epoch, logger: h.logger.With("remote", r.RemoteAddr, "client", client)}
 	defer func() { h.release(key, c.joined.Load()) }()
 
 	lookupCtx, cancel := context.WithTimeout(r.Context(), h.cfg.LookupTimeout)
@@ -254,8 +358,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.user = user
 	c.logger = c.logger.With("user_id", user.ID.String())
 	c.peer = h.sessions.NewPeer()
-	if !h.register(c) {
-		http.Error(w, http.StatusText(http.StatusUnauthorized), http.StatusUnauthorized)
+	if status, ok := h.register(c); !ok {
+		if status == http.StatusTooManyRequests {
+			h.logger.Warn("websocket refused: too many connections of one account", "user_id", userID.String(), "address", key)
+			tooMany(w, 0)
+			return
+		}
+		http.Error(w, http.StatusText(status), status)
 		return
 	}
 	defer h.unregister(c)
@@ -270,6 +379,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	c.ws = ws
 	c.serve(r.Context())
+}
+
+// tooMany answers 429, with Retry-After when the wait is known (a bucket);
+// a full connection allowance has no known end and sends none.
+func tooMany(w http.ResponseWriter, wait time.Duration) {
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(max(int(math.Ceil(wait.Seconds())), 1)))
+	}
+	http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
 }
 
 // conn is one WebSocket connection. Two goroutines work on it: the reader

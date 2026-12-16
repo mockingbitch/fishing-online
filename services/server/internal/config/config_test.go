@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -8,14 +9,20 @@ import (
 
 const testTokenKey = "config-test-key-0123456789abcdef-xyz"
 
-// env serves m; AUTH_TOKEN_KEY, unless m sets it (even to ""), is a valid key.
+const testOrigins = "https://play.example.com"
+
+// env serves m; AUTH_TOKEN_KEY, unless m sets it (even to ""), is a valid
+// key, and WS_ALLOWED_ORIGINS a valid list (required with Secure cookies).
 func env(m map[string]string) func(string) string {
 	return func(k string) string {
 		if v, ok := m[k]; ok {
 			return v
 		}
-		if k == "AUTH_TOKEN_KEY" {
+		switch k {
+		case "AUTH_TOKEN_KEY":
 			return testTokenKey
+		case "WS_ALLOWED_ORIGINS":
+			return testOrigins
 		}
 		return ""
 	}
@@ -61,8 +68,8 @@ func TestAuthSettings(t *testing.T) {
 			t.Errorf("dev key with AUTH_COOKIE_SECURE=%q: %v, want a refusal", secure, err)
 		}
 	}
-	if _, err := Load(env(with(map[string]string{"AUTH_TOKEN_KEY": DevAuthTokenKey, "AUTH_COOKIE_SECURE": "0"}))); err != nil {
-		t.Errorf("dev key with plain-HTTP cookies: %v", err)
+	if _, err := Load(env(with(map[string]string{"AUTH_TOKEN_KEY": DevAuthTokenKey, "AUTH_COOKIE_SECURE": "0", "AUTH_ALLOW_DEV_KEY": "1"}))); err != nil {
+		t.Errorf("dev key with plain-HTTP cookies and the flag: %v", err)
 	}
 	cfg, err = Load(env(with(map[string]string{"AUTH_IP_RATE_PER_SECOND": "0.5", "AUTH_IP_BURST": "7"})))
 	if err != nil || cfg.AuthIPRatePerSecond != 0.5 || cfg.AuthIPBurst != 7 {
@@ -130,7 +137,7 @@ func TestLoadErrors(t *testing.T) {
 }
 
 func TestLoadGameDefaultsAndOverrides(t *testing.T) {
-	cfg, err := Load(env(map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db"}))
+	cfg, err := Load(env(map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db", "AUTH_COOKIE_SECURE": "0", "WS_ALLOWED_ORIGINS": ""}))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -217,6 +224,116 @@ func TestLoadGameDataAllowFixture(t *testing.T) {
 		base["GAME_DATA_ALLOW_FIXTURE"] = bad
 		if _, err := Load(env(base)); err == nil {
 			t.Errorf("GAME_DATA_ALLOW_FIXTURE=%q accepted", bad)
+		}
+	}
+}
+
+// TestDevKeyNeedsTheFlag: the public development key is accepted only
+// with plain-HTTP cookies and the explicit AUTH_ALLOW_DEV_KEY (security
+// review S4). A loopback address is no exception: production behind nginx
+// on the same host listens on 127.0.0.1 too, and .env.example once put the
+// dev key, plain-HTTP cookies and 127.0.0.1:8080 side by side.
+func TestDevKeyNeedsTheFlag(t *testing.T) {
+	base := func(addr, allow string) map[string]string {
+		return map[string]string{
+			"DATABASE_URL": "postgres://u:p@localhost:5433/db", "AUTH_TOKEN_KEY": DevAuthTokenKey,
+			"AUTH_COOKIE_SECURE": "0", "SERVER_ADDR": addr, "AUTH_ALLOW_DEV_KEY": allow,
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:8080", "[::1]:8080", "localhost:8080", "", ":8080", "0.0.0.0:8080", "192.168.1.5:8080"} {
+		for _, off := range []string{"", "0", "false"} {
+			_, err := Load(env(base(addr, off)))
+			if err == nil || !strings.Contains(err.Error(), "development key") || !strings.Contains(err.Error(), "AUTH_ALLOW_DEV_KEY") {
+				t.Errorf("dev key on %q, AUTH_ALLOW_DEV_KEY=%q: %v, want a refusal naming the flag", addr, off, err)
+			}
+		}
+		for _, on := range []string{"1", "true", "TRUE"} {
+			cfg, err := Load(env(base(addr, on)))
+			if err != nil || !cfg.AuthAllowDevKey {
+				t.Errorf("dev key on %q with AUTH_ALLOW_DEV_KEY=%s: %v", addr, on, err)
+			}
+		}
+	}
+	// The flag does not lift the Secure-cookie rule.
+	m := base("127.0.0.1:8080", "1")
+	m["AUTH_COOKIE_SECURE"] = "1"
+	if _, err := Load(env(m)); err == nil {
+		t.Error("dev key with Secure cookies accepted because of AUTH_ALLOW_DEV_KEY")
+	}
+	if _, err := Load(env(base(":8080", "yes"))); err == nil {
+		t.Error("AUTH_ALLOW_DEV_KEY=yes accepted")
+	}
+	// A real key needs no flag.
+	if _, err := Load(env(map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db", "AUTH_COOKIE_SECURE": "0", "SERVER_ADDR": ":8080"})); err != nil {
+		t.Errorf("own key on :8080: %v", err)
+	}
+}
+
+// TestOriginsRequiredInProduction: with Secure cookies (a deployment)
+// WS_ALLOWED_ORIGINS has no default and the server refuses to start
+// without it (security review S7); development keeps the Vite default.
+func TestOriginsRequiredInProduction(t *testing.T) {
+	for _, origins := range []string{"", "  "} {
+		_, err := Load(env(map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db", "WS_ALLOWED_ORIGINS": origins}))
+		if err == nil || !strings.Contains(err.Error(), "WS_ALLOWED_ORIGINS is required") {
+			t.Errorf("Secure cookies, WS_ALLOWED_ORIGINS=%q: %v, want a refusal", origins, err)
+		}
+	}
+	cfg, err := Load(env(map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db"}))
+	if err != nil || cfg.WSAllowedOrigins != testOrigins {
+		t.Errorf("Secure cookies with origins: %q, %v", cfg.WSAllowedOrigins, err)
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db"}
+	cfg, err := Load(env(base))
+	if err != nil || len(cfg.TrustedProxies) != 0 {
+		t.Fatalf("default: %v, %v; want no trusted proxy", cfg.TrustedProxies, err)
+	}
+	base["TRUSTED_PROXIES"] = " 10.0.0.0/8, 2001:db8::/32 ,127.0.0.1"
+	cfg, err = Load(env(base))
+	if err != nil || fmt.Sprint(cfg.TrustedProxies) != "[10.0.0.0/8 2001:db8::/32 127.0.0.1/32]" {
+		t.Fatalf("list: %v, %v", cfg.TrustedProxies, err)
+	}
+	for _, bad := range []string{"0.0.0.0/0", "10.0.0.0/8,nonsense", "::/0", "0.0.0.0/1,128.0.0.0/1"} {
+		base["TRUSTED_PROXIES"] = bad
+		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
+			t.Errorf("TRUSTED_PROXIES=%q: %v, want an error naming it", bad, err)
+		}
+	}
+}
+
+func TestWSAndAccountLimits(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db"}
+	cfg, err := Load(env(base))
+	if err != nil || cfg.WSMaxConnections != 128 || cfg.WSMaxConnsPerAccount != 2 ||
+		cfg.WSHandshakeIPRate != 0 || cfg.AuthAccountRatePerSecond != 0 || cfg.AuthAccountBurst != 0 {
+		t.Fatalf("defaults: %+v, %v", cfg, err)
+	}
+	for k, v := range map[string]string{
+		"WS_MAX_CONNECTIONS": "500", "WS_MAX_CONNS_PER_ACCOUNT": "3",
+		"WS_HANDSHAKE_IP_RATE_PER_SECOND": "5", "WS_HANDSHAKE_IP_BURST": "50",
+		"WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND": "0.25", "WS_HANDSHAKE_ACCOUNT_BURST": "4",
+		"AUTH_ACCOUNT_RATE_PER_SECOND": "2", "AUTH_ACCOUNT_BURST": "40",
+	} {
+		base[k] = v
+	}
+	cfg, err = Load(env(base))
+	if err != nil || cfg.WSMaxConnections != 500 || cfg.WSMaxConnsPerAccount != 3 || cfg.WSHandshakeIPRate != 5 ||
+		cfg.WSHandshakeIPBurst != 50 || cfg.WSHandshakeAccountRate != 0.25 || cfg.WSHandshakeAccountBurst != 4 ||
+		cfg.AuthAccountRatePerSecond != 2 || cfg.AuthAccountBurst != 40 {
+		t.Fatalf("overrides: %+v, %v", cfg, err)
+	}
+	for _, bad := range []map[string]string{{"WS_MAX_CONNECTIONS": "0"}, {"WS_MAX_CONNECTIONS": "many"}, {"WS_MAX_CONNECTIONS": "100001"},
+		{"WS_MAX_CONNS_PER_ACCOUNT": "0"}, {"WS_MAX_CONNS_PER_ACCOUNT": "65"}, {"WS_HANDSHAKE_IP_RATE_PER_SECOND": "0"},
+		{"WS_HANDSHAKE_ACCOUNT_BURST": "-2"}, {"AUTH_ACCOUNT_RATE_PER_SECOND": "Inf"}, {"AUTH_ACCOUNT_BURST": "x"}} {
+		m := map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db"}
+		for k, v := range bad {
+			m[k] = v
+		}
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%v accepted", bad)
 		}
 	}
 }

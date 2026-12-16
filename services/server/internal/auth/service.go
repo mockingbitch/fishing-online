@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/ufj/server/internal/names"
+	"github.com/ufj/server/internal/ratelimit"
 	"github.com/ufj/server/internal/store"
 	"github.com/ufj/server/internal/uuid"
 )
@@ -38,6 +40,13 @@ type Store interface {
 type Revoker interface {
 	Revoke(userID uuid.UUID, epoch int32)
 	MinEpoch(userID uuid.UUID) int32
+	// RaiseMinEpoch raises the lowest admitted epoch without closing any
+	// connection: LoadUser calls it when the database shows that a cookie's
+	// epoch is no longer the account's, so every older cookie of that
+	// account is refused in memory from then on (after a restart the
+	// process knows no revocation until it meets one). Connections of the
+	// current epoch are not affected.
+	RaiseMinEpoch(userID uuid.UUID, epoch int32)
 }
 
 // Errors. The HTTP layer maps them to status codes.
@@ -91,9 +100,11 @@ type Service struct {
 	store   Store
 	limiter *Limiter
 	ipLimit *IPLimiter
-	gate    *hashGate
-	logger  *slog.Logger
-	now     func() time.Time
+	// accountLimit is the bucket per account of the cookie endpoints.
+	accountLimit *ratelimit.Buckets
+	gate         *hashGate
+	logger       *slog.Logger
+	now          func() time.Time
 
 	// hash and verify are HashPassword and VerifyPassword; tests replace
 	// them to count or slow down hashing.
@@ -124,15 +135,16 @@ func NewService(st Store, cfg Config, logger *slog.Logger) (*Service, error) {
 		now = time.Now
 	}
 	return &Service{
-		cfg:     cfg,
-		store:   st,
-		limiter: NewLimiter(cfg.Limits, logger),
-		ipLimit: NewIPLimiter(cfg.Limits),
-		gate:    newHashGate(cfg.HashConcurrency, cfg.HashWait),
-		logger:  logger,
-		now:     now,
-		hash:    HashPassword,
-		verify:  VerifyPassword,
+		cfg:          cfg,
+		store:        st,
+		limiter:      NewLimiter(cfg.Limits, logger),
+		ipLimit:      NewIPLimiter(cfg.Limits),
+		accountLimit: ratelimit.New(cfg.Limits.AccountRate, cfg.Limits.AccountBurst, cfg.Limits.MaxAccountBuckets),
+		gate:         newHashGate(cfg.HashConcurrency, cfg.HashWait),
+		logger:       logger,
+		now:          now,
+		hash:         HashPassword,
+		verify:       VerifyPassword,
 	}, nil
 }
 
@@ -157,6 +169,41 @@ func (s *Service) Limiter() *Limiter { return s.limiter }
 // the database. Cookie endpoints do not use it. ErrRateLimited when the block's bucket is empty.
 func (s *Service) AllowRequest(ip string) error {
 	return s.ipLimit.Allow(ip, s.now())
+}
+
+// Kinds of cookie request with a bucket of their own (AllowCookie): reads
+// cannot starve a logout and the other way round.
+const (
+	CookieRead   = "read"   // /auth/me, /me/catches, /me/journal
+	CookieLogout = "logout" // /auth/logout
+)
+
+// AllowCookie is the rate limit of the cookie endpoints that reach the
+// database (security review S5). It checks the cookie's signature and
+// expiry (ErrInvalidToken), refuses an epoch the process already knows is
+// revoked (ErrRevoked, no database), then takes a token from the bucket of
+// (kind, account, epoch) (ErrRateLimited).
+//
+// The bucket is keyed by the cookie's epoch, not by the account alone: a
+// logged-out cookie keeps a valid signature for up to 30 days, and whoever
+// holds one must not be able to spend the live session's tokens (review
+// round 2026-12-16, MAJOR 3). A revoked cookie the process does not know
+// about (after a restart) costs one database lookup: LoadUser then raises
+// the account's minimum epoch in memory (Revoker.RaiseMinEpoch), and every
+// older cookie of the account is refused here from then on.
+func (s *Service) AllowCookie(cookie, kind string) error {
+	id, epoch, err := s.Verify(cookie, s.now())
+	if err != nil {
+		return err
+	}
+	if r := s.getRevoker(); r != nil && epoch < r.MinEpoch(id) {
+		return ErrRevoked
+	}
+	key := kind + ":" + id.String() + ":" + strconv.Itoa(int(epoch))
+	if wait, ok := s.accountLimit.Allow(key, s.now()); !ok {
+		return &ErrRateLimited{RetryAfter: wait}
+	}
+	return nil
 }
 
 var usernameRE = regexp.MustCompile(`^[a-z][a-z0-9_]{2,19}$`)
@@ -333,6 +380,13 @@ func (s *Service) LoadUser(ctx context.Context, id uuid.UUID, epoch int32) (User
 		return User{}, ErrUnavailable
 	}
 	if u.Epoch != epoch {
+		// Remember what the database said: the next cookie of an older
+		// epoch is refused without a lookup (AllowCookie, wsapi). Without
+		// this, every old cookie of an account would get its own bucket
+		// of lookups after a restart (review round 3, 2026-12-16).
+		if r := s.getRevoker(); r != nil && u.Epoch > epoch {
+			r.RaiseMinEpoch(id, u.Epoch)
+		}
 		return User{}, ErrRevoked
 	}
 	return u, nil

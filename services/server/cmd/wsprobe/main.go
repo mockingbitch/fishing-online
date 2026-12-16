@@ -654,11 +654,13 @@ func burst(ctx context.Context) error {
 	return nil
 }
 
-// tryDial reports the HTTP status of a handshake (101 when it succeeds). It
-// uses the last probe account, which may hold any number of sockets that
-// never join.
-func tryDial(ctx context.Context) (*client, int) {
-	cookie, err := cookieFor(ctx, maxProbeAccounts)
+// tryDial reports the HTTP status of a handshake (101 when it succeeds) as
+// the i-th of the probe accounts counted from the last one (i = 1 is
+// probe24). Each socket needs its own account: the server holds at most
+// WS_MAX_CONNS_PER_ACCOUNT (2) sockets per account, and this scenario
+// measures the per-address limits.
+func tryDial(ctx context.Context, i int) (*client, int) {
+	cookie, err := cookieFor(ctx, maxProbeAccounts+1-i)
 	if err != nil {
 		fmt.Println("  ", err)
 		return nil, 0
@@ -677,7 +679,7 @@ func iplimit(ctx context.Context) error {
 	fmt.Println("part 1: sockets that never join")
 	var held []*client
 	for i := 1; i <= 12; i++ {
-		c, status := tryDial(ctx)
+		c, status := tryDial(ctx, i)
 		fmt.Printf("  unjoined socket %2d: HTTP %d\n", i, status)
 		if c != nil {
 			held = append(held, c)
@@ -713,7 +715,7 @@ func iplimit(ctx context.Context) error {
 	}
 	fmt.Printf("  sockets 1-%d: HTTP 101, joined\n", len(joined))
 	for i := len(joined) + 1; i <= len(joined)+11; i++ {
-		c, status := tryDial(ctx)
+		c, status := tryDial(ctx, i-len(joined))
 		fmt.Printf("  socket %2d (idle): HTTP %d\n", i, status)
 		if c != nil {
 			held = append(held, c)

@@ -48,6 +48,15 @@ func (r *revokeLog) Revoke(id uuid.UUID, epoch int32) {
 	r.min[id] = max(r.min[id], epoch)
 }
 
+func (r *revokeLog) RaiseMinEpoch(id uuid.UUID, epoch int32) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.min == nil {
+		r.min = map[uuid.UUID]int32{}
+	}
+	r.min[id] = max(r.min[id], epoch)
+}
+
 func (r *revokeLog) MinEpoch(id uuid.UUID) int32 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -314,6 +323,36 @@ func TestAuthenticateHonoursMinEpoch(t *testing.T) {
 	rev.Revoke(u.ID, 1)
 	if _, err := s.Authenticate(context.Background(), token); !errors.Is(err, ErrRevoked) {
 		t.Fatalf("token below minEpoch: %v", err)
+	}
+}
+
+// TestLoadUserTeachesTheEpoch: a lookup that finds the account at a newer
+// epoch raises the revoker's minimum (without Revoke, which would close the
+// live connections), so AllowCookie refuses every older cookie in memory.
+func TestLoadUserTeachesTheEpoch(t *testing.T) {
+	s, mem, _, rev := newTestService(t, nil)
+	u, old := mustRegister(t, s, "alice")
+	for range 3 {
+		if _, ok, err := mem.BumpEpoch(context.Background(), u.ID, u.Epoch); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		u.Epoch++
+	}
+	if _, err := s.Authenticate(context.Background(), old); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("stale cookie: %v", err)
+	}
+	if got := rev.MinEpoch(u.ID); got != u.Epoch || len(rev.calls) != 0 {
+		t.Fatalf("min epoch %d (want %d), Revoke calls %v (want none)", got, u.Epoch, rev.calls)
+	}
+	lookups := mem.Calls["UserByID"]
+	if err := s.AllowCookie(old, CookieRead); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("AllowCookie with the stale cookie: %v", err)
+	}
+	if mem.Calls["UserByID"] != lookups {
+		t.Fatal("AllowCookie reached the database")
+	}
+	if err := s.AllowCookie(s.SessionToken(u), CookieRead); err != nil {
+		t.Fatalf("live cookie: %v", err)
 	}
 }
 
@@ -632,7 +671,7 @@ func TestIPBucket(t *testing.T) {
 	if err := l.Allow("[2001:db8:6::1]:1", t0); err != nil {
 		t.Fatalf("another /48: %v", err)
 	}
-	if n := len(l.buckets); n > 3 {
+	if n := l.b.Len(); n > 3 {
 		t.Fatalf("%d buckets, max 3", n)
 	}
 }

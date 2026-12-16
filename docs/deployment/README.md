@@ -64,11 +64,12 @@ Danh sách đầy đủ ở `services/server/README.md`. Những biến phải �
 | `AUTH_TOKEN_KEY` | ≥ 32 byte ngẫu nhiên (`openssl rand -base64 48`), giữ ngoài repo; đổi khóa là đăng xuất mọi người |
 | `AUTH_COOKIE_SECURE` | để mặc định (bật) |
 | `WS_ALLOWED_ORIGINS` | đúng origin công khai, ví dụ `https://game.example.org` |
-| `TRUSTED_PROXIES` | địa chỉ của nginx nhìn từ server, ví dụ `127.0.0.1/32` khi cùng máy. Thiếu biến này thì mọi người chơi bị tính là một IP: năm lần đăng nhập sai của một người khóa tài khoản của người khác (security review S1) |
+| `TRUSTED_PROXIES` | địa chỉ của nginx **nhìn từ server**. Binary chạy thẳng trên máy, nginx cùng máy: `127.0.0.1/32`. Server trong container, nginx trên máy gọi cổng đã publish: kết nối tới từ gateway của mạng Docker, không phải 127.0.0.1 (đo ngày 2026-12-16: `172.17.0.1` với mạng bridge mặc định); đặt gateway của mạng mà container dùng (`docker network inspect <mạng> --format '{{(index .IPAM.Config 0).Gateway}}'`). Sai biến này thì mọi người chơi bị tính là một IP: năm lần đăng nhập sai của một người khóa tài khoản của người khác (security review S1). Server ghi WARN khi nhận `X-Forwarded-For` từ một địa chỉ không được tin; sau khi deploy, xem log có dòng đó không và trường `client` của dòng `http request` có phải địa chỉ người chơi không |
 | `SERVER_ADDR` | loopback hoặc địa chỉ mạng riêng, không phải `0.0.0.0` trên máy có IP công khai |
 | `GAME_DATA_ALLOW_FIXTURE` | không đặt |
+| `AUTH_ALLOW_DEV_KEY` | không đặt (chỉ dành cho máy dev; Makefile tự đặt) |
 
-Các giới hạn `AUTH_*` mà Makefile nâng lên 1000 lần chỉ dành cho máy dev; production dùng mặc định.
+Các giới hạn `AUTH_*` và `WS_*` mà Makefile nâng lên chỉ dành cho máy dev; production dùng mặc định. Server ghi WARN khi một giới hạn lỏng hơn mặc định.
 
 ## Proxy và địa chỉ người chơi
 
@@ -82,7 +83,7 @@ Nếu đặt thêm CDN hoặc load balancer trước nginx:
 
 `Host` được chuyển nguyên (`proxy_set_header Host $host`). Server so `Origin` của POST và của `/ws` với `Host` hoặc với `WS_ALLOWED_ORIGINS`; proxy viết lại `Host` thì đăng nhập trả 403 (security review S7).
 
-Giới hạn đã biết: người chơi sau CGNAT (mạng di động, trường học) dùng chung một địa chỉ và chung giới hạn theo IP.
+Giới hạn đã biết: người chơi sau CGNAT (mạng di động, trường học) dùng chung một địa chỉ và chung giới hạn theo IP; với IPv6, server gộp theo khối /48, nên các thuê bao di động cùng một /48 cũng chung giới hạn.
 
 ## `/readyz` và `/healthz`
 
@@ -112,8 +113,9 @@ Kiểm cấu hình nginx với bản build production, không cần tên miền.
 ```bash
 make build
 cd services/server && go build -o /tmp/ufj-server ./cmd/server && cd ../..
-# Server với database dev, nghe ở 127.0.0.1:18101 (giá trị dev của AUTH_* lấy từ Makefile)
-SERVER_ADDR=127.0.0.1:18101 AUTH_COOKIE_SECURE=0 \
+# Server với database dev, nghe ở 127.0.0.1:18101, khóa dev và các giới hạn production
+# (smoke đăng nhập vài lần, nằm trong giới hạn)
+SERVER_ADDR=127.0.0.1:18101 AUTH_COOKIE_SECURE=0 AUTH_ALLOW_DEV_KEY=1 \
   AUTH_TOKEN_KEY=dev-only-session-key-never-use-in-production-0123 \
   DATABASE_URL='postgres://ufj:ufj_dev_password@127.0.0.1:5433/ufj?sslmode=disable' \
   WS_ALLOWED_ORIGINS=http://127.0.0.1:18180,http://localhost:18180 \

@@ -87,7 +87,7 @@ Chạy từ thư mục gốc:
 ```bash
 make install    # npm install cho workspaces (apps/*, packages/*)
 make db-up      # PostgreSQL 18 trong Docker, cổng 5433
-make server     # server Go ở :8080; DATABASE_URL đã có mặc định trong Makefile
+make server     # server Go ở 127.0.0.1:8080 (khóa dev chỉ được nhận qua Makefile, AUTH_ALLOW_DEV_KEY=1); DATABASE_URL đã có mặc định trong Makefile
 make web        # client ở http://localhost:5173, proxy /healthz /readyz /api /ws sang :8080
 make lint       # go vet + eslint + tsc
 make test       # go test -race -count=1 + bài đo Fish AI (không race, một đến hai phút) + vitest + node --test; cần db-up để các test PostgreSQL không bị bỏ qua

@@ -10,7 +10,6 @@ package wsapi
 import (
 	"context"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/ufj/server/internal/auth"
+	"github.com/ufj/server/internal/clientip"
 	"github.com/ufj/server/internal/session"
 	"github.com/ufj/server/internal/uuid"
 )
@@ -66,11 +66,39 @@ type Config struct {
 	RatePerSecond float64
 	RateBurst     int
 
-	// MaxConnections bounds open sockets, joined or not.
+	// MaxConnections bounds open sockets, joined or not
+	// (WS_MAX_CONNECTIONS).
 	MaxConnections int
 	// MaxConnsPerIP bounds open sockets from one remote address (see ipKey),
 	// so a single host cannot take every slot.
 	MaxConnsPerIP int
+	// MaxConnsPerAccount bounds open sockets of one account, joined or not
+	// (WS_MAX_CONNS_PER_ACCOUNT, default 2: a tab plus the reconnect of a
+	// tab whose old socket the server has not noticed dead yet, or a second
+	// tab that takes the seat over). The third handshake gets 429 before
+	// the upgrade: the account is known from the cookie's signature, so
+	// the check needs neither the database nor a socket.
+	MaxConnsPerAccount int
+
+	// ClientIP finds the client address behind trusted proxies
+	// (TRUSTED_PROXIES); nil uses the TCP peer. The same resolver serves
+	// the account endpoints, so both count the same address.
+	ClientIP *clientip.Resolver
+
+	// Handshake token buckets, per address (ipKey) and per account at the
+	// cookie's session epoch (security review S2, S5; keyed by epoch so a
+	// logged-out cookie cannot spend the live session's tokens). Only
+	// handshakes with a valid cookie signature spend tokens. A handshake costs an account lookup in
+	// the database, so a client that reconnects in a loop is cut here.
+	// ASSUMPTION, not measured: the client retries after 0.5, 1, 2, 4,
+	// then every 8 s, and once per 20 s while waiting for an update, so a
+	// player with two tabs stays far below 0.5 per second per account
+	// (burst 10); 2 per second per address (burst 30) leaves room for a
+	// household or a school behind one IPv4 address.
+	HandshakeIPRate       float64 // WS_HANDSHAKE_IP_RATE_PER_SECOND
+	HandshakeIPBurst      int     // WS_HANDSHAKE_IP_BURST
+	HandshakeAccountRate  float64 // WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND
+	HandshakeAccountBurst int     // WS_HANDSHAKE_ACCOUNT_BURST
 	// MaxUnjoinedPerIP bounds the sockets of one remote address that have
 	// not joined a session yet. It is the tighter limit: an unjoined socket
 	// costs the server a slot and gives nothing back, and a real client
@@ -82,9 +110,20 @@ type Config struct {
 // through the Vite proxy and therefore from 127.0.0.1, so the default has to
 // leave room for two full lakes of local tabs.
 const (
-	DefaultMaxConnsPerIP    = 16
-	DefaultMaxUnjoinedPerIP = 8
+	DefaultMaxConnsPerIP      = 16
+	DefaultMaxUnjoinedPerIP   = 8
+	DefaultMaxConnections     = 128
+	DefaultMaxConnsPerAccount = 2
+
+	DefaultHandshakeIPRate       = 2.0
+	DefaultHandshakeIPBurst      = 30
+	DefaultHandshakeAccountRate  = 0.5
+	DefaultHandshakeAccountBurst = 10
 )
+
+// maxHandshakeBuckets bounds the memory of each handshake bucket set; when
+// full the bucket used longest ago goes (that key only gets a fresh burst).
+const maxHandshakeBuckets = 100_000
 
 // DefaultConfig returns the production limits for a given tick rate. A
 // well-behaved client sends one PlayerMove per tick plus an occasional Ping,
@@ -99,11 +138,17 @@ func DefaultConfig(tickRateHz int, allowedOrigins []string) Config {
 		WriteTimeout:    5 * time.Second,
 		RatePerSecond:   float64(2 * tickRateHz),
 		RateBurst:       4 * tickRateHz,
-		MaxConnections:  128,
+		MaxConnections:  DefaultMaxConnections,
 		LookupTimeout:   2 * time.Second,
 
-		MaxConnsPerIP:    DefaultMaxConnsPerIP,
-		MaxUnjoinedPerIP: DefaultMaxUnjoinedPerIP,
+		MaxConnsPerIP:      DefaultMaxConnsPerIP,
+		MaxUnjoinedPerIP:   DefaultMaxUnjoinedPerIP,
+		MaxConnsPerAccount: DefaultMaxConnsPerAccount,
+
+		HandshakeIPRate:       DefaultHandshakeIPRate,
+		HandshakeIPBurst:      DefaultHandshakeIPBurst,
+		HandshakeAccountRate:  DefaultHandshakeAccountRate,
+		HandshakeAccountBurst: DefaultHandshakeAccountBurst,
 	}
 }
 
@@ -127,31 +172,17 @@ func ParseOrigins(list string) ([]string, error) {
 	return origins, nil
 }
 
-// ipKey reduces a TCP remote address to the key the per-address limits count
-// by: the IPv4 address, or the /64 prefix of an IPv6 address (one subscriber
-// normally controls a whole /64, so counting single IPv6 addresses would
-// limit nothing).
+// ipKey reduces a client address ("ip" from clientip, or "ip:port") to the
+// key the per-address limits count by: the IPv4 address, or the /48 prefix
+// of an IPv6 address, the same unit as the login limits (auth.ipBlock).
+// One subscriber can hold a /48 (and routinely a /56 or a /64), so
+// counting smaller IPv6 units would let one host spread over many keys.
 //
-// The key comes from the TCP peer address only. X-Forwarded-For and similar
-// headers are ignored: any client can write them, and trusting them would
-// let an attacker pick a fresh "address" per connection. The consequence is
-// that behind a reverse proxy every client shares the proxy's address; a
-// deployment behind one needs an explicit trusted-proxy setting, which does
-// not exist yet.
-func ipKey(remoteAddr string) string {
-	if ap, err := netip.ParseAddrPort(remoteAddr); err == nil {
-		addr := ap.Addr().Unmap().WithZone("")
-		if addr.Is4() {
-			return addr.String()
-		}
-		if prefix, err := addr.Prefix(64); err == nil {
-			return prefix.String()
-		}
-	}
-	// Not an ip:port (never the case for a TCP listener): count it as is, so
-	// unparseable peers still share one bucket instead of escaping the limit.
-	return remoteAddr
-}
+// The address is the TCP peer unless the peer is a trusted proxy
+// (TRUSTED_PROXIES, package clientip). X-Forwarded-For from any other peer
+// is ignored: any client can write it, and trusting it would let an
+// attacker pick a fresh "address" per connection.
+func ipKey(addr string) string { return clientip.Block(addr) }
 
 // Close codes sent by the server. 1xxx codes are the standard ones; 4xxx are
 // private to this protocol.

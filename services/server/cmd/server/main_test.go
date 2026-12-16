@@ -63,6 +63,8 @@ func testEnv(t *testing.T, extra map[string]string) func(string) string {
 		"SERVER_ADDR":    "127.0.0.1:0",
 		"GAME_DATA_DIR":  "../../../../packages/game-data/data",
 		"AUTH_TOKEN_KEY": "main-test-key-0123456789abcdef-0123",
+		// Required with Secure cookies (the default).
+		"WS_ALLOWED_ORIGINS": "http://localhost:5173",
 	}
 	for k, v := range extra {
 		env[k] = v
@@ -104,6 +106,8 @@ func TestRunWithDatabaseOptional(t *testing.T) {
 		done <- run(ctx, testEnv(t, map[string]string{
 			"DATABASE_OPTIONAL": "1",
 			"DATABASE_URL":      "postgres://ufj:ufj@" + dbAddr + "/ufj?sslmode=disable&connect_timeout=2",
+			// Loosened limits are reported without a database too.
+			"WS_MAX_CONNS_PER_IP": "40",
 		}), logs)
 	}()
 
@@ -128,6 +132,12 @@ func TestRunWithDatabaseOptional(t *testing.T) {
 	}
 	if out := logs.String(); !strings.Contains(out, "level=WARN") || !strings.Contains(out, "WITHOUT a database") {
 		t.Fatalf("no clear warning about the missing database in the log:\n%s", out)
+	}
+	if out := logs.String(); !strings.Contains(out, "LOOSER than the production defaults") || !strings.Contains(out, "WS_MAX_CONNS_PER_IP=40") {
+		t.Fatalf("loosened limits not reported without a database:\n%s", out)
+	}
+	if out := logs.String(); !strings.Contains(out, "trusted proxies: none") {
+		t.Fatalf("the trusted proxies are not in the startup log:\n%s", out)
 	}
 
 	get := func(path string) (int, map[string]any) {
@@ -156,8 +166,8 @@ func TestRunWithDatabaseOptional(t *testing.T) {
 		t.Errorf("/readyz after the database came back: %d %v, want still 503 not_migrated until restart", status, body)
 	}
 	_ = fake
-	if status, body := get("/api/v1/version"); status != 200 || body["phase"] != "6" {
-		t.Errorf("/api/v1/version: %d %v, want phase 6", status, body)
+	if status, body := get("/api/v1/version"); status != 200 || body["phase"] != "7" || body["commit"] != "unknown" || body["goVersion"] != nil {
+		t.Errorf("/api/v1/version: %d %v, want phase 7, commit unknown and no goVersion", status, body)
 	} else if hash, _ := body["gameDataSha256"].(string); !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(hash) {
 		t.Errorf("/api/v1/version: game data hash %v", body["gameDataSha256"])
 	}
@@ -439,5 +449,22 @@ func TestRunLogsTheGameDataHash(t *testing.T) {
 	}
 	if strings.Contains(out, "FIXTURE") {
 		t.Errorf("fixture warning on the real data:\n%s", out)
+	}
+}
+
+// TestRunLogsTrustedProxies: the configured proxies are in the log before
+// anything is opened, and a bad list stops the process.
+func TestRunLogsTrustedProxies(t *testing.T) {
+	logs := &safeBuffer{}
+	err := run(context.Background(), testEnv(t, map[string]string{"TRUSTED_PROXIES": "10.0.0.0/8,2001:db8::/32"}), logs)
+	if err == nil || !strings.Contains(err.Error(), "migrate database") {
+		t.Fatalf("run: %v, want the dead database to stop it", err)
+	}
+	if out := logs.String(); !strings.Contains(out, "trusted_proxies=\"[10.0.0.0/8 2001:db8::/32]\"") {
+		t.Fatalf("trusted proxies not logged:\n%s", out)
+	}
+	err = run(context.Background(), testEnv(t, map[string]string{"TRUSTED_PROXIES": "0.0.0.0/0"}), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "TRUSTED_PROXIES") {
+		t.Fatalf("TRUSTED_PROXIES=0.0.0.0/0: %v", err)
 	}
 }

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/ufj/server/internal/clientip"
 )
 
 // Config is the full runtime configuration of the server process.
@@ -26,10 +29,30 @@ type Config struct {
 	// WSAllowedOrigins is a comma-separated list of browser origins that may
 	// open the /ws WebSocket, besides the server's own origin
 	// (WS_ALLOWED_ORIGINS). The format is checked by wsapi.ParseOrigins.
+	// Required when AUTH_COOKIE_SECURE is on (a deployment); the Vite dev
+	// server is the default only with plain-HTTP cookies (development).
 	WSAllowedOrigins string
 	// WSMaxConnsPerIP is the largest number of open /ws connections from
 	// one remote address (WS_MAX_CONNS_PER_IP).
 	WSMaxConnsPerIP int
+	// WSMaxConnections bounds open /ws sockets of the whole server
+	// (WS_MAX_CONNECTIONS, default 128).
+	WSMaxConnections int
+	// WSMaxConnsPerAccount bounds open /ws sockets of one account
+	// (WS_MAX_CONNS_PER_ACCOUNT, default 2).
+	WSMaxConnsPerAccount int
+	// Handshake buckets of /ws per address and per account; zero keeps the
+	// wsapi default (2/s burst 30; 0.5/s burst 10). Assumptions, see
+	// wsapi.Config.
+	WSHandshakeIPRate       float64 // WS_HANDSHAKE_IP_RATE_PER_SECOND
+	WSHandshakeIPBurst      int     // WS_HANDSHAKE_IP_BURST
+	WSHandshakeAccountRate  float64 // WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND
+	WSHandshakeAccountBurst int     // WS_HANDSHAKE_ACCOUNT_BURST
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For is
+	// believed (TRUSTED_PROXIES, comma-separated CIDRs, see
+	// clientip.ParsePrefixes). Empty: trust nobody, every limit counts the
+	// TCP peer.
+	TrustedProxies []netip.Prefix
 	// WeatherSalt keys the weather of every zone (WEATHER_SALT; default
 	// DevWeatherSalt). See DevWeatherSalt for why a public default is fine
 	// for now.
@@ -49,8 +72,14 @@ type Config struct {
 	AuthTokenKey []byte
 	// AuthCookieSecure sets the Secure attribute of the session cookie
 	// (AUTH_COOKIE_SECURE, default on). Development over plain HTTP turns
-	// it off.
+	// it off. It is also what tells a deployment from development: with
+	// it on, WS_ALLOWED_ORIGINS has no default and the public development
+	// key is refused.
 	AuthCookieSecure bool
+	// AuthAllowDevKey lets the public development key through
+	// (AUTH_ALLOW_DEV_KEY). Development only; the Makefile's server targets
+	// set it on their command line, nothing else does.
+	AuthAllowDevKey bool
 	// Login and registration limits (docs/design/phase-4-multiplayer.md
 	// section 2.4); zero keeps the design's default.
 	AuthLoginPairMax            int // AUTH_LOGIN_PAIR_MAX (5)
@@ -62,11 +91,20 @@ type Config struct {
 	// zero keeps the default (2 per second, burst 20).
 	AuthIPRatePerSecond float64 // AUTH_IP_RATE_PER_SECOND
 	AuthIPBurst         int     // AUTH_IP_BURST
+	// Token bucket per account in front of the cookie endpoints that read
+	// the database (/auth/me, /me/catches, /me/journal); zero keeps the
+	// default (1 per second, burst 30; an assumption, see
+	// auth.LimiterConfig).
+	AuthAccountRatePerSecond float64 // AUTH_ACCOUNT_RATE_PER_SECOND
+	AuthAccountBurst         int     // AUTH_ACCOUNT_BURST
 }
 
 // DevAuthTokenKey is the public development key of the Makefile and
-// .env.example. A server that sends Secure cookies (i.e. is not plain-HTTP
-// development) refuses to start with it: anyone could forge sessions.
+// .env.example. Anyone could forge sessions with it, so the server accepts
+// it only for development: with AUTH_COOKIE_SECURE=0 and the explicit
+// AUTH_ALLOW_DEV_KEY=1 (security review S4). A loopback listen address is
+// no sign of development: production behind nginx on the same host
+// listens on 127.0.0.1 too.
 const DevAuthTokenKey = "dev-only-session-key-never-use-in-production-0123"
 
 // DevWeatherSalt is the default WEATHER_SALT, kept in the repository on
@@ -94,6 +132,10 @@ const (
 	// every tab reaches the server from 127.0.0.1 through the Vite proxy.
 	defaultWSMaxConnsPerIP  = "16"
 	defaultWSAllowedOrigins = "http://localhost:5173,http://127.0.0.1:5173"
+	// defaultWSMaxConnections and defaultWSMaxConnsPerAccount match
+	// wsapi.DefaultMaxConnections and wsapi.DefaultMaxConnsPerAccount.
+	defaultWSMaxConnections     = "128"
+	defaultWSMaxConnsPerAccount = "2"
 )
 
 // Load builds a Config from getenv, which has the signature of os.Getenv.
@@ -106,7 +148,7 @@ func Load(getenv func(string) string) (Config, error) {
 		LogFormat:   strings.ToLower(valueOr(getenv("LOG_FORMAT"), defaultLogFormat)),
 
 		GameDataDir:      valueOr(getenv("GAME_DATA_DIR"), defaultGameDataDir),
-		WSAllowedOrigins: valueOr(getenv("WS_ALLOWED_ORIGINS"), defaultWSAllowedOrigins),
+		WSAllowedOrigins: strings.TrimSpace(getenv("WS_ALLOWED_ORIGINS")),
 		WeatherSalt:      []byte(valueOr(getenv("WEATHER_SALT"), DevWeatherSalt)),
 	}
 
@@ -146,6 +188,26 @@ func Load(getenv func(string) string) (Config, error) {
 	if err != nil || cfg.WSMaxConnsPerIP < 1 || cfg.WSMaxConnsPerIP > 1024 {
 		return Config{}, fmt.Errorf("WS_MAX_CONNS_PER_IP %q is not an integer in [1, 1024]", perIP)
 	}
+	for _, lim := range []struct {
+		env, value string
+		max        int
+		dst        *int
+	}{
+		{"WS_MAX_CONNECTIONS", defaultWSMaxConnections, 100_000, &cfg.WSMaxConnections},
+		{"WS_MAX_CONNS_PER_ACCOUNT", defaultWSMaxConnsPerAccount, 64, &cfg.WSMaxConnsPerAccount},
+	} {
+		raw := valueOr(getenv(lim.env), lim.value)
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > lim.max {
+			return Config{}, fmt.Errorf("%s %q is not an integer in [1, %d]", lim.env, raw, lim.max)
+		}
+		*lim.dst = n
+	}
+	trusted, err := clientip.ParsePrefixes(getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		return Config{}, fmt.Errorf("TRUSTED_PROXIES: %w", err)
+	}
+	cfg.TrustedProxies = trusted
 	if cfg.LogFormat != "text" && cfg.LogFormat != "json" {
 		return Config{}, fmt.Errorf("LOG_FORMAT %q is not one of text, json", cfg.LogFormat)
 	}
@@ -163,15 +225,41 @@ func Load(getenv func(string) string) (Config, error) {
 	default:
 		return Config{}, fmt.Errorf("AUTH_COOKIE_SECURE %q is not one of 1, true, 0, false", secure)
 	}
-	if key == DevAuthTokenKey && cfg.AuthCookieSecure {
-		return Config{}, errors.New("AUTH_TOKEN_KEY is the public development key while AUTH_COOKIE_SECURE is on: " +
-			"set a secret key of your own (development over plain HTTP sets AUTH_COOKIE_SECURE=0)")
+	switch allow := strings.ToLower(strings.TrimSpace(getenv("AUTH_ALLOW_DEV_KEY"))); allow {
+	case "", "0", "false":
+	case "1", "true":
+		cfg.AuthAllowDevKey = true
+	default:
+		return Config{}, fmt.Errorf("AUTH_ALLOW_DEV_KEY %q is not one of 1, true, 0, false", allow)
+	}
+	if key == DevAuthTokenKey {
+		if cfg.AuthCookieSecure {
+			return Config{}, errors.New("AUTH_TOKEN_KEY is the public development key while AUTH_COOKIE_SECURE is on: " +
+				"set a secret key of your own (development over plain HTTP sets AUTH_COOKIE_SECURE=0)")
+		}
+		if !cfg.AuthAllowDevKey {
+			return Config{}, errors.New("AUTH_TOKEN_KEY is the public development key: set a secret key of your own " +
+				"(e.g. openssl rand -base64 48); development runs through make server, which sets AUTH_ALLOW_DEV_KEY=1")
+		}
+	}
+	// Production (Secure cookies) has no default origin: a forgotten
+	// setting must not leave the Vite dev server's origins allowed.
+	if cfg.WSAllowedOrigins == "" {
+		if cfg.AuthCookieSecure {
+			return Config{}, errors.New("WS_ALLOWED_ORIGINS is required when AUTH_COOKIE_SECURE is on: " +
+				"set the browser origin(s) of the game, e.g. https://play.example.com " +
+				"(development over plain HTTP sets AUTH_COOKIE_SECURE=0 and gets the Vite dev server by default)")
+		}
+		cfg.WSAllowedOrigins = defaultWSAllowedOrigins
 	}
 	for _, lim := range []struct {
 		env string
 		dst *int
 	}{
 		{"AUTH_IP_BURST", &cfg.AuthIPBurst},
+		{"AUTH_ACCOUNT_BURST", &cfg.AuthAccountBurst},
+		{"WS_HANDSHAKE_IP_BURST", &cfg.WSHandshakeIPBurst},
+		{"WS_HANDSHAKE_ACCOUNT_BURST", &cfg.WSHandshakeAccountBurst},
 		{"AUTH_LOGIN_PAIR_MAX", &cfg.AuthLoginPairMax},
 		{"AUTH_LOGIN_IP_MAX", &cfg.AuthLoginIPMax},
 		{"AUTH_LOGIN_ACCOUNT_SLOW_AFTER", &cfg.AuthLoginAccountSlowAfter},
@@ -188,12 +276,24 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		*lim.dst = n
 	}
-	if raw := strings.TrimSpace(getenv("AUTH_IP_RATE_PER_SECOND")); raw != "" {
+	for _, rate := range []struct {
+		env string
+		dst *float64
+	}{
+		{"AUTH_IP_RATE_PER_SECOND", &cfg.AuthIPRatePerSecond},
+		{"AUTH_ACCOUNT_RATE_PER_SECOND", &cfg.AuthAccountRatePerSecond},
+		{"WS_HANDSHAKE_IP_RATE_PER_SECOND", &cfg.WSHandshakeIPRate},
+		{"WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND", &cfg.WSHandshakeAccountRate},
+	} {
+		raw := strings.TrimSpace(getenv(rate.env))
+		if raw == "" {
+			continue
+		}
 		r, err := strconv.ParseFloat(raw, 64)
 		if err != nil || !(r >= 0.01 && r <= 1_000_000) {
-			return Config{}, fmt.Errorf("AUTH_IP_RATE_PER_SECOND %q is not a number in [0.01, 1000000]", raw)
+			return Config{}, fmt.Errorf("%s %q is not a number in [0.01, 1000000]", rate.env, raw)
 		}
-		cfg.AuthIPRatePerSecond = r
+		*rate.dst = r
 	}
 	return cfg, nil
 }

@@ -12,7 +12,9 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type fakePinger struct {
@@ -25,7 +27,7 @@ func (f *fakePinger) Ping(context.Context) error {
 	return f.err
 }
 
-var testInfo = BuildInfo{Version: "0.0.0", Phase: "0", GoVersion: "go-test", GameDataSHA256: strings.Repeat("ab", 32)}
+var testInfo = BuildInfo{Version: "0.0.0", Phase: "0", Commit: "abc123", GameDataSHA256: strings.Repeat("ab", 32)}
 
 func newTestHandler(db Pinger) (http.Handler, *bytes.Buffer) {
 	var logs bytes.Buffer
@@ -92,6 +94,79 @@ func TestReadyzOK(t *testing.T) {
 	}
 }
 
+// slowPinger counts pings (safely across goroutines) and holds each one
+// until release is closed.
+type slowPinger struct {
+	calls   atomic.Int32
+	release chan struct{}
+}
+
+func (p *slowPinger) Ping(ctx context.Context) error {
+	p.calls.Add(1)
+	select {
+	case <-p.release:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// TestReadyzSharesOnePing: /readyz is open to browsers, so many requests
+// at once must cost one database ping, and requests within the cache TTL
+// none (security review S5).
+func TestReadyzSharesOnePing(t *testing.T) {
+	db := &slowPinger{release: make(chan struct{})}
+	h, _ := newTestHandler(db)
+	const callers = 50
+	codes := make(chan int, callers)
+	for range callers {
+		go func() { codes <- do(t, h, http.MethodGet, "/readyz").Code }()
+	}
+	// Let every caller arrive while the first ping is held.
+	deadline := time.Now().Add(2 * time.Second)
+	for db.calls.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(db.release)
+	for range callers {
+		if code := <-codes; code != http.StatusOK {
+			t.Fatalf("status %d, want 200", code)
+		}
+	}
+	for range 20 {
+		if code := do(t, h, http.MethodGet, "/readyz").Code; code != http.StatusOK {
+			t.Fatalf("cached: status %d", code)
+		}
+	}
+	if n := db.calls.Load(); n != 1 {
+		t.Fatalf("%d pings for %d requests within the TTL, want 1", n, callers+20)
+	}
+}
+
+// TestReadinessCacheExpires: after the TTL the next request pings again,
+// and a failure is cached (and logged) like a success.
+func TestReadinessCacheExpires(t *testing.T) {
+	db := &fakePinger{err: errors.New("down")}
+	var logs bytes.Buffer
+	r := newReadiness(db, slog.New(slog.NewTextHandler(&logs, nil)))
+	now := time.Unix(1000, 0)
+	r.now = func() time.Time { return now }
+	for range 3 {
+		if err := r.check(context.Background()); err == nil {
+			t.Fatal("want the ping error")
+		}
+	}
+	if db.calls != 1 || strings.Count(logs.String(), "readiness check failed") != 1 {
+		t.Fatalf("calls %d, logs %q; want one ping and one log line", db.calls, logs.String())
+	}
+	now = now.Add(readyCacheTTL)
+	db.err = nil
+	if err := r.check(context.Background()); err != nil || db.calls != 2 {
+		t.Fatalf("after the TTL: %v, calls %d", err, db.calls)
+	}
+}
+
 func TestReadyzUnavailable(t *testing.T) {
 	const secret = "postgres://ufj:hunter2@10.0.0.7:5432/ufj"
 	cases := []struct {
@@ -133,7 +208,8 @@ func TestVersion(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("body %q: %v", rec.Body.String(), err)
 	}
-	want := map[string]any{"version": "0.0.0", "phase": "0", "goVersion": "go-test", "gameDataSha256": testInfo.GameDataSHA256, "gameDataFixtures": []any{}}
+	// No goVersion (security review N1).
+	want := map[string]any{"version": "0.0.0", "phase": "0", "commit": "abc123", "gameDataSha256": testInfo.GameDataSHA256, "gameDataFixtures": []any{}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("body = %v, want %v", got, want)
 	}
@@ -199,7 +275,7 @@ func TestRequestsAreLogged(t *testing.T) {
 func TestPanicBecomesJSON500(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	h := logRequests(logger, recoverPanics(logger, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := logRequests(logger, nil, recoverPanics(logger, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom")
 	})))
 

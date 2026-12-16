@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/ufj/server/internal/clientip"
 )
 
 // readyTimeout bounds how long /readyz waits for the database.
@@ -19,11 +21,15 @@ type Pinger interface {
 	Ping(ctx context.Context) error
 }
 
-// BuildInfo is what /api/v1/version reports.
+// BuildInfo is what /api/v1/version reports. The Go version is not in it
+// on purpose (security review N1): it tells an attacker which runtime
+// advisories apply and nobody else needs it.
 type BuildInfo struct {
-	Version   string `json:"version"`
-	Phase     string `json:"phase"`
-	GoVersion string `json:"goVersion"`
+	Version string `json:"version"`
+	Phase   string `json:"phase"`
+	// Commit is the source revision of the binary (set at build time with
+	// -ldflags -X), "unknown" when the build did not say.
+	Commit string `json:"commit"`
 	// GameDataSHA256 is the hash of the game data the server runs on
 	// (gamedata.Data.Hash), for a deploy to compare with the client build.
 	GameDataSHA256 string `json:"gameDataSha256"`
@@ -34,8 +40,11 @@ type BuildInfo struct {
 
 type api struct {
 	logger *slog.Logger
-	db     Pinger
+	ready  *readiness
 	info   BuildInfo
+	// clientIP is the client address resolver of the account endpoints,
+	// used for the request log; nil logs the TCP peer only.
+	clientIP *clientip.Resolver
 }
 
 // NewHandler returns the root handler: routes wrapped in panic recovery and
@@ -46,7 +55,10 @@ func NewHandler(logger *slog.Logger, db Pinger, info BuildInfo, ws http.Handler,
 	if info.GameDataFixtures == nil {
 		info.GameDataFixtures = []string{}
 	}
-	a := &api{logger: logger, db: db, info: info}
+	a := &api{logger: logger, ready: newReadiness(db, logger), info: info}
+	if accounts != nil {
+		a.clientIP = accounts.ClientIP
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", getOnly(a.handleHealthz))
@@ -62,7 +74,7 @@ func NewHandler(logger *slog.Logger, db Pinger, info BuildInfo, ws http.Handler,
 		writeJSON(w, http.StatusNotFound, errorBody{Error: "not_found"})
 	})
 
-	return logRequests(logger, recoverPanics(logger, mux))
+	return logRequests(logger, a.clientIP, recoverPanics(logger, mux))
 }
 
 type errorBody struct {
@@ -82,14 +94,16 @@ func (a *api) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, healthBody{Status: "ok"})
 }
 
+// handleReadyz answers from the cached ping (readiness): at most one
+// database ping per readyCacheTTL however often it is asked.
 func (a *api) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 	defer cancel()
 
-	if err := a.db.Ping(ctx); err != nil {
-		// The full error stays in the log; the response only carries a
-		// coarse reason so it cannot leak hosts or credentials.
-		a.logger.WarnContext(r.Context(), "readiness check failed", "err", err)
+	if err := a.ready.check(ctx); err != nil {
+		// The full error is logged once per ping (readiness.ping); the
+		// response only carries a coarse reason so it cannot leak hosts or
+		// credentials.
 		writeJSON(w, http.StatusServiceUnavailable, readyBody{Status: "unavailable", DB: pingReason(err)})
 		return
 	}

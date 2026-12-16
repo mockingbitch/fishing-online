@@ -5,20 +5,53 @@ SERVER_DIR := services/server
 # Development database from docker-compose.yml. Override by exporting DATABASE_URL.
 export DATABASE_URL ?= postgres://ufj:ufj_dev_password@127.0.0.1:5433/ufj?sslmode=disable
 
-# Accounts (Phase 4), development values. The key signs session cookies: a
-# real deployment sets its own secret of at least 32 bytes. The cookie is not
-# Secure because the dev server is plain HTTP, and the login/registration
+# Development-only server settings (accounts since Phase 4, abuse limits since
+# Phase 7). The key signs session cookies and is PUBLIC: a real deployment sets
+# its own secret of at least 32 bytes. The cookie is not Secure because the dev
+# server is plain HTTP, and the login, registration, handshake and per-account
 # limits are raised so local testing (many tabs and probe accounts from
-# 127.0.0.1) does not trip them. Never use these values outside your machine.
-export AUTH_TOKEN_KEY ?= dev-only-session-key-never-use-in-production-0123
-export AUTH_COOKIE_SECURE ?= 0
-export AUTH_LOGIN_PAIR_MAX ?= 1000
-export AUTH_LOGIN_IP_MAX ?= 10000
-export AUTH_LOGIN_ACCOUNT_SLOW_AFTER ?= 1000
-export AUTH_REGISTER_PER_HOUR ?= 1000
-export AUTH_REGISTER_ATTEMPTS_PER_HOUR ?= 10000
-export AUTH_IP_RATE_PER_SECOND ?= 1000
-export AUTH_IP_BURST ?= 10000
+# 127.0.0.1) does not trip them. AUTH_ALLOW_DEV_KEY=1 is the only way the
+# server accepts the public key. The dev server listens on loopback only
+# (127.0.0.1:8080; the Vite proxy's http://localhost:8080 reaches it).
+#
+# These are given on the command line of the server targets only (server,
+# server-short-day, server-fixture), never exported to the rest of the
+# Makefile, so no other target and no deployment inherits them (security
+# review S4). Each can still be overridden from the environment; an empty
+# value (e.g. from a sourced .env) counts as unset.
+SERVER_ADDR := $(or $(strip $(SERVER_ADDR)),127.0.0.1:8080)
+AUTH_TOKEN_KEY := $(or $(strip $(AUTH_TOKEN_KEY)),dev-only-session-key-never-use-in-production-0123)
+AUTH_COOKIE_SECURE := $(or $(strip $(AUTH_COOKIE_SECURE)),0)
+AUTH_LOGIN_PAIR_MAX := $(or $(strip $(AUTH_LOGIN_PAIR_MAX)),1000)
+AUTH_LOGIN_IP_MAX := $(or $(strip $(AUTH_LOGIN_IP_MAX)),10000)
+AUTH_LOGIN_ACCOUNT_SLOW_AFTER := $(or $(strip $(AUTH_LOGIN_ACCOUNT_SLOW_AFTER)),1000)
+AUTH_REGISTER_PER_HOUR := $(or $(strip $(AUTH_REGISTER_PER_HOUR)),1000)
+AUTH_REGISTER_ATTEMPTS_PER_HOUR := $(or $(strip $(AUTH_REGISTER_ATTEMPTS_PER_HOUR)),10000)
+AUTH_IP_RATE_PER_SECOND := $(or $(strip $(AUTH_IP_RATE_PER_SECOND)),1000)
+AUTH_IP_BURST := $(or $(strip $(AUTH_IP_BURST)),10000)
+AUTH_ACCOUNT_RATE_PER_SECOND := $(or $(strip $(AUTH_ACCOUNT_RATE_PER_SECOND)),1000)
+AUTH_ACCOUNT_BURST := $(or $(strip $(AUTH_ACCOUNT_BURST)),10000)
+WS_HANDSHAKE_IP_RATE_PER_SECOND := $(or $(strip $(WS_HANDSHAKE_IP_RATE_PER_SECOND)),1000)
+WS_HANDSHAKE_IP_BURST := $(or $(strip $(WS_HANDSHAKE_IP_BURST)),10000)
+WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND := $(or $(strip $(WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND)),1000)
+WS_HANDSHAKE_ACCOUNT_BURST := $(or $(strip $(WS_HANDSHAKE_ACCOUNT_BURST)),10000)
+DEV_SERVER_ENV = SERVER_ADDR='$(SERVER_ADDR)' AUTH_TOKEN_KEY='$(AUTH_TOKEN_KEY)' AUTH_COOKIE_SECURE='$(AUTH_COOKIE_SECURE)' AUTH_ALLOW_DEV_KEY=1 \
+	AUTH_LOGIN_PAIR_MAX='$(AUTH_LOGIN_PAIR_MAX)' AUTH_LOGIN_IP_MAX='$(AUTH_LOGIN_IP_MAX)' \
+	AUTH_LOGIN_ACCOUNT_SLOW_AFTER='$(AUTH_LOGIN_ACCOUNT_SLOW_AFTER)' AUTH_REGISTER_PER_HOUR='$(AUTH_REGISTER_PER_HOUR)' \
+	AUTH_REGISTER_ATTEMPTS_PER_HOUR='$(AUTH_REGISTER_ATTEMPTS_PER_HOUR)' AUTH_IP_RATE_PER_SECOND='$(AUTH_IP_RATE_PER_SECOND)' \
+	AUTH_IP_BURST='$(AUTH_IP_BURST)' AUTH_ACCOUNT_RATE_PER_SECOND='$(AUTH_ACCOUNT_RATE_PER_SECOND)' \
+	AUTH_ACCOUNT_BURST='$(AUTH_ACCOUNT_BURST)' WS_HANDSHAKE_IP_RATE_PER_SECOND='$(WS_HANDSHAKE_IP_RATE_PER_SECOND)' \
+	WS_HANDSHAKE_IP_BURST='$(WS_HANDSHAKE_IP_BURST)' WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND='$(WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND)' \
+	WS_HANDSHAKE_ACCOUNT_BURST='$(WS_HANDSHAKE_ACCOUNT_BURST)'
+
+# Build info of the server binary (GET /api/v1/version, startup log). A release
+# build sets VERSION; COMMIT defaults to the checked-out revision ("-dirty" with
+# uncommitted changes). The image takes the same two as build args, e.g.
+#   docker compose --profile full build --build-arg VERSION=1.0.0 \
+#     --build-arg COMMIT=$(git describe --always --dirty --abbrev=12 --exclude='*')
+VERSION ?= 0.0.0-dev
+COMMIT ?= $(shell git describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null || echo unknown)
+SERVER_LDFLAGS = -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 .PHONY: help install db-up db-down server server-short-day server-fixture web test lint build check smoke measure
 
@@ -47,7 +80,7 @@ db-down:
 	docker compose down
 
 server:
-	cd $(SERVER_DIR) && go run ./cmd/server
+	cd $(SERVER_DIR) && $(DEV_SERVER_ENV) go run ./cmd/server
 
 # Fixture data is written to a fixed directory under .cache/ (git-ignored),
 # so a client can be built with the very same bytes: the server refuses a
@@ -66,7 +99,7 @@ FIXTURE_DATA_ROOT := $(CURDIR)/.cache/game-data
 server-short-day:
 	@dir='$(FIXTURE_DATA_ROOT)/short-day' && node packages/game-data/make-fixture.mjs short-day "$$dir" \
 		&& echo "client for this server: UFJ_GAME_DATA_DIR=$$dir" \
-		&& cd $(SERVER_DIR) && GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run ./cmd/server
+		&& cd $(SERVER_DIR) && $(DEV_SERVER_ENV) GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run ./cmd/server
 
 # The server on any fixtures of packages/game-data/fixtures, applied in order:
 #   make server-fixture FIXTURE=snakehead-lake
@@ -85,7 +118,7 @@ server-fixture:
 		|| docker compose exec -T db createdb -U ufj $(FIXTURE_DB_NAME)
 	@dir='$(FIXTURE_DATA_ROOT)/$(FIXTURE)' && node packages/game-data/make-fixture.mjs '$(FIXTURE)' "$$dir" \
 		&& echo "client for this server: UFJ_GAME_DATA_DIR=$$dir" \
-		&& cd $(SERVER_DIR) && DATABASE_URL='$(FIXTURE_DATABASE)' GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run ./cmd/server
+		&& cd $(SERVER_DIR) && $(DEV_SERVER_ENV) DATABASE_URL='$(FIXTURE_DATABASE)' GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run ./cmd/server
 
 web:
 	npm run dev:web
@@ -105,7 +138,7 @@ lint:
 	npm run typecheck
 
 build:
-	cd $(SERVER_DIR) && go build -o bin/server ./cmd/server
+	cd $(SERVER_DIR) && go build -ldflags '$(SERVER_LDFLAGS)' -o bin/server ./cmd/server
 	npm run build
 
 check: lint test build

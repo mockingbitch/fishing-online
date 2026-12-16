@@ -58,12 +58,12 @@ API hiện có:
 | Request | Phản hồi |
 |---|---|
 | `GET /healthz` | 200 `{"status":"ok"}`; không chạm database |
-| `GET /readyz` | 200 `{"status":"ok","db":"ok"}`; 503 `{"status":"unavailable","db":"unreachable"\|"timeout"}` |
-| `GET /api/v1/version` | 200 `{"version","phase","goVersion"}` |
+| `GET /readyz` | 200 `{"status":"ok","db":"ok"}`; 503 `{"status":"unavailable","db":"unreachable"\|"timeout"}`. Kết quả ping giữ 1 giây, request đồng thời dùng chung một lần ping |
+| `GET /api/v1/version` | 200 `{"version","phase","commit","gameDataSha256","gameDataFixtures"}`; `version` và `commit` gắn lúc build bằng `-ldflags -X`; không có phiên bản Go |
 | `GET /ws` | WebSocket, frame nhị phân, mỗi frame một message Protobuf. Mã đóng liệt kê ở đầu file `.proto` |
 | Khác | 404 hoặc 405 dạng JSON |
 
-Biến môi trường: `DATABASE_URL` (bắt buộc), `SERVER_ADDR` (mặc định `:8080`), `GAME_DATA_DIR`, `WS_ALLOWED_ORIGINS`, `WS_MAX_CONNS_PER_IP`, `LOG_LEVEL`, `LOG_FORMAT`. `DATABASE_OPTIONAL=1` chỉ dùng khi phát triển: server chạy được khi database không trả lời. `GAME_DATA_ALLOW_FIXTURE=1` chỉ dùng khi phát triển: cho server khởi động trên dữ liệu fixture (thư mục có `fixture.json`); mặc định tắt, chỉ `make server-short-day` và `make server-fixture` đặt trên dòng lệnh của chúng. `Makefile` đặt sẵn `DATABASE_URL` trỏ tới database dev.
+Biến môi trường: `DATABASE_URL` (bắt buộc), `AUTH_TOKEN_KEY` (bắt buộc), `SERVER_ADDR` (mặc định `:8080`), `GAME_DATA_DIR`, `WS_ALLOWED_ORIGINS` (bắt buộc khi cookie là Secure, tức là khi triển khai), `TRUSTED_PROXIES` (CIDR của reverse proxy được tin; rỗng thì bỏ qua `X-Forwarded-For`, và `X-Forwarded-For` từ bên không tin cậy sinh WARN), `WS_MAX_CONNECTIONS`, `WS_MAX_CONNS_PER_IP`, `WS_MAX_CONNS_PER_ACCOUNT`, `WS_HANDSHAKE_*`, `AUTH_COOKIE_SECURE`, các giới hạn `AUTH_*`, `LOG_LEVEL`, `LOG_FORMAT`; bảng đầy đủ ở `services/server/README.md`. Khóa dev công khai chỉ được nhận khi cookie không Secure và có `AUTH_ALLOW_DEV_KEY=1` (chỉ các target server của `Makefile` đặt, cùng các giới hạn đã nâng cho máy dev và `SERVER_ADDR=127.0.0.1:8080`). Sau reverse proxy, `TRUSTED_PROXIES` là địa chỉ proxy kết nối từ đó; server trong container thì là gateway của mạng Docker, không phải `127.0.0.1`. `DATABASE_OPTIONAL=1` chỉ dùng khi phát triển: server chạy được khi database không trả lời. `GAME_DATA_ALLOW_FIXTURE=1` chỉ dùng khi phát triển: cho server khởi động trên dữ liệu fixture (thư mục có `fixture.json`); mặc định tắt, chỉ `make server-short-day` và `make server-fixture` đặt trên dòng lệnh của chúng. `Makefile` đặt sẵn `DATABASE_URL` trỏ tới database dev.
 
 ### Database
 
@@ -250,11 +250,11 @@ Thiết kế: `docs/design/phase-6-river-step0.md`.
 
 - Vào lại sau khi hết thời gian giữ chỗ là xuất hiện ở điểm spawn; server khởi động lại thì mất mọi chỗ và trận đang dở.
 - Quên mật khẩu là mất tài khoản (chưa có cách khôi phục).
-- Giới hạn đăng nhập mất khi server khởi động lại; sau reverse proxy mọi người dùng chung một IP. Khoảng 40 khối IP có thể làm đăng nhập trả 503 trong khoảng 25 giây mỗi 15 phút.
+- Giới hạn đăng nhập mất khi server khởi động lại. Sau reverse proxy phải đặt `TRUSTED_PROXIES`, không thì mọi người dùng chung một IP; người chơi sau CGNAT (di động, trường học) vẫn chung một địa chỉ. Khoảng 40 khối IP có thể làm đăng nhập trả 503 trong khoảng 25 giây mỗi 15 phút.
 - Chrome có thể giãn timer khi tab ẩn lâu; chưa đo trên trình duyệt thật.
 - Một bot chỉ phản ứng với thứ nó thấy vẫn giật trúng gần như mọi lần và chọn được loài; xem `docs/content/backlog.md`.
 - Cân bằng của mô hình fight chưa qua playtest; một chính sách đơn giản thắng mọi trận.
-- Image Docker của server build được lần đầu 2026-12-15 (`docker build -f services/server/Dockerfile .` từ gốc repo, 25,6 MB, chạy bằng `nonroot`), chạy được trên database dev (`/readyz` ok, hash game-data trong image trùng dữ liệu thật). Còn thiếu: `version` vẫn là `0.0.0` vì lúc build chưa gắn phiên bản, `phase` còn là "6", base image chưa ghim digest, và `docker-compose.yml` chưa truyền `AUTH_TOKEN_KEY` nên service `server` của compose không khởi động (`docs/security/2026-12-15-pre-release-review.md`, S7).
+- Image Docker của server build được lần đầu 2026-12-15 (`docker build -f services/server/Dockerfile .` từ gốc repo, 25,6 MB, chạy bằng `nonroot`), chạy được trên database dev (`/readyz` ok, hash game-data trong image trùng dữ liệu thật). Từ sau review bảo mật: `version` và `commit` là build arg (`VERSION`, `COMMIT`), `phase` là "7", `docker-compose.yml` truyền `AUTH_TOKEN_KEY`, `WS_ALLOWED_ORIGINS` và `TRUSTED_PROXIES` (thiếu khóa hay origin thì server không khởi động). Base image vẫn chưa ghim digest: máy này không có sẵn image để lấy digest (TODO trong `Dockerfile`).
 - Chưa đo FPS trên GPU thật với driver của hãng; chưa ai nghe âm thanh. Đo 2026-12-15 bằng `apps/web-game/scripts/fps.mjs --mode=headless-gpu` trên GTX 1080 chạy driver nouveau (Mesa, không tăng được xung nhịp nên card chạy ở xung khởi động), canvas 1920×993, server giả: Low 26–30 FPS, High 22–26 FPS ở bốn cảnh (bờ, chờ phao, đêm mưa, fight). Đây là cận dưới của máy này, chưa phải số của GPU thật; mục tiêu PLAN.md 11.1 là 60 FPS desktop. Một lượt headed bị khung hình 14–130 s vì cửa sổ không hiện trên màn hình (Wayland), nên script coi khung hình trên 1 s là trang ngừng vẽ.
 - Mọi con số của Fish AI là giả định, chỉ được đo bằng mô phỏng; chưa có người thật nào chơi thử. Người đang câu nhận khoảng 8–12 dấu hiệu mỗi phút, chưa biết như vậy có quá dày không.
 - Ảnh chụp trên trình duyệt headless cho thấy gợn lăn tăn ở xa khó thấy; xoáy thì rõ.

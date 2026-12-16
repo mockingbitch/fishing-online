@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"runtime/debug"
 	"time"
+
+	"github.com/ufj/server/internal/clientip"
 )
 
 // statusRecorder remembers the status code and body size of a response.
@@ -33,7 +35,9 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
-func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
+// logRequests logs every request. With trusted proxies the client address
+// they forwarded is logged as "client" next to the TCP peer ("remote").
+func logRequests(logger *slog.Logger, clientIP *clientip.Resolver, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
@@ -46,14 +50,18 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 		if rec.status >= 500 {
 			level = slog.LevelWarn
 		}
-		logger.Log(r.Context(), level, "http request",
+		attrs := []any{
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
 			"bytes", rec.bytes,
-			"duration_ms", float64(time.Since(start).Microseconds())/1000,
+			"duration_ms", float64(time.Since(start).Microseconds()) / 1000,
 			"remote", r.RemoteAddr,
-		)
+		}
+		if clientIP != nil {
+			attrs = append(attrs, "client", clientIP.ClientIP(r))
+		}
+		logger.Log(r.Context(), level, "http request", attrs...)
 	})
 }
 

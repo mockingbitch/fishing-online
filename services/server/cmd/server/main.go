@@ -13,12 +13,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/ufj/server/internal/auth"
+	"github.com/ufj/server/internal/clientip"
 	"github.com/ufj/server/internal/config"
 	"github.com/ufj/server/internal/gamedata"
 	"github.com/ufj/server/internal/httpapi"
@@ -31,9 +31,17 @@ import (
 	"github.com/ufj/server/internal/wsapi"
 )
 
+// version and commit are set at build time (Makefile build target,
+// Dockerfile build args VERSION and COMMIT):
+//
+//	go build -ldflags "-X main.version=1.2.3 -X main.commit=abc123" ./cmd/server
+var (
+	version = "0.0.0-dev"
+	commit  = "unknown"
+)
+
 const (
-	version = "0.0.0"
-	phase   = "6"
+	phase = "7"
 
 	migrateTimeout  = 30 * time.Second
 	shutdownTimeout = 10 * time.Second
@@ -134,6 +142,16 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	if err != nil {
 		return fmt.Errorf("WS_ALLOWED_ORIGINS: %w", err)
 	}
+	// One resolver for every per-address limit; it also warns about
+	// X-Forwarded-For arriving from a peer that is not trusted.
+	clientIP := clientip.New(cfg.TrustedProxies, logger)
+	if len(cfg.TrustedProxies) > 0 {
+		logger.Info("trusted proxies: X-Forwarded-For is read from these peers only; every per-address limit counts the forwarded client",
+			"trusted_proxies", clientIP.Trusted())
+	} else {
+		logger.Info("trusted proxies: none; X-Forwarded-For is ignored and every per-address limit counts the TCP peer " +
+			"(behind a reverse proxy set TRUSTED_PROXIES)")
+	}
 	logger.Info("game data loaded", "dir", cfg.GameDataDir, "zones", len(data.Zones), "sha256", data.Hash, "fixtures", data.Fixtures)
 	if len(data.Fixtures) > 0 {
 		logger.Warn("GAME_DATA_ALLOW_FIXTURE is set: running on FIXTURE game data. Development only; "+
@@ -214,6 +232,17 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	td.sessions = sessions
 	wsCfg := wsapi.DefaultConfig(sessionCfg.TickRateHz, origins)
 	wsCfg.MaxConnsPerIP = cfg.WSMaxConnsPerIP
+	wsCfg.MaxConnections = cfg.WSMaxConnections
+	wsCfg.MaxConnsPerAccount = cfg.WSMaxConnsPerAccount
+	wsCfg.ClientIP = clientIP
+	if cfg.WSHandshakeIPRate > 0 {
+		wsCfg.HandshakeIPRate = cfg.WSHandshakeIPRate
+	}
+	setLimit(&wsCfg.HandshakeIPBurst, cfg.WSHandshakeIPBurst)
+	if cfg.WSHandshakeAccountRate > 0 {
+		wsCfg.HandshakeAccountRate = cfg.WSHandshakeAccountRate
+	}
+	setLimit(&wsCfg.HandshakeAccountBurst, cfg.WSHandshakeAccountBurst)
 
 	// Accounts exist only with a verified database. Without one
 	// (DATABASE_OPTIONAL) every account endpoint and /ws answer 503.
@@ -221,17 +250,31 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		accounts *auth.Service
 		httpAcc  *httpapi.Accounts
 	)
+	authCfg := auth.DefaultConfig(cfg.AuthTokenKey)
+	setLimit(&authCfg.Limits.PairMax, cfg.AuthLoginPairMax)
+	setLimit(&authCfg.Limits.BlockMax, cfg.AuthLoginIPMax)
+	setLimit(&authCfg.Limits.AccountSlowAfter, cfg.AuthLoginAccountSlowAfter)
+	setLimit(&authCfg.Limits.RegisterSuccessMax, cfg.AuthRegisterPerHour)
+	setLimit(&authCfg.Limits.RegisterAttemptMax, cfg.AuthRegisterAttemptsPerHour)
+	setLimit(&authCfg.Limits.IPBurst, cfg.AuthIPBurst)
+	if cfg.AuthIPRatePerSecond > 0 {
+		authCfg.Limits.IPRate = cfg.AuthIPRatePerSecond
+	}
+	setLimit(&authCfg.Limits.AccountBurst, cfg.AuthAccountBurst)
+	if cfg.AuthAccountRatePerSecond > 0 {
+		authCfg.Limits.AccountRate = cfg.AuthAccountRatePerSecond
+	}
+	// Logged with or without a database: a configuration copied into a
+	// deployment shows itself either way.
+	warnLoosened(logger, authCfg.Limits, wsCfg)
+	if !cfg.AuthCookieSecure {
+		logger.Warn("AUTH_COOKIE_SECURE is off: the session cookie is sent over plain HTTP. Development only")
+	}
+	if string(cfg.AuthTokenKey) == config.DevAuthTokenKey {
+		logger.Warn("AUTH_TOKEN_KEY is the PUBLIC development key (AUTH_ALLOW_DEV_KEY is set): anyone can sign in as any account. Development only",
+			"addr", cfg.Addr)
+	}
 	if schemaVerified {
-		authCfg := auth.DefaultConfig(cfg.AuthTokenKey)
-		setLimit(&authCfg.Limits.PairMax, cfg.AuthLoginPairMax)
-		setLimit(&authCfg.Limits.BlockMax, cfg.AuthLoginIPMax)
-		setLimit(&authCfg.Limits.AccountSlowAfter, cfg.AuthLoginAccountSlowAfter)
-		setLimit(&authCfg.Limits.RegisterSuccessMax, cfg.AuthRegisterPerHour)
-		setLimit(&authCfg.Limits.RegisterAttemptMax, cfg.AuthRegisterAttemptsPerHour)
-		setLimit(&authCfg.Limits.IPBurst, cfg.AuthIPBurst)
-		if cfg.AuthIPRatePerSecond > 0 {
-			authCfg.Limits.IPRate = cfg.AuthIPRatePerSecond
-		}
 		accounts, err = auth.NewService(db, authCfg, logger)
 		if err != nil {
 			return err
@@ -239,10 +282,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		wsCfg.Accounts = accounts
 		// The catch history also lists fish still waiting to be written.
 		recent := store.RecentReader{DB: db, Writer: catches}
-		httpAcc = &httpapi.Accounts{Service: accounts, Catches: recent, Journal: journal, CookieSecure: cfg.AuthCookieSecure, Origins: origin.New(origins)}
-		if !cfg.AuthCookieSecure {
-			logger.Warn("AUTH_COOKIE_SECURE is off: the session cookie is sent over plain HTTP. Development only")
-		}
+		httpAcc = &httpapi.Accounts{Service: accounts, Catches: recent, Journal: journal, CookieSecure: cfg.AuthCookieSecure, Origins: origin.New(origins), ClientIP: clientIP}
 	}
 	ws := wsapi.NewHandler(gameCtx, sessions, wsCfg, logger)
 	if accounts != nil {
@@ -257,7 +297,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		Handler: httpapi.NewHandler(logger, readiness, httpapi.BuildInfo{
 			Version:          version,
 			Phase:            phase,
-			GoVersion:        runtime.Version(),
+			Commit:           commit,
 			GameDataSHA256:   data.Hash,
 			GameDataFixtures: data.Fixtures,
 		}, ws, httpAcc),
@@ -271,7 +311,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
-	logger.Info("server listening", "addr", ln.Addr().String(), "version", version, "phase", phase)
+	logger.Info("server listening", "addr", ln.Addr().String(), "version", version, "commit", commit, "phase", phase)
 
 	select {
 	case err := <-serveErr:
@@ -313,6 +353,38 @@ func (s invalidatingSink) Submit(rec store.CatchRecord) bool {
 	ok := s.sink.Submit(rec)
 	s.journal.Invalidate(rec.UserID)
 	return ok
+}
+
+// warnLoosened logs every abuse limit set looser than its production
+// default, so a deployment that copied the development values (the
+// Makefile raises them a thousandfold) shows it in its first log lines.
+func warnLoosened(logger *slog.Logger, got auth.LimiterConfig, ws wsapi.Config) {
+	def := auth.DefaultLimiterConfig()
+	wdef := wsapi.DefaultConfig(session.TickRateHz, nil)
+	var loose []any
+	add := func(name string, value, limit float64) {
+		if value > limit {
+			loose = append(loose, name, value)
+		}
+	}
+	add("AUTH_LOGIN_PAIR_MAX", float64(got.PairMax), float64(def.PairMax))
+	add("AUTH_LOGIN_IP_MAX", float64(got.BlockMax), float64(def.BlockMax))
+	add("AUTH_LOGIN_ACCOUNT_SLOW_AFTER", float64(got.AccountSlowAfter), float64(def.AccountSlowAfter))
+	add("AUTH_REGISTER_PER_HOUR", float64(got.RegisterSuccessMax), float64(def.RegisterSuccessMax))
+	add("AUTH_REGISTER_ATTEMPTS_PER_HOUR", float64(got.RegisterAttemptMax), float64(def.RegisterAttemptMax))
+	add("AUTH_IP_RATE_PER_SECOND", got.IPRate, def.IPRate)
+	add("AUTH_IP_BURST", float64(got.IPBurst), float64(def.IPBurst))
+	add("AUTH_ACCOUNT_RATE_PER_SECOND", got.AccountRate, def.AccountRate)
+	add("AUTH_ACCOUNT_BURST", float64(got.AccountBurst), float64(def.AccountBurst))
+	add("WS_HANDSHAKE_IP_RATE_PER_SECOND", ws.HandshakeIPRate, wdef.HandshakeIPRate)
+	add("WS_HANDSHAKE_IP_BURST", float64(ws.HandshakeIPBurst), float64(wdef.HandshakeIPBurst))
+	add("WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND", ws.HandshakeAccountRate, wdef.HandshakeAccountRate)
+	add("WS_HANDSHAKE_ACCOUNT_BURST", float64(ws.HandshakeAccountBurst), float64(wdef.HandshakeAccountBurst))
+	add("WS_MAX_CONNS_PER_ACCOUNT", float64(ws.MaxConnsPerAccount), float64(wdef.MaxConnsPerAccount))
+	add("WS_MAX_CONNS_PER_IP", float64(ws.MaxConnsPerIP), float64(wdef.MaxConnsPerIP))
+	if len(loose) > 0 {
+		logger.Warn("abuse limits are LOOSER than the production defaults (the Makefile's development values?)", loose...)
+	}
 }
 
 // setLimit replaces a limiter threshold when the setting is given.

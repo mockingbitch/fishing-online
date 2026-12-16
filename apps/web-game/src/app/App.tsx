@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { QualityLevel } from '../game/quality';
 import type { GameHandle } from '../game/startGame';
 import { createAuthApi, logoutOutcome, type AccountUser, type LogoutOutcome } from '../net/auth';
+import { meFailure } from './accountCheck';
 import type { AuthCheck } from '../net/reconnect';
 import { useServerStatus } from '../net/useServerStatus';
 import { AccountBar } from '../ui/AccountBar';
@@ -86,7 +87,7 @@ interface AppProps {
  * - dev        the development fake server: no accounts, straight into the game
  * - checking   asking /auth/me
  * - anonymous  not logged in (401): the login screen
- * - offline    /auth/me could not answer (503, network): say so and offer to try again
+ * - offline    /auth/me could not answer (503, 429, network): say so and offer to try again (429: also by itself)
  * - user       logged in: the game
  */
 type Account =
@@ -94,7 +95,7 @@ type Account =
   | { kind: 'checking' }
   /** `retryLogout`: the last logout did not reach the server; trying again from here may still revoke the session. */
   | { kind: 'anonymous'; notice: string | null; retryLogout?: boolean }
-  | { kind: 'offline'; message: string }
+  | { kind: 'offline'; message: string; retryInMs: number | null }
   | { kind: 'user'; user: AccountUser };
 
 export function App({ zoneId = DEFAULT_ZONE_ID, transport, journal }: AppProps = {}) {
@@ -114,12 +115,21 @@ export function App({ zoneId = DEFAULT_ZONE_ID, transport, journal }: AppProps =
       if (!live) return;
       if (result.ok) setAccount({ kind: 'user', user: result.value });
       else if (result.error.kind === 'unauthorized') setAccount({ kind: 'anonymous', notice: null });
-      else setAccount({ kind: 'offline', message: result.error.kind === 'unavailable' ? 'The server is not available right now.' : 'Cannot reach the server.' });
+      else setAccount({ kind: 'offline', ...meFailure(result.error) });
     });
     return () => {
       live = false;
     };
   }, [account.kind, api]);
+
+  // A 429 on /auth/me checks again by itself once Retry-After has passed (a separate effect:
+  // the check above is cleaned up as soon as the account leaves 'checking').
+  const retryInMs = account.kind === 'offline' ? account.retryInMs : null;
+  useEffect(() => {
+    if (retryInMs === null) return;
+    const timer = setTimeout(() => setAccount({ kind: 'checking' }), retryInMs);
+    return () => clearTimeout(timer);
+  }, [retryInMs, account]);
 
   const onLoggedIn = useCallback(
     (user: AccountUser | null) => {

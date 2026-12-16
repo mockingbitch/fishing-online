@@ -93,13 +93,17 @@ func newTestServerWithData(t *testing.T, tuneData func(*gamedata.Data), tuneSess
 	}
 	cfg := DefaultConfig(scfg.TickRateHz, []string{"http://localhost:5173"})
 	cfg.Accounts = svc
+	// Every test socket comes from 127.0.0.1 within milliseconds; the
+	// handshake buckets have tests of their own (limits_test.go).
+	cfg.HandshakeIPRate, cfg.HandshakeIPBurst = 1e6, 1_000_000
+	cfg.HandshakeAccountRate, cfg.HandshakeAccountBurst = 1e6, 1_000_000
 	if tune != nil {
 		tune(&cfg)
 	}
 	h := NewHandler(ctx, mgr, cfg, logger)
 	svc.SetRevoker(h)
 	srv := httptest.NewServer(httpapi.NewHandler(logger, okPinger{}, httpapi.BuildInfo{Phase: "1"}, h, &httpapi.Accounts{
-		Service: svc, Catches: mem, Origins: origin.New(cfg.AllowedOrigins),
+		Service: svc, Catches: mem, Origins: origin.New(cfg.AllowedOrigins), ClientIP: cfg.ClientIP,
 	}))
 
 	t.Cleanup(func() {
@@ -1005,11 +1009,14 @@ func TestIPKey(t *testing.T) {
 		"127.0.0.1:51234":                        "127.0.0.1",
 		"203.0.113.9:80":                         "203.0.113.9",
 		"[::ffff:203.0.113.9]:80":                "203.0.113.9", // IPv4-mapped
-		"[::1]:8080":                             "::/64",
-		"[2001:db8:1:2:aaaa:bbbb:cccc:dddd]:443": "2001:db8:1:2::/64",
-		"[2001:db8:1:2::1]:443":                  "2001:db8:1:2::/64", // same subscriber prefix
-		"[2001:db8:1:3::1]:443":                  "2001:db8:1:3::/64",
-		"[fe80::1%en0]:443":                      "fe80::/64",
+		"[::1]:8080":                             "::/48",
+		"[2001:db8:1:2:aaaa:bbbb:cccc:dddd]:443": "2001:db8:1::/48",
+		"[2001:db8:1:2::1]:443":                  "2001:db8:1::/48",
+		"[2001:db8:1:3::1]:443":                  "2001:db8:1::/48", // another /64 of the same /48 (security review S2)
+		"[2001:db8:2::1]:443":                    "2001:db8:2::/48",
+		"[fe80::1%en0]:443":                      "fe80::/48",
+		"198.51.100.7":                           "198.51.100.7", // a bare address from clientip
+		"2001:db8:1:ff::9":                       "2001:db8:1::/48",
 		"not-an-address":                         "not-an-address",
 	}
 	for in, want := range cases {

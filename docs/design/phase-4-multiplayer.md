@@ -40,9 +40,11 @@ Các endpoint nằm trong `internal/httpapi`. Mọi POST đều phải:
 |---|---|---|
 | `POST /api/v1/auth/register` `{username, password, displayName}` | 201 `{userId, displayName}` + Set-Cookie | 400 `invalid_username` / `invalid_password` / `invalid_display_name`; 409 `username_taken`; 429 + `Retry-After`; 503 |
 | `POST /api/v1/auth/login` `{username, password}` | 200 + Set-Cookie | 401 `invalid_credentials` (giống hệt nhau khi sai tên hay sai mật khẩu); 429; 503 |
-| `POST /api/v1/auth/logout` (body rỗng hoặc `{}`) | 204: gọi `BumpEpoch` rồi `Revoke` | 401 nếu cookie không qua `Authenticate`; 503 khi DB lỗi. **Mọi phản hồi** của logout đều kèm `Set-Cookie` với `Max-Age=0` |
-| `GET /api/v1/auth/me` | 200 `{userId, displayName}` | 401; 503 |
-| `GET /api/v1/me/catches?limit=N` | 200 `[{speciesId, weightG, caughtAt, locationId}]` | 401; 503 |
+| `POST /api/v1/auth/logout` (body rỗng hoặc `{}`) | 204: gọi `BumpEpoch` rồi `Revoke` | 401 nếu cookie không qua `Authenticate`; 429 + `Retry-After` (Phase 7); 503 khi DB lỗi. **Mọi phản hồi** của logout đều kèm `Set-Cookie` với `Max-Age=0` |
+| `GET /api/v1/auth/me` | 200 `{userId, displayName}` | 401; 429 + `Retry-After` (Phase 7); 503 |
+| `GET /api/v1/me/catches?limit=N` | 200 `[{speciesId, weightG, caughtAt, locationId}]` | 401; 429 + `Retry-After` (Phase 7); 503 |
+
+- Phase 7 (review bảo mật S5): `/auth/me`, `/me/catches` và `/me/journal` dùng chung một bucket theo cookie phiên (tài khoản và epoch của cookie), `/auth/logout` một bucket riêng như vậy; kiểm sau chữ ký cookie, trước database. Cookie có epoch mà process đã biết là bị thu hồi nhận 401 ngay, không chạm DB.
 
 - `limit`: từ 1 đến 50, mặc định 20; giá trị ngoài khoảng bị kẹp về biên.
 - Mọi endpoint dùng cookie (`/logout`, `/me`, `/me/catches`, `/ws`) đều đi qua `Authenticate`: kiểm HMAC và hạn, đọc user từ DB, so epoch (2.5). Chỉ kiểm HMAC là không đủ.
@@ -103,7 +105,7 @@ func (a *Attempt) Fail()                 // provisional failure stays
   - Xét L1–L4 bằng cách **chỉ đọc**: không tạo khóa, không làm mới thứ tự. Chỉ tạo hoặc chạm khóa khi request được phép băm.
   - Tên sai định dạng trả 401 ngay: không tạo khóa, **không băm** (regex là công khai nên trả lời nhanh không lộ gì; nếu băm thì flood tên rác chiếm hết cổng băm của người thật). Tên đúng định dạng mà không tồn tại vẫn đi qua DB và hash giả như cũ.
   - Hạn mức riêng cho từng loại khóa (user, cặp, khối IP). Đầy thì đuổi theo thứ tự: khóa không giữ gì; rồi khóa cũ nhất chỉ còn `knownIPs` (mất miễn trừ L2/L4 của tài khoản đó, không mất lần sai nào). Khóa còn lần sai trong cửa sổ hoặc đang băm không bao giờ bị đuổi. Không còn gì để đuổi thì trả 429 cho request **tạo khóa mới**, không ảnh hưởng khóa đã có.
-  - Trước `Limiter` có một bộ giới hạn tần suất rẻ theo khối IP (token bucket) cho **login và register**, để flood bị chặn trước khi chạm bảng khóa. Endpoint dùng cookie (`/logout`, `/me`, `/me/catches`) đã qua `Authenticate` nên không đặt bucket; logout không bao giờ bị từ chối vì tần suất của địa chỉ.
+  - Trước `Limiter` có một bộ giới hạn tần suất rẻ theo khối IP (token bucket) cho **login và register**, để flood bị chặn trước khi chạm bảng khóa. Endpoint dùng cookie (`/logout`, `/me`, `/me/catches`) đã qua `Authenticate` nên không đặt bucket; logout không bao giờ bị từ chối vì tần suất của địa chỉ. Phase 7: các endpoint này có bucket theo cookie phiên, không theo địa chỉ (mục 2.1), nên vẫn không ai khác làm logout bị từ chối được.
 
 ### 2.5 Token phiên
 
@@ -144,16 +146,18 @@ Không có bảng phiên (c). Cái giá: không thu hồi được riêng từng
 
 `wsapi.ServeHTTP` làm theo thứ tự:
 1. Kiểm origin.
-2. Kiểm HMAC và hạn của cookie, chưa chạm DB. Sai thì 401.
-3. `acquire` slot. Hết slot thì 429 hoặc 503.
-4. `UserByID` với timeout 2 giây.
+2. Kiểm HMAC và hạn của cookie, chưa chạm DB. Sai thì 401. Phase 7: epoch dưới `minEpoch[userID]` cũng 401 ngay.
+3. Phase 7 (review bảo mật S2, S5): bucket bắt tay theo tài khoản tại epoch của cookie, rồi bucket theo địa chỉ; hết thì 429 + `Retry-After`. Chỉ bắt tay có chữ ký hợp lệ mới tốn token.
+4. `acquire` slot: toàn server (503), theo địa chỉ (429); Phase 7: kiểm sớm số socket của tài khoản (tối đa 2, 429), nhưng socket chỉ được tính cho tài khoản ở bước 6.
+5. `UserByID` với timeout 2 giây.
    - Lỗi DB: 503.
-   - Không thấy user, hoặc epoch lệch: 401.
+   - Không thấy user, hoặc epoch lệch: 401. Phase 7: khi DB có epoch mới hơn cookie, `minEpoch[userID]` được nâng lên epoch đó (`RaiseMinEpoch`, không đóng kết nối), nên cookie cũ hơn sau đó bị từ chối ở bước 2.
    - Có lỗi thì trả lại slot.
-5. Tạo `c.peer = h.sessions.NewPeer()`, rồi dưới `h.mu`:
+6. Tạo `c.peer = h.sessions.NewPeer()`, rồi dưới `h.mu`:
    - nếu `epoch < minEpoch[userID]` thì 401;
-   - ngược lại ghi `c` vào `h.users[userID]`.
-6. `Accept`. Lỗi thì gỡ `c` khỏi registry (dưới `h.mu`) và trả slot.
+   - Phase 7: tài khoản đã có 2 socket thì 429;
+   - ngược lại ghi `c` vào `h.users[userID]` và tính socket cho tài khoản.
+7. `Accept`. Lỗi thì gỡ `c` khỏi registry (dưới `h.mu`) và trả slot.
 
 ```go
 func (h *Handler) Revoke(userID uuid.UUID, epoch int32) // under h.mu: minEpoch = max(minEpoch, epoch); peer.Close(ReasonLoggedOut) for every registered conn

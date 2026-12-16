@@ -3,9 +3,11 @@ package auth
 import (
 	"container/list"
 	"log/slog"
-	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/ufj/server/internal/clientip"
+	"github.com/ufj/server/internal/ratelimit"
 )
 
 // LimiterConfig holds the thresholds of the login and registration limits
@@ -54,6 +56,19 @@ type LimiterConfig struct {
 	IPRate       float64
 	IPBurst      int
 	MaxIPBuckets int
+
+	// AccountRate and AccountBurst: the token bucket per session cookie
+	// (account and epoch; reads and logout apart, see Service.AllowCookie)
+	// in front of the cookie endpoints that reach the database (/auth/me,
+	// /me/catches, /me/journal, /auth/logout). ASSUMPTION, not measured (1 per second,
+	// burst 30): the client asks /auth/me once per page load and once per
+	// failed reconnect (backoff 0.5 s doubling to 8 s), and the journal
+	// panel two requests per opening, so a player never comes near it;
+	// a script holding a cookie is cut to one query per second.
+	// MaxAccountBuckets bounds its memory like MaxIPBuckets.
+	AccountRate       float64
+	AccountBurst      int
+	MaxAccountBuckets int
 }
 
 // DefaultLimiterConfig returns the production thresholds.
@@ -76,6 +91,9 @@ func DefaultLimiterConfig() LimiterConfig {
 		IPRate:             2,
 		IPBurst:            20,
 		MaxIPBuckets:       100_000,
+		AccountRate:        1,
+		AccountBurst:       30,
+		MaxAccountBuckets:  100_000,
 	}
 }
 
@@ -229,24 +247,7 @@ func pairKey(username, block string) string { return username + "\x00" + block }
 
 // ipBlock reduces an address ("ip" or "ip:port") to the unit the limits
 // count by: the IPv4 address, or the /48 of an IPv6 address.
-func ipBlock(addr string) string {
-	var ip netip.Addr
-	if ap, err := netip.ParseAddrPort(addr); err == nil {
-		ip = ap.Addr()
-	} else if a, err := netip.ParseAddr(addr); err == nil {
-		ip = a
-	} else {
-		return addr
-	}
-	ip = ip.Unmap().WithZone("")
-	if ip.Is4() {
-		return ip.String()
-	}
-	if p, err := ip.Prefix(48); err == nil {
-		return p.String()
-	}
-	return ip.String()
-}
+func ipBlock(addr string) string { return clientip.Block(addr) }
 
 // Len returns the number of remembered keys of every kind.
 func (l *Limiter) Len() int {
@@ -549,52 +550,18 @@ func (a *RegisterAttempt) finish(now time.Time, ok bool) {
 // IPLimiter is the cheap token bucket per IP block in front of every
 // /api/v1/auth/* request. Safe for concurrent use.
 type IPLimiter struct {
-	rate  float64
-	burst float64
-	max   int
-
-	mu      sync.Mutex
-	buckets map[string]*ipBucket
-	lru     *list.List
-}
-
-type ipBucket struct {
-	block  string
-	tokens float64
-	last   time.Time
-	elem   *list.Element
+	b *ratelimit.Buckets
 }
 
 // NewIPLimiter returns the bucket set of cfg.
 func NewIPLimiter(cfg LimiterConfig) *IPLimiter {
-	return &IPLimiter{rate: cfg.IPRate, burst: float64(cfg.IPBurst), max: cfg.MaxIPBuckets, buckets: map[string]*ipBucket{}, lru: list.New()}
+	return &IPLimiter{b: ratelimit.New(cfg.IPRate, cfg.IPBurst, cfg.MaxIPBuckets)}
 }
 
 // Allow takes one token for the block of ip; ErrRateLimited when empty.
 func (l *IPLimiter) Allow(ip string, now time.Time) error {
-	block := ipBlock(ip)
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	b, ok := l.buckets[block]
-	if !ok {
-		for l.lru.Len() >= l.max && l.lru.Len() > 0 {
-			old := l.lru.Remove(l.lru.Back()).(*ipBucket)
-			delete(l.buckets, old.block)
-		}
-		b = &ipBucket{block: block, tokens: l.burst, last: now}
-		b.elem = l.lru.PushFront(b)
-		l.buckets[block] = b
-	} else {
-		l.lru.MoveToFront(b.elem)
-		if dt := now.Sub(b.last).Seconds(); dt > 0 {
-			b.tokens = min(l.burst, b.tokens+dt*l.rate)
-			b.last = now
-		}
+	if wait, ok := l.b.Allow(ipBlock(ip), now); !ok {
+		return &ErrRateLimited{RetryAfter: wait}
 	}
-	if b.tokens < 1 {
-		wait := time.Duration((1 - b.tokens) / l.rate * float64(time.Second))
-		return &ErrRateLimited{RetryAfter: max(wait, time.Second)}
-	}
-	b.tokens--
 	return nil
 }

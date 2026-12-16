@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ufj/server/internal/auth"
+	"github.com/ufj/server/internal/clientip"
 	"github.com/ufj/server/internal/origin"
 	"github.com/ufj/server/internal/store"
 	"github.com/ufj/server/internal/uuid"
@@ -47,6 +48,9 @@ type Accounts struct {
 	// Origins is the allow-list of /ws, applied to every POST that carries
 	// an Origin header.
 	Origins *origin.Policy
+	// ClientIP finds the client behind trusted proxies (TRUSTED_PROXIES)
+	// for the per-address limits; nil uses the TCP peer.
+	ClientIP *clientip.Resolver
 }
 
 type accountsAPI struct {
@@ -56,8 +60,9 @@ type accountsAPI struct {
 
 func (h *accountsAPI) routes(mux *http.ServeMux) {
 	// The per-block bucket guards the two endpoints that take a password.
-	// Those that take a cookie are behind Authenticate already, and a
-	// logout must never be refused for the rate of its address.
+	// The cookie endpoints that reach the database have a bucket per
+	// session cookie instead (auth.Service.AllowCookie): never per address,
+	// so another client behind the same address cannot refuse a logout.
 	mux.Handle("/api/v1/auth/register", h.post(postOpts{limited: true}, h.register))
 	mux.Handle("/api/v1/auth/login", h.post(postOpts{limited: true}, h.login))
 	mux.Handle("/api/v1/auth/logout", h.post(postOpts{clears: true}, h.logout))
@@ -129,7 +134,7 @@ func (h *accountsAPI) post(o postOpts, next func(w http.ResponseWriter, r *http.
 			return
 		}
 		if o.limited {
-			if err := h.a.Service.AllowRequest(remoteIP(r)); err != nil {
+			if err := h.a.Service.AllowRequest(h.remoteIP(r)); err != nil {
 				h.writeAuthError(w, r, err)
 				return
 			}
@@ -172,9 +177,17 @@ func decodeStrict(body []byte, v any) bool {
 	return dec.Decode(&struct{}{}) == io.EOF
 }
 
-// remoteIP is the TCP peer address. Forwarding headers are ignored, as on
-// /ws: any client can write them.
-func remoteIP(r *http.Request) string { return r.RemoteAddr }
+// remoteIP is the client address every per-address limit counts by: the
+// TCP peer, or, when the peer is a trusted proxy (TRUSTED_PROXIES), the
+// address it forwarded (package clientip). Forwarding headers from any
+// other peer are ignored, as on /ws: any client can write them.
+func (h *accountsAPI) remoteIP(r *http.Request) string {
+	var res *clientip.Resolver
+	if h.a != nil {
+		res = h.a.ClientIP
+	}
+	return res.ClientIP(r)
+}
 
 // writeAuthError maps a service error to its response.
 func (h *accountsAPI) writeAuthError(w http.ResponseWriter, r *http.Request, err error) {
@@ -220,7 +233,7 @@ func (h *accountsAPI) register(w http.ResponseWriter, r *http.Request, body []by
 		writeJSON(w, http.StatusBadRequest, errorBody{Error: "invalid_body"})
 		return
 	}
-	u, token, err := h.a.Service.Register(r.Context(), req.Username, req.Password, req.DisplayName, remoteIP(r))
+	u, token, err := h.a.Service.Register(r.Context(), req.Username, req.Password, req.DisplayName, h.remoteIP(r))
 	if err != nil {
 		h.writeAuthError(w, r, err)
 		return
@@ -238,7 +251,7 @@ func (h *accountsAPI) login(w http.ResponseWriter, r *http.Request, body []byte)
 		writeJSON(w, http.StatusBadRequest, errorBody{Error: "invalid_body"})
 		return
 	}
-	u, token, err := h.a.Service.Login(r.Context(), req.Username, req.Password, remoteIP(r))
+	u, token, err := h.a.Service.Login(r.Context(), req.Username, req.Password, h.remoteIP(r))
 	if err != nil {
 		h.writeAuthError(w, r, err)
 		return
@@ -250,6 +263,13 @@ func (h *accountsAPI) login(w http.ResponseWriter, r *http.Request, body []byte)
 func (h *accountsAPI) logout(w http.ResponseWriter, r *http.Request, body []byte) {
 	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && !decodeStrict(trimmed, &struct{}{}) {
 		writeJSON(w, http.StatusBadRequest, errorBody{Error: "invalid_body"})
+		return
+	}
+	// The cookie was already cleared above (postOpts.clears), whatever the
+	// answer; a 429 leaves the session alive elsewhere, and the client
+	// tells the player so.
+	if err := h.a.Service.AllowCookie(sessionCookie(r), auth.CookieLogout); err != nil {
+		h.writeAuthError(w, r, err)
 		return
 	}
 	if err := h.a.Service.Logout(r.Context(), sessionCookie(r)); err != nil {
@@ -269,14 +289,24 @@ func sessionCookie(r *http.Request) string {
 }
 
 // authed runs next with the account of the request's cookie, after the
-// full Authenticate (signature, expiry, database, epoch).
+// full Authenticate (signature, expiry, database, epoch). Between the
+// signature check and the database the cookie's bucket is taken
+// (auth.Service.AllowCookie, security review S5): a valid cookie cannot be
+// replayed into a flood of database queries, and a logged-out one cannot
+// spend the live session's tokens. A bad cookie is refused before, and
+// costs no query.
 func (h *accountsAPI) authed(next func(w http.ResponseWriter, r *http.Request, u auth.User)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if h.a == nil {
 			writeJSON(w, http.StatusServiceUnavailable, errorBody{Error: "unavailable"})
 			return
 		}
-		u, err := h.a.Service.Authenticate(r.Context(), sessionCookie(r))
+		cookie := sessionCookie(r)
+		if err := h.a.Service.AllowCookie(cookie, auth.CookieRead); err != nil {
+			h.writeAuthError(w, r, err)
+			return
+		}
+		u, err := h.a.Service.Authenticate(r.Context(), cookie)
 		if err != nil {
 			h.writeAuthError(w, r, err)
 			return

@@ -9,21 +9,21 @@ Chưa có: đăng nhập, lưu session, vị trí hay cá bắt được vào da
 Yêu cầu: Go 1.27 trở lên, Docker với Compose v2. Các lệnh dưới đây chạy từ thư mục gốc của repo.
 
 ```bash
-docker compose up -d db          # PostgreSQL 18, cổng host 5433
-export DATABASE_URL='postgres://ufj:ufj_dev_password@127.0.0.1:5433/ufj?sslmode=disable'
-cd services/server
-go run ./cmd/server              # lắng nghe ở :8080
+make db-up                       # PostgreSQL 18, cổng host 5433
+make server                      # lắng nghe ở 127.0.0.1:8080 (đổi bằng SERVER_ADDR=...)
 ```
+
+`make server` đặt sẵn mọi biến cần cho máy dev trên dòng lệnh của nó: `DATABASE_URL`, khóa dev công khai kèm `AUTH_ALLOW_DEV_KEY=1`, `AUTH_COOKIE_SECURE=0`, các giới hạn chống lạm dụng nâng khoảng 1000 lần. Chạy thẳng `go run ./cmd/server` (từ `services/server`) thì phải tự đặt ít nhất `DATABASE_URL` và `AUTH_TOKEN_KEY` (khóa riêng, `openssl rand -base64 48`), và `WS_ALLOWED_ORIGINS` nếu không đặt `AUTH_COOKIE_SECURE=0`.
 
 Server đọc dữ liệu game từ `GAME_DATA_DIR`. Giá trị mặc định `../../packages/game-data/data` chỉ đúng khi chạy từ `services/server` (như lệnh trên và `make server`); chạy từ thư mục khác thì phải đặt biến này.
 
 Server không tự đọc file `.env`. Nếu dùng `.env` ở thư mục gốc (chép từ `.env.example`), nạp vào shell trước: `set -a; . ./.env; set +a`.
 
-Khi khởi động, server nạp và kiểm tra dữ liệu game, chạy migration rồi mới mở cổng. Thiếu file dữ liệu, dữ liệu sai, `WS_ALLOWED_ORIGINS` sai định dạng, database không kết nối được hoặc migration lỗi thì process thoát với mã 1 kèm thông báo nêu rõ chỗ sai. Sau khi đã chạy, database mất kết nối không làm server dừng: `/readyz` trả 503 cho đến khi database trở lại.
+Khi khởi động, server nạp và kiểm tra dữ liệu game, chạy migration rồi mới mở cổng. Thiếu file dữ liệu, dữ liệu sai, `WS_ALLOWED_ORIGINS` sai định dạng hoặc thiếu khi cookie là Secure, `TRUSTED_PROXIES` sai, khóa dev công khai dùng sai chỗ, database không kết nối được hoặc migration lỗi thì process thoát với mã 1 kèm thông báo nêu rõ chỗ sai. Sau khi đã chạy, database mất kết nối không làm server dừng: `/readyz` trả 503 cho đến khi database trở lại.
 
 Dừng bằng Ctrl+C hoặc SIGTERM: các session dừng tick, mọi kết nối WebSocket được đóng với mã 1001, rồi server chờ các request và kết nối đang đóng tối đa 10 giây.
 
-Chạy cả server trong container: **hiện chưa chạy được.** `Dockerfile` build với context `services/server` nên image không chứa `packages/game-data/data`, server sẽ thoát lúc khởi động vì thiếu dữ liệu game. Cần đổi build context sang thư mục gốc và chép dữ liệu game vào image (chưa làm).
+Chạy cả server trong container: `docker compose --profile full up -d` (build từ gốc repo, image có sẵn dữ liệu game). Phải đặt `AUTH_TOKEN_KEY` và `WS_ALLOWED_ORIGINS`, không thì server không khởi động; sau nginx trên máy host thì đặt cả `TRUSTED_PROXIES` (mục "Sau reverse proxy"). Cấu hình deploy đầy đủ ở `docs/deployment/README.md`.
 
 ## Biến môi trường
 
@@ -36,8 +36,21 @@ Chạy cả server trong container: **hiện chưa chạy được.** `Dockerfil
 | `GAME_DATA_DIR` | `../../packages/game-data/data` | Thư mục chứa `zones.json`. Đường dẫn tương đối tính từ thư mục đang chạy server |
 | `DATABASE_OPTIONAL` | tắt | **Chỉ dùng khi phát triển.** Đặt `1` hoặc `true` thì server vẫn khởi động khi không có server database nào trả lời (database trả lời mà sai thì vẫn thoát): ghi một dòng WARNING, phục vụ `/ws` và gameplay bình thường, `/readyz` trả 503 với `"db":"not_migrated"` cho đến khi khởi động lại (kể cả khi database trở lại sau đó, vì schema chưa hề được kiểm tra), không chạy migration và không lưu gì. Không đặt (hoặc `0`, `false`) thì hành vi như cũ: thoát mã 1. `DATABASE_URL` vẫn bắt buộc và phải đúng cú pháp |
 | `GAME_DATA_ALLOW_FIXTURE` | tắt | **Chỉ dùng khi phát triển.** Đặt `1` hoặc `true` thì server khởi động được trên thư mục dữ liệu fixture (có `fixture.json`, do `packages/game-data/make-fixture.mjs` hoặc `gamedatatest` ghi). Không đặt (hoặc `0`, `false`) thì server thoát mã 1 trước khi mở database, với lỗi `fixture data (<tên>): refused`. Chỉ `make server-short-day` và `make server-fixture` đặt cờ này, trên dòng lệnh của chúng; không bao giờ đặt ở deployment |
-| `WS_MAX_CONNS_PER_IP` | `16` | Số kết nối `/ws` tối đa từ một địa chỉ (1–1024). Mặc định đủ cho hai hồ đầy tab trên máy dev, nơi mọi tab đi qua proxy Vite và đều đến từ `127.0.0.1` |
-| `WS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Danh sách origin của trình duyệt được mở `/ws`, cách nhau bằng dấu phẩy, dạng `http(s)://host[:port]`. Không hỗ trợ ký tự đại diện |
+| `WS_MAX_CONNS_PER_IP` | `16` | Số kết nối `/ws` tối đa từ một địa chỉ (1–1024; địa chỉ IPv4, hoặc tiền tố /48 của IPv6). Mặc định đủ cho hai hồ đầy tab trên máy dev, nơi mọi tab đi qua proxy Vite và đều đến từ `127.0.0.1` |
+| `WS_MAX_CONNECTIONS` | `128` | Số kết nối `/ws` tối đa của cả server, kể cả chưa join (1–100000) |
+| `WS_MAX_CONNS_PER_ACCOUNT` | `2` | Số kết nối `/ws` tối đa của một tài khoản, kể cả chưa join (1–64). Hai là một tab cộng lần kết nối lại khi socket cũ chưa bị server phát hiện là đã chết, hoặc tab thứ hai giành chỗ |
+| `WS_HANDSHAKE_IP_RATE_PER_SECOND`, `WS_HANDSHAKE_IP_BURST` | `2`, `30` | Bucket số lần bắt tay `/ws` theo địa chỉ. **Giả định, chưa đo** |
+| `WS_HANDSHAKE_ACCOUNT_RATE_PER_SECOND`, `WS_HANDSHAKE_ACCOUNT_BURST` | `0.5`, `10` | Bucket số lần bắt tay `/ws` theo tài khoản. **Giả định, chưa đo**: client thử lại sau 0,5; 1; 2; 4 rồi mỗi 8 giây, nên hai tab của một người không chạm tới |
+| `WS_ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` **chỉ khi** `AUTH_COOKIE_SECURE=0`; bắt buộc khi cookie là Secure | Danh sách origin của trình duyệt được mở `/ws` và gửi POST tới API tài khoản, cách nhau bằng dấu phẩy, dạng `http(s)://host[:port]`. Không hỗ trợ ký tự đại diện. Cookie Secure (mặc định, tức là triển khai thật) mà không đặt biến này thì server không khởi động |
+| `TRUSTED_PROXIES` | rỗng (không tin ai) | Các reverse proxy được tin, dạng CIDR cách nhau bằng dấu phẩy (`10.0.0.0/8,2001:db8::/32`; một địa chỉ đơn được hiểu là /32 hoặc /128). Xem "Sau reverse proxy" bên dưới. `0.0.0.0/0` và `::/0` bị từ chối |
+| `AUTH_TOKEN_KEY` | không có, bắt buộc | Khóa ký cookie phiên, tối thiểu 32 byte (`openssl rand -base64 48`). Khóa dev công khai của `Makefile` chỉ được nhận khi `AUTH_COOKIE_SECURE=0` **và** `AUTH_ALLOW_DEV_KEY=1`; địa chỉ loopback không phải ngoại lệ, vì production sau nginx cùng máy cũng nghe ở `127.0.0.1` |
+| `AUTH_COOKIE_SECURE` | bật | Thuộc tính Secure của cookie phiên. Tắt (`0`) chỉ khi phát triển qua HTTP thường; bật là chế độ triển khai (origin bắt buộc, khóa dev bị từ chối) |
+| `AUTH_ALLOW_DEV_KEY` | tắt | **Chỉ dùng khi phát triển.** Cho phép khóa dev công khai. Chỉ các target server của `Makefile` đặt cờ này, trên dòng lệnh của chúng; không bao giờ đặt ở deployment |
+| `AUTH_LOGIN_PAIR_MAX`, `AUTH_LOGIN_IP_MAX`, `AUTH_LOGIN_ACCOUNT_SLOW_AFTER`, `AUTH_REGISTER_PER_HOUR`, `AUTH_REGISTER_ATTEMPTS_PER_HOUR` | `5`, `50`, `10`, `5`, `20` | Giới hạn đăng nhập và đăng ký (`docs/design/phase-4-multiplayer.md` mục 2.4) |
+| `AUTH_IP_RATE_PER_SECOND`, `AUTH_IP_BURST` | `2`, `20` | Bucket theo khối địa chỉ trước `/api/v1/auth/register` và `/login` |
+| `AUTH_ACCOUNT_RATE_PER_SECOND`, `AUTH_ACCOUNT_BURST` | `1`, `30` | Bucket theo cookie phiên (tài khoản và epoch của cookie) trước `/auth/me`, `/me/catches`, `/me/journal` (dùng chung một bucket) và một bucket riêng như vậy trước `/auth/logout`; kiểm sau chữ ký cookie và trước database, hết thì 429 kèm `Retry-After`. Cookie đã đăng xuất không tiêu được token của phiên đang sống: server từ chối ngay (401, không chạm database) khi biết epoch đã bị thu hồi, và nếu không biết (sau khi khởi động lại) thì lần tra database đầu tiên của một cookie cũ dạy cho process epoch hiện tại của tài khoản (nâng epoch tối thiểu trong bộ nhớ, không đóng kết nối nào), nên mọi cookie cũ hơn của tài khoản đó sau đó bị từ chối trong bộ nhớ: tối đa khoảng một lần tra cho mỗi tài khoản. **Giả định, chưa đo** |
+
+`Makefile` nâng mọi giới hạn chống lạm dụng lên khoảng 1000 lần, đặt khóa dev kèm `AUTH_ALLOW_DEV_KEY=1` và mặc định `SERVER_ADDR=127.0.0.1:8080`, nhưng chỉ trên dòng lệnh của `make server`, `make server-short-day`, `make server-fixture`; không target nào khác và không bản triển khai nào thừa hưởng. Khi khởi động, server ghi một dòng WARN liệt kê mọi giới hạn lỏng hơn mặc định production, và một dòng WARN khi đang dùng khóa dev.
 
 `docker-compose.yml` đọc thêm `POSTGRES_USER` (`ufj`), `POSTGRES_PASSWORD` (`ufj_dev_password`), `POSTGRES_DB` (`ufj`), `POSTGRES_PORT` (`5433`) và `SERVER_PORT` (`8080`). Các giá trị mặc định chỉ dành cho máy phát triển.
 
@@ -48,9 +61,9 @@ Trừ `/ws`, mọi phản hồi là JSON (`Content-Type: application/json; chars
 | Request | Phản hồi |
 |---|---|
 | `GET /healthz` | 200 `{"status":"ok"}`. Process đang chạy; không chạm database. |
-| `GET /readyz` | 200 `{"status":"ok","db":"ok"}` khi PostgreSQL trả lời ping trong 2 giây. 503 `{"status":"unavailable","db":"unreachable"}` hoặc `"db":"timeout"` nếu không. Với `DATABASE_OPTIONAL` và khởi động không có database: luôn 503 `"db":"not_migrated"`. Lỗi chi tiết chỉ nằm trong log. |
-| `GET /api/v1/version` | 200 `{"version":"0.0.0","phase":"6","goVersion":"go1.27.1","gameDataSha256":"4544f6b7…","gameDataFixtures":[]}`. `gameDataSha256` là hash của 5 file dữ liệu server đang chạy (64 ký tự hex chữ thường), để bước deploy so với bản build client; `gameDataFixtures` liệt kê fixture của dữ liệu, mảng rỗng với dữ liệu thật |
-| `GET /ws` | Nâng cấp lên WebSocket (101). Xem mục "Realtime" bên dưới. Lỗi bắt tay trả về dạng văn bản: 426 nếu không phải yêu cầu nâng cấp, 403 nếu origin không được phép, 429 nếu địa chỉ này đã dùng hết số kết nối của nó, 503 nếu server đã đủ số kết nối hoặc đang tắt |
+| `GET /readyz` | 200 `{"status":"ok","db":"ok"}` khi PostgreSQL trả lời ping trong 2 giây. 503 `{"status":"unavailable","db":"unreachable"}` hoặc `"db":"timeout"` nếu không. Kết quả ping được giữ 1 giây và các request đồng thời dùng chung một lần ping, nên database chịu tối đa một ping mỗi giây dù endpoint mở cho trình duyệt (client hỏi 5 giây một lần). Với `DATABASE_OPTIONAL` và khởi động không có database: luôn 503 `"db":"not_migrated"`. Lỗi chi tiết chỉ nằm trong log. |
+| `GET /api/v1/version` | 200 `{"version":"0.0.0-dev","phase":"7","commit":"9940a70b5bb9-dirty","gameDataSha256":"4544f6b7…","gameDataFixtures":[]}`. `version` và `commit` gắn lúc build bằng `-ldflags -X` (`make build`, build arg `VERSION`/`COMMIT` của Dockerfile; mặc định `0.0.0-dev` và `unknown`). Không trả phiên bản Go (review bảo mật N1). `gameDataSha256` là hash của 5 file dữ liệu server đang chạy (64 ký tự hex chữ thường), để bước deploy so với bản build client; `gameDataFixtures` liệt kê fixture của dữ liệu, mảng rỗng với dữ liệu thật |
+| `GET /ws` | Nâng cấp lên WebSocket (101). Xem mục "Realtime" bên dưới. Lỗi bắt tay trả về dạng văn bản: 426 nếu không phải yêu cầu nâng cấp, 403 nếu origin không được phép, 401 nếu cookie không hợp lệ, 429 nếu địa chỉ hoặc tài khoản này đã dùng hết số kết nối hay số lần bắt tay của nó (bucket có `Retry-After`), 503 nếu server đã đủ số kết nối hoặc đang tắt |
 | Đường dẫn khác | 404 `{"error":"not_found"}` |
 | Sai method | 405 `{"error":"method_not_allowed"}`, header `Allow: GET, HEAD` |
 
@@ -85,10 +98,12 @@ Hợp đồng message nằm ở `packages/game-protocol/proto/ufj/v1/game.proto`
 | `LeaveSession` | Đóng kết nối, mã 1000 |
 | Server tắt | Đóng kết nối, mã 1001 |
 | Origin | Request không có header `Origin` (không phải trình duyệt) được chấp nhận. Có `Origin` thì phải trùng host của request hoặc nằm trong `WS_ALLOWED_ORIGINS`, không thì 403 |
-| Số kết nối toàn server | Tối đa 128 kết nối `/ws` cùng lúc, kể cả chưa join; vượt thì 503 |
-| Số kết nối theo địa chỉ | Tối đa `WS_MAX_CONNS_PER_IP` (16) kết nối từ một địa chỉ, trong đó tối đa 8 kết nối chưa join; vượt thì 429. Địa chỉ là địa chỉ TCP của bên kết nối: nguyên địa chỉ với IPv4, tiền tố /64 với IPv6. Header `X-Forwarded-For`, `X-Real-IP`, `Forwarded` **không** được tin |
+| Số kết nối toàn server | Tối đa `WS_MAX_CONNECTIONS` (128) kết nối `/ws` cùng lúc, kể cả chưa join; vượt thì 503 |
+| Số kết nối theo địa chỉ | Tối đa `WS_MAX_CONNS_PER_IP` (16) kết nối từ một địa chỉ, trong đó tối đa 8 kết nối chưa join; vượt thì 429. Địa chỉ là nguyên địa chỉ với IPv4, tiền tố /48 với IPv6 (như giới hạn đăng nhập). Đó là địa chỉ TCP của bên kết nối, trừ khi bên kết nối là proxy trong `TRUSTED_PROXIES` (xem "Sau reverse proxy"). Header `X-Real-IP`, `Forwarded` không bao giờ được đọc; `X-Forwarded-For` chỉ được đọc khi bên kết nối là proxy tin cậy |
+| Số kết nối theo tài khoản | Tối đa `WS_MAX_CONNS_PER_ACCOUNT` (2) kết nối của một tài khoản, kể cả chưa join; cái thứ ba nhận 429 **trước khi nâng cấp**. Kết nối chỉ được tính cho tài khoản sau khi database xác nhận epoch của cookie, nên bắt tay bằng cookie cũ đang chờ tra cứu không chiếm chỗ của chủ tài khoản. Trình duyệt không đọc được mã HTTP của một bắt tay WebSocket thất bại: client chỉ thấy kết nối hỏng và thử lại theo backoff của nó |
+| Tần suất bắt tay | Chỉ bắt tay có chữ ký cookie hợp lệ (và epoch chưa bị thu hồi theo hiểu biết của process) mới tốn token: bucket theo tài khoản tại epoch của cookie (0,5/s, burst 10), rồi bucket theo địa chỉ (2/s, burst 30); hết thì 429 kèm `Retry-After`, trước mọi truy vấn database. Cookie sai hay đã đăng xuất nhận 401 mà không tốn gì |
 
-Các giới hạn trên là hằng số trong `internal/wsapi/config.go` và `internal/session/config.go`.
+Các giới hạn trên có mặc định trong `internal/wsapi/config.go` và `internal/session/config.go`; số kết nối và tần suất bắt tay đổi được bằng biến môi trường `WS_*` (bảng "Biến môi trường"), các giới hạn message của một kết nối thì là hằng số.
 
 ### Tên hiển thị
 
@@ -249,11 +264,23 @@ Mô hình câu cá nằm ở `internal/fishing` (thuần, không mạng, không 
 Các giới hạn ở trên chặn một máy đơn lẻ chiếm hết tài nguyên; chúng **không** phải là chống lạm dụng hoàn chỉnh. Khi chưa có tài khoản, những việc sau vẫn làm được:
 
 - **Chiếm cả hồ.** Một địa chỉ được 16 kết nối trong khi hồ chỉ có 8 chỗ. Tám kết nối đã join, mỗi cái gửi một `Ping` mỗi 29 giây, giữ trọn hồ vô thời hạn. Hạ `WS_MAX_CONNS_PER_IP` xuống dưới 8 làm giảm chứ không loại bỏ: vài địa chỉ là đủ.
-- **Chiếm hết 128 kết nối** bằng nhiều địa chỉ (từ 8 địa chỉ IPv4 hoặc 8 tiền tố /64). Người chơi thật khi đó nhận 503.
-- **Sau reverse proxy**, mọi client có cùng địa chỉ (của proxy), nên giới hạn theo địa chỉ trở thành giới hạn chung 16 kết nối. Chưa có tùy chọn "proxy tin cậy"; triển khai sau proxy phải thêm tùy chọn đó một cách tường minh, hoặc để proxy tự giới hạn.
+- **Chiếm hết 128 kết nối** bằng nhiều địa chỉ và nhiều tài khoản: mỗi tài khoản chỉ giữ được 2 socket, nên cần 64 tài khoản (đăng ký 5 tài khoản/giờ mỗi địa chỉ) và 8 địa chỉ IPv4 hoặc 8 khối IPv6 /48. Người chơi thật khi đó nhận 503.
 - **Bot và người treo máy.** Một client gửi `PlayerMove` hợp lệ đều đặn không khác gì người chơi (PLAN.md mục 12.4).
 - **Frame ping của WebSocket** (control frame) không tính vào giới hạn tần suất; trình duyệt không gửi được, client tự viết thì gửi được.
 - **Tên giả dạng** bằng chữ trông giống nhau; tên không định danh ai cả.
+
+### Sau reverse proxy (`TRUSTED_PROXIES`)
+
+Mọi giới hạn theo địa chỉ (đăng nhập, đăng ký, bucket `/api/v1/auth/*`, số kết nối và số lần bắt tay `/ws`) dùng chung một cách xác định địa chỉ client (`internal/clientip`):
+
+- `TRUSTED_PROXIES` rỗng (mặc định): địa chỉ là địa chỉ TCP của bên kết nối; `X-Forwarded-For` bị bỏ qua. Đặt server sau proxy mà không đặt biến này thì mọi client có chung địa chỉ của proxy: 5 lần đăng nhập sai khóa tài khoản người khác, cả server chỉ đăng ký được 5 tài khoản/giờ.
+- Có `TRUSTED_PROXIES` (CIDR không rộng hơn /8 với IPv4, /32 với IPv6): chỉ khi bên kết nối TCP nằm trong một CIDR của danh sách thì server mới đọc `X-Forwarded-For` (mọi dòng header, nối theo thứ tự), đi từ phải sang trái, và lấy địa chỉ đầu tiên **không** phải proxy tin cậy. Phần bên trái đó do client hoặc proxy không tin cậy viết và không bao giờ được dùng. Mục sai định dạng (rỗng, `unknown`, rác) dừng việc đi ở địa chỉ tốt cuối cùng (có thể chính là proxy); nếu mọi mục đều là proxy tin cậy thì lấy mục trái nhất. Tối đa 32 mục được xét.
+- Khi nginx là proxy **duy nhất** (cấu hình trong `infrastructure/deployment/nginx/ufj-site.conf`), nó **ghi đè** `X-Forwarded-For` bằng địa chỉ nó thấy: `proxy_set_header X-Forwarded-For $remote_addr;`. Chỉ khi phía trước nginx còn một chặng tin cậy (CDN, load balancer) thì mới **nối thêm** (`$proxy_add_x_forwarded_for`) và liệt kê cả chặng đó. Cách cấu hình proxy: `docs/deployment/README.md`.
+- Chỉ liệt kê đúng địa chỉ mà proxy **kết nối từ đó** tới server. Tin cả một dải có máy không phải proxy thì máy đó tự chọn được địa chỉ của mình.
+- **Server trong container, nginx trên máy host:** request tới cổng publish ở `127.0.0.1` đi vào container từ gateway của mạng Docker (ví dụ `172.17.0.1`, hay gateway của mạng compose `ufj_default`), không phải từ `127.0.0.1`. Tìm bằng `docker network inspect ufj_default --format '{{(index .IPAM.Config 0).Gateway}}'` (hoặc `bridge` cho mạng mặc định) và đặt `TRUSTED_PROXIES` là địa chỉ đó (hoặc subnet của mạng, `{{(index .IPAM.Config 0).Subnet}}`, nếu chỉ có proxy vào được mạng này). Đặt `127.0.0.1/32` ở đây thì `X-Forwarded-For` bị bỏ qua và mọi người chơi thành một địa chỉ.
+- Danh sách CIDR được ghi vào log lúc khởi động; với proxy tin cậy, dòng `http request` có thêm trường `client` cạnh `remote`. Request mang `X-Forwarded-For` từ một bên **không** tin cậy sinh một dòng WARN `X-Forwarded-For ignored: the peer is not in TRUSTED_PROXIES` nêu địa chỉ bên đó và danh sách hiện tại (tối đa một lần mỗi giờ cho mỗi khối địa chỉ, tức địa chỉ IPv4 hoặc khối IPv6 /48, nhớ tối đa 1024 khối; cả process tối đa 10 dòng mỗi phút, số dòng bị giữ lại được báo ở dòng kế tiếp qua trường `held_back_since_last`): thấy dòng này với địa chỉ của proxy là cấu hình sai.
+- **Giới hạn đã biết: IPv6 gộp theo /48.** Mọi giới hạn theo địa chỉ coi một khối /48 là một client, vì một thuê bao thường giữ cả /48 hoặc /56. Nhà mạng cấp /64 cho từng thuê bao trong cùng một /48 (một số mạng di động) thì những thuê bao đó chia chung giới hạn như sau CGNAT.
+- **Giới hạn đã biết: CGNAT.** Nhà mạng di động, ký túc xá, trường học đặt nhiều người sau một địa chỉ IPv4 công cộng; với server họ là một client. Họ chia chung 16 kết nối `/ws`, 50 lần đăng nhập sai mỗi 15 phút (người đã từng đăng nhập từ địa chỉ đó được miễn), 5 tài khoản mới mỗi giờ. Không sửa được ở tầng địa chỉ; theo dõi khi có người chơi thật.
 
 ## Mô hình session
 
@@ -279,7 +306,7 @@ go run ./cmd/wsprobe -scenario bad     # frame quá lớn và frame rác
 go run ./cmd/wsprobe -scenario load -duration 10s   # đủ người, mỗi người gửi một input mỗi tick
 go run ./cmd/wsprobe -scenario slow -duration 240s  # một client ngừng đọc, đo nhịp snapshot của client khỏe
 go run ./cmd/wsprobe -scenario burst      # nghẽn 8 tick rồi gửi dồn; in độ trễ input theo từng tick
-go run ./cmd/wsprobe -scenario iplimit    # mở kết nối cho tới khi bị giới hạn theo địa chỉ (429)
+go run ./cmd/wsprobe -scenario iplimit    # mở kết nối cho tới khi bị giới hạn theo địa chỉ (429); mỗi socket một tài khoản probe vì mỗi tài khoản chỉ giữ được 2
 go run ./cmd/wsprobe -scenario emptyidle  # đã join nhưng chỉ gửi message rỗng: bị đóng 4003 sau 30 giây
 go run ./cmd/wsprobe -scenario names      # thử một loạt tên hiển thị
 go run ./cmd/wsprobe -scenario fish -plan land,miss,break,lost   # chơi trọn từng lượt ném (chờ cá thật: 15-100 giây mỗi lượt)
