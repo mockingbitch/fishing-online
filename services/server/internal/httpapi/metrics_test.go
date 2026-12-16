@@ -62,7 +62,8 @@ func TestHTTPMetricsLabels(t *testing.T) {
 	if strings.Contains(out, `ufj_http_request_duration_seconds_bucket{route="/ws"`) {
 		t.Errorf("/ws has a duration histogram:\n%s", out)
 	}
-	if strings.Contains(out, "khong-co") || strings.Contains(out, "123") || strings.Contains(out, "secret") {
+	// Searched as label text only: a duration sum can contain the digits 123 (2.0123e-05).
+	if strings.Contains(out, "khong-co") || strings.Contains(out, "/users") || strings.Contains(out, "secret") {
 		t.Errorf("a raw path became a label:\n%s", out)
 	}
 	// Every route label is a registered pattern.
