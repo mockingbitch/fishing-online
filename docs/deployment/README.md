@@ -66,6 +66,7 @@ Danh sách đầy đủ ở `services/server/README.md`. Những biến phải �
 | `WS_ALLOWED_ORIGINS` | đúng origin công khai, ví dụ `https://game.example.org` |
 | `TRUSTED_PROXIES` | địa chỉ của nginx **nhìn từ server**. Binary chạy thẳng trên máy, nginx cùng máy: `127.0.0.1/32`. Server trong container, nginx trên máy gọi cổng đã publish: kết nối tới từ gateway của mạng Docker, không phải 127.0.0.1 (đo ngày 2026-12-16: `172.17.0.1` với mạng bridge mặc định, `172.24.0.1` với mạng compose `ufj_default` trên máy dev); đặt gateway của mạng mà container dùng (`docker network inspect <mạng> --format '{{(index .IPAM.Config 0).Gateway}}'`). Sai biến này thì mọi người chơi bị tính là một IP: năm lần đăng nhập sai của một người khóa tài khoản của người khác (security review S1). Server ghi WARN khi nhận `X-Forwarded-For` từ một địa chỉ không được tin; sau khi deploy, xem log có dòng đó không và trường `client` của dòng `http request` có phải địa chỉ người chơi không |
 | `SERVER_ADDR` | loopback hoặc địa chỉ mạng riêng, không phải `0.0.0.0` trên máy có IP công khai |
+| `GAME_DATA_EXPECTED_SHA256` | nội dung `apps/web-game/dist/game-data.sha256` của bản build client cùng phát hành (64 ký tự hex chữ thường). Server nạp dữ liệu có hash khác thì không khởi động, trước khi mở database; lỗi nêu cả hai hash. Xem mục "Phát hành" |
 | `GAME_DATA_ALLOW_FIXTURE` | không đặt |
 | `AUTH_ALLOW_DEV_KEY` | không đặt (chỉ dành cho máy dev; Makefile tự đặt) |
 
@@ -153,14 +154,19 @@ Các service `server`, `prometheus`, `alertmanager` trong `docker-compose.yml` d
 Client và server phải cùng một bản `game-data`: server từ chối client lệch hash (`docs/design/phase-7-game-data-version.md` mục 13.2).
 
 1. Build client và image server từ cùng một commit.
-2. Khởi động server mới, chờ `/readyz` trả `ok`.
-3. So hash trước khi chuyển traffic:
+2. Đặt `GAME_DATA_EXPECTED_SHA256` của server mới bằng nội dung `apps/web-game/dist/game-data.sha256` của bản build client vừa làm:
+   ```bash
+   GAME_DATA_EXPECTED_SHA256=$(cat apps/web-game/dist/game-data.sha256)
+   ```
+   Server khởi động với dữ liệu khác (image cũ, `GAME_DATA_DIR` trỏ nhầm) thì thoát mã 1 trước khi mở database, với lỗi `game data (GAME_DATA_DIR=...): hash <của server> differs from GAME_DATA_EXPECTED_SHA256=<của client>`, thay vì chạy và từ chối mọi người chơi. Gặp lỗi này thì build lại client và server từ cùng một commit; đừng sửa biến cho khớp với server.
+3. Khởi động server mới, chờ `/readyz` trả `ok`.
+4. So hash trước khi chuyển traffic (bước 2 đã buộc hai giá trị bằng nhau; bước này kiểm server đang trả lời đúng là server mới):
    ```bash
    curl -s https://game.example.org/api/v1/version | jq -r .gameDataSha256
    cat apps/web-game/dist/game-data.sha256
    ```
    Hai giá trị phải bằng nhau.
-4. Chép `dist/` vào `root` của nginx (chép sang thư mục mới rồi đổi symlink, để không có lúc nửa cũ nửa mới), rồi `nginx -s reload`.
+5. Chép `dist/` vào `root` của nginx (chép sang thư mục mới rồi đổi symlink, để không có lúc nửa cũ nửa mới), rồi `nginx -s reload`.
 
 Người đang chơi với client cũ sẽ bị từ chối khi kết nối lại, thấy biểu ngữ và nút Reload.
 

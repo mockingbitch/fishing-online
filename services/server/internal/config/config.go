@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ufj/server/internal/clientip"
+	"github.com/ufj/server/internal/gamedata"
 )
 
 // Config is the full runtime configuration of the server process.
@@ -73,6 +74,13 @@ type Config struct {
 	// Development only; off by default, set only on the command line of the
 	// Makefile's fixture targets.
 	GameDataAllowFixture bool
+	// GameDataExpectedSHA256 pins the game data hash the server must load
+	// (GAME_DATA_EXPECTED_SHA256, 64 characters of lowercase hex). A
+	// release sets it to the client build's dist/game-data.sha256, so a
+	// server started with other data refuses to start instead of refusing
+	// every join (docs/deployment/README.md, "Phát hành"). Empty: no check
+	// (development).
+	GameDataExpectedSHA256 string
 
 	// AuthTokenKey signs session cookies (AUTH_TOKEN_KEY, required, at
 	// least MinAuthTokenKeyBytes bytes). Anyone who has it can forge a
@@ -190,6 +198,15 @@ func Load(getenv func(string) string) (Config, error) {
 		cfg.GameDataAllowFixture = true
 	default:
 		return Config{}, fmt.Errorf("GAME_DATA_ALLOW_FIXTURE %q is not one of 1, true, 0, false", allow)
+	}
+
+	// The value is not secret: it is echoed so a typo is easy to spot.
+	if expected := strings.TrimSpace(getenv("GAME_DATA_EXPECTED_SHA256")); expected != "" {
+		if !gamedata.ValidHash(expected) {
+			return Config{}, fmt.Errorf("GAME_DATA_EXPECTED_SHA256 %q is not 64 characters of lowercase hex "+
+				"(the content of the client build's dist/game-data.sha256)", expected)
+		}
+		cfg.GameDataExpectedSHA256 = expected
 	}
 
 	perIP := valueOr(getenv("WS_MAX_CONNS_PER_IP"), defaultWSMaxConnsPerIP)

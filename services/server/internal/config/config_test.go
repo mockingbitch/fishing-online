@@ -363,3 +363,37 @@ func TestMetricsAddr(t *testing.T) {
 		t.Errorf("same address as the game port: %v, want an error", err)
 	}
 }
+
+// TestGameDataExpectedSHA256: empty means no check; a value must have the
+// form of a game data hash, and a wrong form names the variable.
+func TestGameDataExpectedSHA256(t *testing.T) {
+	const hash = "4544f6b724a94cec4a04afe1b02bfeb34718cc01f6217ec648406a822d8b27b3"
+	db := "postgres://u:p@localhost:5433/db"
+	for _, tc := range []struct{ value, want string }{
+		{"", ""},
+		{"   ", ""},
+		{hash, hash},
+		{" " + hash + "\n", hash},
+	} {
+		cfg, err := Load(env(map[string]string{"DATABASE_URL": db, "GAME_DATA_EXPECTED_SHA256": tc.value}))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.value, err)
+		}
+		if cfg.GameDataExpectedSHA256 != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.value, cfg.GameDataExpectedSHA256, tc.want)
+		}
+	}
+	for _, bad := range []string{
+		strings.ToUpper(hash),
+		hash[:63],
+		hash + "0",
+		"sha256:" + hash,
+		strings.Replace(hash, "4", "g", 1),
+		"yes",
+	} {
+		_, err := Load(env(map[string]string{"DATABASE_URL": db, "GAME_DATA_EXPECTED_SHA256": bad}))
+		if err == nil || !strings.Contains(err.Error(), "GAME_DATA_EXPECTED_SHA256") || !strings.Contains(err.Error(), "lowercase hex") {
+			t.Errorf("%q: %v, want a format error naming GAME_DATA_EXPECTED_SHA256", bad, err)
+		}
+	}
+}

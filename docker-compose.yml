@@ -81,6 +81,12 @@ services:
       # gateway), not from 127.0.0.1: see services/server/README.md,
       # "Sau reverse proxy".
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      # The game data hash this image must carry: the client build's
+      # dist/game-data.sha256. Empty: no check. Set, and the image's data
+      # differs, the server refuses to start (docs/deployment/README.md,
+      # "Phát hành"), e.g.
+      #   GAME_DATA_EXPECTED_SHA256=$(cat apps/web-game/dist/game-data.sha256) docker compose --profile full up -d
+      GAME_DATA_EXPECTED_SHA256: ${GAME_DATA_EXPECTED_SHA256:-}
     ports:
       - "127.0.0.1:${SERVER_PORT:-8080}:8080"
 

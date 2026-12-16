@@ -141,6 +141,14 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		return fmt.Errorf("game data (GAME_DATA_DIR=%s): fixture data (%s): refused; development sets GAME_DATA_ALLOW_FIXTURE=1",
 			cfg.GameDataDir, strings.Join(data.Fixtures, ","))
 	}
+	// A pinned hash is checked before the database is opened too: a server
+	// on other data than the released client refuses every join, so it
+	// must not start at all.
+	if cfg.GameDataExpectedSHA256 != "" && data.Hash != cfg.GameDataExpectedSHA256 {
+		return fmt.Errorf("game data (GAME_DATA_DIR=%s): hash %s differs from GAME_DATA_EXPECTED_SHA256=%s: "+
+			"the server and the client build must ship the same game data (docs/deployment/README.md, section \"Phát hành\")",
+			cfg.GameDataDir, data.Hash, cfg.GameDataExpectedSHA256)
+	}
 	origins, err := wsapi.ParseOrigins(cfg.WSAllowedOrigins)
 	if err != nil {
 		return fmt.Errorf("WS_ALLOWED_ORIGINS: %w", err)
@@ -155,7 +163,8 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 		logger.Info("trusted proxies: none; X-Forwarded-For is ignored and every per-address limit counts the TCP peer " +
 			"(behind a reverse proxy set TRUSTED_PROXIES)")
 	}
-	logger.Info("game data loaded", "dir", cfg.GameDataDir, "zones", len(data.Zones), "sha256", data.Hash, "fixtures", data.Fixtures)
+	logger.Info("game data loaded", "dir", cfg.GameDataDir, "zones", len(data.Zones), "sha256", data.Hash, "fixtures", data.Fixtures,
+		"sha256_pinned", cfg.GameDataExpectedSHA256 != "")
 	if len(data.Fixtures) > 0 {
 		logger.Warn("GAME_DATA_ALLOW_FIXTURE is set: running on FIXTURE game data. Development only; "+
 			"clients must be built with the same data (UFJ_GAME_DATA_DIR) or every join is refused",

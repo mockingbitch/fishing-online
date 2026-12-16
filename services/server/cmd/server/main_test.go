@@ -452,6 +452,55 @@ func TestRunLogsTheGameDataHash(t *testing.T) {
 	}
 }
 
+// TestRunChecksTheExpectedGameDataHash: a pinned hash that differs from the
+// loaded data stops the process before the database is opened, naming both
+// hashes and the deploy doc; the right hash lets it go on (here to a
+// database that refuses), and a malformed one is a configuration error.
+func TestRunChecksTheExpectedGameDataHash(t *testing.T) {
+	data, err := gamedata.Load("../../../../packages/game-data/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := strings.Repeat("0", 64)
+	fake := storetest.Start(t, storetest.RefuseLogin, "3D000", "refused by the fake")
+	dbURL := "postgres://ufj:ufj@" + fake.Addr + "/ufj?connect_timeout=2&sslmode=disable"
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	logs := &safeBuffer{}
+	err = run(ctx, testEnv(t, map[string]string{"GAME_DATA_EXPECTED_SHA256": wrong, "DATABASE_URL": dbURL}), logs)
+	if err == nil {
+		t.Fatal("wrong hash: run returned nil")
+	}
+	for _, want := range []string{"hash " + data.Hash, "GAME_DATA_EXPECTED_SHA256=" + wrong, "docs/deployment/README.md"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("wrong hash: error %q does not contain %q", err, want)
+		}
+	}
+	if n := fake.Accepted(); n != 0 {
+		t.Fatalf("wrong hash: the database was connected to %d times before the refusal", n)
+	}
+	if strings.Contains(logs.String(), "server listening") {
+		t.Fatal("wrong hash: the server opened its port")
+	}
+
+	logs = &safeBuffer{}
+	err = run(ctx, testEnv(t, map[string]string{"GAME_DATA_EXPECTED_SHA256": data.Hash, "DATABASE_URL": dbURL}), logs)
+	if err == nil || !strings.Contains(err.Error(), "migrate database") {
+		t.Fatalf("right hash: run returned %v, want to get as far as the database", err)
+	}
+	if fake.Accepted() == 0 {
+		t.Fatal("right hash: the database was never connected to")
+	}
+	if out := logs.String(); !strings.Contains(out, "sha256="+data.Hash) || !strings.Contains(out, "sha256_pinned=true") {
+		t.Errorf("right hash: the load line does not say the hash was pinned:\n%s", out)
+	}
+
+	err = run(ctx, testEnv(t, map[string]string{"GAME_DATA_EXPECTED_SHA256": strings.ToUpper(data.Hash)}), io.Discard)
+	if err == nil || !strings.HasPrefix(err.Error(), "config: GAME_DATA_EXPECTED_SHA256") {
+		t.Fatalf("uppercase hash: %v, want a config error", err)
+	}
+}
+
 // TestRunLogsTrustedProxies: the configured proxies are in the log before
 // anything is opened, and a bad list stops the process.
 func TestRunLogsTrustedProxies(t *testing.T) {
