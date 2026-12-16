@@ -248,7 +248,7 @@ ZZ_BALANCE=1 go test -count=1 ../session -run TestFloatGoldenRoom   # FAIL, như
 | C2 | Tỉ lệ loài so với một mình cùng ghế | Lệch ≤ 10 điểm; loài đông nhất vẫn đông nhất | lệch tối đa 7 điểm (chép đêm 12 m 8 người) | đủ |
 | C2s | Cá lóc, fixture, chạng vạng, sậy 7 m, 4 người cách 3 m | Cá lóc 15–35 %; trung vị ≤ 1,5 | 24 % (một mình 23 %); 1,17 | đủ |
 | C3 | Hai người cách ≥ 14 m: trung bình tỉ số theo seed | 0,95–1,10 | 0,983–1,019 (±0,02) | đủ |
-| C4 | Người phụ ném lại mỗi 7–40 s cạnh người câu: trung bình | ≥ 0,85 | 0,897 nhỏ nhất; **0,857 sau bản sửa P4 2026-12-14** (48 seed, ±0,027) | mỏng; người dùng chấp nhận lợi thế khoảng 11–13 % (2026-12-12), rồi khoảng 14 % sau bản sửa P4 (2026-12-14) |
+| C4 | Người phụ ném lại mỗi 7–40 s cạnh người câu: trung bình | ≥ 0,85 | 0,897 nhỏ nhất; **0,857 sau bản sửa P4 2026-12-14** (48 seed; 0,857 là cột pooled "mean x" của `TestCrowdMeasure`, là số cổng `-fish.crowd.gate` kiểm; trung bình theo seed 0,863 ± 0,027) | mỏng; người dùng chấp nhận lợi thế khoảng 11–13 % (2026-12-12), rồi khoảng 14 % sau bản sửa P4 (2026-12-14) |
 | C5 | Người câu ném lại mỗi 15/30/60 s giữa đám đông | Không nhanh hơn để mồi yên | 105–897 % | đủ |
 | T34 | Hai phao 3 m ở thềm, TestMeasurements | ≥ 1,1 mọi buổi | 1,177 / 1,201 / 1,188 | khoảng 7–9 % |
 | CPU | Fish AI một phòng, kênh 24 mồi / 12 cặp rải xa | p99 mỗi bước ≤ 2 ms | 0,35–0,90 ms (max 2,2 ms) | đủ |

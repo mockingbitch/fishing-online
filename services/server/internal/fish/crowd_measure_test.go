@@ -29,6 +29,10 @@ import (
 //	    -fish.crowd=c1,c1r,c1k,bay,c3,c4,c5,cpu [-fish.crowd.periods=day,dusk,night] [-fish.crowd.seeds=N] [-fish.crowd.seed=K]
 //	cd services/server && go test -count=1 -timeout 60m ./internal/fish -run TestCrowdMeasure -v -fish.crowd=snake -data.fixture=snakehead-lake
 //
+// With -fish.crowd.gate the test also fails when a P8 row misses its target
+// in crowdTargets (the "old" rows are never checked). Without it the test
+// only prints, as before.
+//
 // Scenarios:
 //
 //	c1    lake, 130 deg, floats 6 and 12 m from the shore, 2.9 m apart,
@@ -56,9 +60,113 @@ var (
 	crowdHours     = flag.Float64("fish.crowd.hours", 2, "TestCrowdMeasure: simulated hours per run")
 	crowdPeriods   = flag.String("fish.crowd.periods", "day", "TestCrowdMeasure: periods of the day for c1, c1r, c1k, bay, c3 (settled middle of each)")
 	crowdSeedBase  = flag.Uint64("fish.crowd.seed", 0, "TestCrowdMeasure: seed offset")
+	crowdGate      = flag.Bool("fish.crowd.gate", false, "TestCrowdMeasure: fail when a P8 row misses its target in crowdTargets (off: only print)")
 )
 
 const crowdWarmS = 600.0
+
+// crowdTarget bounds one statistic of the P8 rows, both ends inclusive.
+type crowdTarget struct {
+	stat     string
+	min, max float64
+}
+
+// crowdTargets are the targets of docs/content/fish-ai/crowding.md, section
+// "Mục tiêu sau khi cài" (the settled rule: tau 20 s, bait counted once
+// settled). Every number is assumed: set from measurements of these bots on
+// the real code (48 seeds x 2 h, day / dusk / night) to catch regressions,
+// not from a playtest, which may change them. Keep them in step with that
+// table. Only the P8 rows are checked, and only with -fish.crowd.gate.
+//
+// Not checked: c1r rows with X = 0 (the same crowd as C1 on other seeds; the
+// C1r target is about casting again), the waits > 180 s of c1r and c1k (no
+// target, see the backlog), T34 (TestMeasurements, not this test).
+var crowdTargets = map[string]crowdTarget{
+	"C1":      {"median wait / alone", math.Inf(-1), 1.9},
+	"C1t":     {"inner seats, % of waits > 180 s", math.Inf(-1), 15},
+	"C1r":     {"median wait / alone (X > 0)", math.Inf(-1), 2.6},
+	"C1k":     {"median wait / alone", math.Inf(-1), 2.2},
+	"Bay":     {"median wait / alone", math.Inf(-1), 1.7},
+	"C2":      {"C1 rows: largest |share with company - share alone| of a species, points", math.Inf(-1), 10},
+	"C2 top":  {"C1 rows: share of the species most common alone minus the largest other share, points (>= 0: still the most common)", 0, math.Inf(1)},
+	"C2s":     {"snakehead share of bites, %", 15, 35},
+	"C2s med": {"median wait / alone", math.Inf(-1), 1.5},
+	"C3":      {"apart >= 14 m: mean over seeds of (mean wait / alone)", 0.95, 1.10},
+	"C4":      {"the angler's pooled mean wait / alone (the \"mean x\" column)", 0.85, math.Inf(1)},
+	"C5":      {"rc > 0: mean wait, % of leaving the float", 100, math.Inf(1)},
+	"CPU p99": {"AI step p99, us (depends on the machine and its load)", math.Inf(-1), 2000},
+}
+
+// crowdGateChecks and crowdGateFails count the checks of one TestCrowdMeasure.
+var crowdGateChecks, crowdGateFails int
+
+// crowdCheck fails the test when v misses target code; where names the row.
+// A NaN (no bites) misses every target.
+func crowdCheck(t *testing.T, code, where string, v float64) {
+	t.Helper()
+	if !*crowdGate {
+		return
+	}
+	tg, ok := crowdTargets[code]
+	if !ok {
+		t.Fatalf("crowd gate: no target %q", code)
+	}
+	crowdGateChecks++
+	if v >= tg.min && v <= tg.max {
+		return
+	}
+	crowdGateFails++
+	var want string
+	switch {
+	case math.IsInf(tg.min, -1):
+		want = fmt.Sprintf("<= %g", tg.max)
+	case math.IsInf(tg.max, 1):
+		want = fmt.Sprintf(">= %g", tg.min)
+	default:
+		want = fmt.Sprintf("%g to %g", tg.min, tg.max)
+	}
+	t.Errorf("crowd gate %s, %s: %s = %.3f, target %s (crowding.md, Mục tiêu sau khi cài; assumed)", code, where, tg.stat, v, want)
+}
+
+// medianRatio is the median wait with company over the median alone.
+func medianRatio(c, solo *waitStats) float64 {
+	return quantileOf(c.all, 0.5) / quantileOf(solo.all, 0.5)
+}
+
+// mixShares returns each species' share of the bites in points.
+func mixShares(cfg *Config, mix [maxSpecies]int) []float64 {
+	tot := 0
+	for _, c := range mix {
+		tot += c
+	}
+	out := make([]float64, len(cfg.species))
+	for sp := range out {
+		out[sp] = 100 * float64(mix[sp]) / float64(max(tot, 1))
+	}
+	return out
+}
+
+// checkMix checks C2 on one C1 row: no species' share moves more than the
+// target, and the species most common alone stays the most common.
+func checkMix(t *testing.T, cfg *Config, where string, c, solo *waitStats) {
+	t.Helper()
+	with, alone := mixShares(cfg, c.mix), mixShares(cfg, solo.mix)
+	worst, top := 0.0, 0
+	for sp := range with {
+		worst = math.Max(worst, math.Abs(with[sp]-alone[sp]))
+		if alone[sp] > alone[top] {
+			top = sp
+		}
+	}
+	other := math.Inf(-1)
+	for sp := range with {
+		if sp != top {
+			other = math.Max(other, with[sp])
+		}
+	}
+	crowdCheck(t, "C2", where, worst)
+	crowdCheck(t, "C2 top", where+" ("+cfg.species[top].ID+")", with[top]-other)
+}
 
 // crowdRules are the two rules every case runs with.
 var crowdRules = []struct {
@@ -373,6 +481,12 @@ func TestCrowdMeasure(t *testing.T) {
 		t.Skip("statistical measurement: run without -race")
 	}
 	t.Logf("hours %.1f per run, seed offset %d, warm-up %.0f s; ratios are against the same seats alone", *crowdHours, *crowdSeedBase, crowdWarmS)
+	crowdGateChecks, crowdGateFails = 0, 0
+	if *crowdGate {
+		defer func() {
+			t.Logf("crowd gate: %d checks of P8 rows, %d missed their target (crowdTargets, assumed)", crowdGateChecks, crowdGateFails)
+		}()
+	}
 	for _, sc := range strings.Split(*crowdScenarios, ",") {
 		sc = strings.TrimSpace(sc)
 		start := time.Now()
@@ -422,6 +536,10 @@ func crowdC1(t *testing.T, period string) {
 			solo := soloStats(cfg, seats, seeds, 100+d*10+float64(n))
 			crowd := crowdStats(cfg, seats, seeds, 100+d*10+float64(n))
 			logCompare(t, cfg, fmt.Sprintf("C1 %s d=%2.0f n=%d", period, d, n), crowd, solo)
+			where := fmt.Sprintf("C1 period=%s d=%g m n=%d", period, d, n)
+			crowdCheck(t, "C1", where, medianRatio(crowd["P8"], solo))
+			crowdCheck(t, "C1t", where, overS(crowd["P8"].inner, 180))
+			checkMix(t, cfg, where, crowd["P8"], solo)
 		}
 	}
 }
@@ -437,6 +555,9 @@ func crowdC1Recast(t *testing.T, period string) {
 				solo := soloStats(cfg, seats, seeds, 200+d*10+float64(n)+x*100)
 				crowd := crowdStats(cfg, seats, seeds, 200+d*10+float64(n)+x*100)
 				logCompare(t, cfg, fmt.Sprintf("C1r %s d=%2.0f n=%d X=%2.0f", period, d, n, x), crowd, solo)
+				if x > 0 {
+					crowdCheck(t, "C1r", fmt.Sprintf("C1r period=%s d=%g m n=%d X=%g s", period, d, n, x), medianRatio(crowd["P8"], solo))
+				}
 			}
 		}
 	}
@@ -473,6 +594,7 @@ func crowdChannel(t *testing.T, period string) {
 		solo := soloStats(cfg, seats, seeds, 300+d)
 		crowd := crowdStats(cfg, seats, seeds, 300+d)
 		logCompare(t, cfg, fmt.Sprintf("C1k %s d=%2.0f n=24", period, d), crowd, solo)
+		crowdCheck(t, "C1k", fmt.Sprintf("C1k period=%s d=%g m n=24", period, d), medianRatio(crowd["P8"], solo))
 	}
 }
 
@@ -494,6 +616,7 @@ func crowdBay(t *testing.T, period string) {
 		solo := soloStats(cfg, seats, seeds, 400+float64(n))
 		crowd := crowdStats(cfg, seats, seeds, 400+float64(n))
 		logCompare(t, cfg, fmt.Sprintf("Bay %s n=%d", period, n), crowd, solo)
+		crowdCheck(t, "Bay", fmt.Sprintf("Bay period=%s cast 15 m n=%d", period, n), medianRatio(crowd["P8"], solo))
 	}
 }
 
@@ -510,6 +633,9 @@ func crowdSnake(t *testing.T) {
 		solo := soloStats(cfg, seats, seeds, 500+float64(n))
 		crowd := crowdStats(cfg, seats, seeds, 500+float64(n))
 		logCompare(t, cfg, fmt.Sprintf("Snake dusk n=%d", n), crowd, solo)
+		where := fmt.Sprintf("C2s period=dusk d=7 m n=%d", n)
+		crowdCheck(t, "C2s", where, mixShares(cfg, crowd["P8"].mix)[snake])
+		crowdCheck(t, "C2s med", where, medianRatio(crowd["P8"], solo))
 	}
 }
 
@@ -527,6 +653,9 @@ func crowdC3(t *testing.T, period string) {
 				m, half := seedRatio(c.seed, solo.seed)
 				t.Logf("C3 %s d=%2.0f apart %2.0f m %-3s bites %6d | mean ratio %.3f +-%.3f | pooled mean x%.3f | median x%.3f",
 					period, d, space, rule.name, len(c.all), m, half, mean(c.all)/mean(solo.all), quantileOf(c.all, 0.5)/quantileOf(solo.all, 0.5))
+				if rule.name == "P8" && space >= 14 {
+					crowdCheck(t, "C3", fmt.Sprintf("C3 period=%s d=%g m n=2 apart %g m", period, d, space), m)
+				}
 			}
 		}
 	}
@@ -556,6 +685,7 @@ func crowdHelper(t *testing.T) {
 				}
 				jobs(fns)
 				line := fmt.Sprintf("C4 d=%2.0f every %2.0f s helper at %2.0f m:", d, every, h)
+				var gate float64
 				for _, rule := range crowdRules {
 					var all, seedMeans []float64
 					for _, o := range runsOf[rule.name] {
@@ -564,8 +694,12 @@ func crowdHelper(t *testing.T) {
 					}
 					m, half := seedRatio(seedMeans, alone.seed)
 					line += fmt.Sprintf(" %s mean x%.3f (seeds %.3f +-%.3f), median x%.3f, bites %d;", rule.name, mean(all)/mean(alone.all), m, half, quantileOf(all, 0.5)/quantileOf(alone.all, 0.5), len(all))
+					if rule.name == "P8" {
+						gate = mean(all) / mean(alone.all)
+					}
 				}
 				t.Log(line)
+				crowdCheck(t, "C4", fmt.Sprintf("C4 period=day d=%g m n=2 helper at %g m casts every %g s", d, h, every), gate)
 			}
 		}
 	}
@@ -605,6 +739,9 @@ func crowdRecastInCrowd(t *testing.T) {
 						base[rule.name] = mean(all)
 					}
 					line += fmt.Sprintf(" %s mean %.1f s (%.0f %% of leaving it, n=%d);", rule.name, mean(all), 100*mean(all)/base[rule.name], len(all))
+					if rule.name == "P8" && rc > 0 {
+						crowdCheck(t, "C5", fmt.Sprintf("C5 period=day d=%g m n=%d rc=%g s", d, n, rc), 100*mean(all)/base[rule.name])
+					}
 				}
 				t.Log(line)
 			}
@@ -643,6 +780,9 @@ func crowdCPU(t *testing.T) {
 			t.Logf("CPU %-46s %-3s step mean %6.1f us p99 %6.1f max %7.1f | P8 disc tests per AI step mean %7.0f max %7.0f | measurements %d/h | born %d removed %d",
 				c.name, rule.name, mean(o.stepUs), quantileOf(o.stepUs, 0.99), o.stepUs[len(o.stepUs)-1],
 				mean(o.discTests), maxTests, o.counters.SharedRecomputes, o.counters.SharedBorn, o.counters.SharedRemoved)
+			if rule.name == "P8" {
+				crowdCheck(t, "CPU p99", "CPU period=day "+c.name, quantileOf(o.stepUs, 0.99))
+			}
 		}
 	}
 }

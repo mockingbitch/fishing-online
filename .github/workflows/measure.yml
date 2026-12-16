@@ -1,0 +1,50 @@
+# Balance measurements that are too slow for every push (docs/content/backlog.md
+# row "Bộ đo hồi quy cân bằng chạy định kỳ"): `make measure` (D3, D4/D5,
+# R13b full grid, snakehead gates, about 15 minutes) and the crowding gates
+# C1/C1t/C1r/C2/C4 (docs/content/fish-ai/crowding.md, a few minutes); with
+# -fish.crowd.gate a P8 row that misses its target in crowdTargets
+# (crowd_measure_test.go, assumed) fails the step.
+#
+# Weekly and by hand. Also run it by hand after any change that alters the
+# order of Fish AI random draws (an optimisation that regenerates the golden
+# traces): the golden test then no longer catches a balance regression.
+#
+# Not here: the bait measurements TB1-TB5 (up to 4 hours) and contrast-shots
+# (needs a browser and about 1.5 hours on SwiftShader).
+name: measure
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/server/go.mod
+          cache-dependency-path: services/server/go.sum
+
+      # Fixtures (-data.fixture=...) are built by packages/game-data scripts.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: make measure
+        run: make measure
+
+      - name: Crowding gates
+        working-directory: services/server
+        run: go test -count=1 -timeout 60m ./internal/fish -run TestCrowdMeasure -v -fish.crowd=c1,c1r,c4 -fish.crowd.periods=day,dusk,night -fish.crowd.seeds=48 -fish.crowd.gate
