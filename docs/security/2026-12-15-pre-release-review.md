@@ -3,7 +3,7 @@
 - **Ngày:** 2026-12-15. Agent `adversarial-reviewer`, chỉ đọc. Phần join và hash game-data đang sửa lúc đó được xét theo bản đã commit (HEAD 9770975).
 - **Phạm vi:** đăng nhập, phiên, HTTP, WebSocket, database, container, phía client (XSS, lưu trữ).
 - **Kết luận:** 1 BLOCKER, 2 MAJOR, 4 MINOR, 6 NIT. Không thấy lỗi ở băm mật khẩu, chữ ký cookie, SQL, CSRF, XSS.
-- **Trạng thái:** đang sửa. Phần server của S1, S2, S4, S5, S7, N1 đã có bản sửa (mục "Trạng thái sửa"), qua hai vòng review đối kháng (2026-12-16) và đã sửa các phát hiện của hai vòng đó (bản sửa của vòng thứ hai chưa qua review đối kháng, mới kiểm bằng test và một lần chạy server thật, xem cuối mục "Trạng thái sửa"); S6, N3 đã sửa ở phía proxy và client; N5 chưa xong; S3 chờ quyết định sản phẩm.
+- **Trạng thái:** đang sửa. Phần server của S1, S2, S4, S5, S7, N1 đã có bản sửa (mục "Trạng thái sửa"), qua hai vòng review đối kháng (2026-12-16) và đã sửa các phát hiện của hai vòng đó (bản sửa của vòng thứ hai chưa qua review đối kháng, mới kiểm bằng test và một lần chạy server thật, xem cuối mục "Trạng thái sửa"); S6, N3 đã sửa ở phía proxy và client; N5 đã sửa; S3 chờ quyết định sản phẩm.
 
 ## Phát hiện
 
@@ -38,7 +38,7 @@ Bản sửa phía server ngày 2026-12-15, sửa tiếp sau vòng review 2026-12
 | N1 | Đã sửa | `/api/v1/version` bỏ `goVersion`, thêm `commit`; client không còn đòi `goVersion` |
 | S6 | Đã sửa (chưa chạy trên máy có TLS) | Cấu hình nginx `infrastructure/deployment/nginx/` đặt CSP không có `'unsafe-inline'`/`'unsafe-eval'`, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`, `Permissions-Policy`, COOP, HSTS chỉ trên TLS. CSP đã kiểm với bản build production qua nginx trên Chrome, Firefox, WebKit headless (`docs/deployment/README.md`, mục "Kiểm tra CSP") |
 | N3 | Đã sửa | Client bọc tên trong thông báo cá lên bờ bằng U+2068 … U+2069 (`remoteActivity.ts`, `isolateName`) |
-| N5 | Chưa xong | Máy này không có sẵn hai base image và không được kéo về, nên chưa lấy được digest; `Dockerfile` có dòng TODO. `VERSION`, `COMMIT` là build arg, `phase` là "7" |
+| N5 | Đã sửa (2026-12-16) | Hai base image trong `services/server/Dockerfile` ghim theo digest (`golang:1.27-alpine@sha256:116c17d8…`, `distroless/static-debian12:nonroot@sha256:afa5c872…`); image build lại và chạy sau nginx, xem `docs/ARCHITECTURE.md`. `VERSION`, `COMMIT` là build arg, `phase` là "7" |
 
 ### Vòng review đối kháng 2026-12-16
 
