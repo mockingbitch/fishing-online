@@ -115,4 +115,9 @@ export const worldConfig = {
    * materials until then. `assumed`.
    */
   heavyEffectsAfterS: 2.5,
+  /**
+   * The post-processing pipeline is attached once its shaders have compiled (lakeScene
+   * applyPostProcessing), or after this many seconds of frames at most. `assumed`.
+   */
+  pipelineWarmupMaxS: 20,
 } as const;

@@ -97,6 +97,8 @@ export class LakeScene {
   private cameras: Camera[] = [];
   private shadows: ShadowGenerator | null = null;
   private pipeline: DefaultRenderingPipeline | null = null;
+  /** The pipeline compiling its shaders without cameras, before the real one is attached (applyPostProcessing). */
+  private pipelineWarmup: { pipeline: DefaultRenderingPipeline; attach: () => DefaultRenderingPipeline; waitedS: number } | null = null;
   /** Counts pipeline loads; one that is no longer the newest is dropped. */
   private pipelineRequest = 0;
   private ripples: RawTexture | null = null;
@@ -325,6 +327,7 @@ export class LakeScene {
         this.applyPostProcessing();
       }
     }
+    this.attachWarmPipeline(frameSeconds);
     const look = this.sky.look;
     const ripples = this.ripples;
     if (ripples) {
@@ -387,11 +390,7 @@ export class LakeScene {
     }
     if (settings.pipeline !== undefined) {
       if (settings.pipeline) this.applyPostProcessing();
-      else {
-        this.pipelineRequest++;
-        this.pipeline?.dispose();
-        this.pipeline = null;
-      }
+      else this.dropPipeline();
     }
   }
 
@@ -407,9 +406,7 @@ export class LakeScene {
     this.propsRequest++;
     this.props?.dispose();
     this.props = null;
-    this.pipelineRequest++;
-    this.pipeline?.dispose();
-    this.pipeline = null;
+    this.dropPipeline();
     this.shadows?.dispose();
     this.shadows = null;
     this.ripples?.dispose();
@@ -552,10 +549,37 @@ export class LakeScene {
     this.shadows = shadows;
   }
 
-  private applyPostProcessing(): void {
-    const request = ++this.pipelineRequest;
+  private dropPipeline(): void {
+    this.pipelineRequest++;
     this.pipeline?.dispose();
     this.pipeline = null;
+    if (this.pipelineWarmup) releaseWarmPipeline(this.pipelineWarmup.pipeline);
+    this.pipelineWarmup = null;
+  }
+
+  /** Attaches the pipeline once the warm-up has compiled its shaders (or waited long enough). */
+  private attachWarmPipeline(frameSeconds: number): void {
+    const warmup = this.pipelineWarmup;
+    if (!warmup) return;
+    warmup.waitedS += Number.isFinite(frameSeconds) && frameSeconds > 0 ? frameSeconds : 0;
+    const warm = warmup.pipeline;
+    // `bloom` is private in the typings; its post-processes are created in the constructor.
+    const bloom = (warm as unknown as { bloom?: { _isReady(): boolean } }).bloom;
+    const ready = (bloom?._isReady() ?? true) && (warm.imageProcessing?.isReady() ?? true) && (warm.fxaa?.isReady() ?? true);
+    if (!ready && warmup.waitedS < worldConfig.pipelineWarmupMaxS) return;
+    this.pipelineWarmup = null;
+    const pipeline = warmup.attach();
+    this.pipeline = pipeline;
+    // Released after the real pipeline exists, so the shaders they share stay compiled. Releasing
+    // an image-processing post-process hands tone mapping back to the materials; the attached
+    // pipeline does it, so it is given back to the post-process at once (no frame in between).
+    releaseWarmPipeline(warm);
+    if (pipeline.imageProcessing) this.scene.imageProcessingConfiguration.applyByPostProcess = true;
+  }
+
+  private applyPostProcessing(): void {
+    this.dropPipeline();
+    const request = this.pipelineRequest;
     if (this.cameras.length === 0 || !QUALITY_PRESETS[this.level].postProcessing || this.heavyDeferred) return;
     // Bloom and FXAA (High only) are loaded when first needed, so they stay out of the start-up chunk.
     // Tone mapping does not wait for them: materials apply it until the pipeline takes over.
@@ -565,14 +589,23 @@ export class LakeScene {
     ]).then(
       ([{ DefaultRenderingPipeline }]) => {
         if (this.disposed || request !== this.pipelineRequest) return;
-        const pipeline = new DefaultRenderingPipeline('look', true, this.scene, this.cameras);
-        pipeline.fxaaEnabled = true;
-        pipeline.bloomEnabled = true;
-        pipeline.bloomThreshold = 0.82;
-        pipeline.bloomWeight = 0.22;
-        pipeline.bloomKernel = 48;
-        pipeline.bloomScale = 0.5;
-        this.pipeline = pipeline;
+        const make = (name: string, cameras: Camera[]) => {
+          const pipeline = new DefaultRenderingPipeline(name, true, this.scene, cameras, false);
+          pipeline.fxaaEnabled = true;
+          pipeline.bloomEnabled = true;
+          pipeline.bloomThreshold = 0.82;
+          pipeline.bloomWeight = 0.22;
+          pipeline.bloomKernel = 48;
+          pipeline.bloomScale = 0.5;
+          pipeline.prepare();
+          return pipeline;
+        };
+        // A post-process whose shader has not compiled draws nothing (PostProcess.apply), so a
+        // pipeline attached at once left the canvas without a new picture until all of its shaders
+        // were ready: about 5 s on SwiftShader. The same pipeline is first made without cameras,
+        // which compiles those shaders while the scene still draws straight to the canvas; the real
+        // one is attached once they are ready (update) and finds them compiled.
+        this.pipelineWarmup = { pipeline: make('look-warmup', []), attach: () => make('look', this.cameras), waitedS: 0 };
       },
       (error: unknown) => {
         if (!this.disposed && request === this.pipelineRequest) this.reportProblem('post-processing', error);
@@ -635,4 +668,21 @@ export class LakeScene {
       },
     );
   }
+}
+
+/**
+ * Disposes a pipeline made without cameras. DefaultRenderingPipeline.dispose() releases its
+ * post-processes per attached camera only, so with none they (and their shaders) would stay.
+ */
+function releaseWarmPipeline(pipeline: DefaultRenderingPipeline): void {
+  // `bloom` is private in the typings; disposeEffects takes the camera to detach from, none here.
+  const bloom = (pipeline as unknown as { bloom?: { disposeEffects(camera?: Camera): void } | null }).bloom;
+  bloom?.disposeEffects();
+  (pipeline.depthOfField as unknown as { disposeEffects(camera?: Camera): void } | null)?.disposeEffects();
+  pipeline.imageProcessing?.dispose();
+  pipeline.fxaa?.dispose();
+  pipeline.sharpen?.dispose();
+  pipeline.grain?.dispose();
+  pipeline.chromaticAberration?.dispose();
+  pipeline.dispose();
 }
