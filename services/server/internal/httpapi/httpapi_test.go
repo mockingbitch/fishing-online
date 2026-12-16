@@ -32,7 +32,7 @@ var testInfo = BuildInfo{Version: "0.0.0", Phase: "0", Commit: "abc123", GameDat
 func newTestHandler(db Pinger) (http.Handler, *bytes.Buffer) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	return NewHandler(logger, db, testInfo, nil, nil), &logs
+	return NewHandler(logger, db, testInfo, nil, nil, nil), &logs
 }
 
 func do(t *testing.T, h http.Handler, method, target string) *httptest.ResponseRecorder {
@@ -149,11 +149,11 @@ func TestReadyzSharesOnePing(t *testing.T) {
 func TestReadinessCacheExpires(t *testing.T) {
 	db := &fakePinger{err: errors.New("down")}
 	var logs bytes.Buffer
-	r := newReadiness(db, slog.New(slog.NewTextHandler(&logs, nil)))
+	r := NewReadiness(db, slog.New(slog.NewTextHandler(&logs, nil)))
 	now := time.Unix(1000, 0)
 	r.now = func() time.Time { return now }
 	for range 3 {
-		if err := r.check(context.Background()); err == nil {
+		if err := r.Ping(context.Background()); err == nil {
 			t.Fatal("want the ping error")
 		}
 	}
@@ -162,7 +162,7 @@ func TestReadinessCacheExpires(t *testing.T) {
 	}
 	now = now.Add(readyCacheTTL)
 	db.err = nil
-	if err := r.check(context.Background()); err != nil || db.calls != 2 {
+	if err := r.Ping(context.Background()); err != nil || db.calls != 2 {
 		t.Fatalf("after the TTL: %v, calls %d", err, db.calls)
 	}
 }
@@ -217,7 +217,7 @@ func TestVersion(t *testing.T) {
 	// Fixture data names its fixtures.
 	info := testInfo
 	info.GameDataFixtures = []string{"short-day"}
-	h = NewHandler(slog.New(slog.DiscardHandler), &fakePinger{}, info, nil, nil)
+	h = NewHandler(slog.New(slog.DiscardHandler), &fakePinger{}, info, nil, nil, nil)
 	rec = do(t, h, http.MethodGet, "/api/v1/version")
 	if !strings.Contains(rec.Body.String(), `"gameDataFixtures":["short-day"]`) {
 		t.Errorf("body %s does not list the fixture", rec.Body.String())
@@ -262,10 +262,10 @@ func TestHeadIsAllowed(t *testing.T) {
 
 func TestRequestsAreLogged(t *testing.T) {
 	h, logs := newTestHandler(&fakePinger{})
-	do(t, h, http.MethodGet, "/healthz")
+	do(t, h, http.MethodGet, "/api/v1/version")
 
 	out := logs.String()
-	for _, want := range []string{"http request", "method=GET", "path=/healthz", "status=200"} {
+	for _, want := range []string{"http request", "method=GET", "path=/api/v1/version", "status=200"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log line misses %q: %s", want, out)
 		}
@@ -275,7 +275,7 @@ func TestRequestsAreLogged(t *testing.T) {
 func TestPanicBecomesJSON500(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
-	h := logRequests(logger, nil, recoverPanics(logger, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	h := logRequests(logger, nil, nil, recoverPanics(logger, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		panic("boom")
 	})))
 

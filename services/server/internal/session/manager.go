@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/ufj/server/internal/fish"
@@ -38,6 +39,10 @@ type Manager struct {
 	// dataHash is the hash of the game data (gamedata.Data.Hash). A join
 	// must declare exactly this value; catch records carry it.
 	dataHash string
+	// metrics holds the series of every zone, created here so a scrape
+	// shows each zone (players 0) before anyone joins it. Empty when
+	// cfg.Metrics is nil. Never changes after NewManager.
+	metrics map[string]*roomMetrics
 
 	// mu guards the sessions map and the seat book (seats.go): seats,
 	// gates, nextSeatToken. Session state is never behind a lock; it belongs
@@ -101,7 +106,19 @@ func NewManager(ctx context.Context, data *gamedata.Data, cfg Config, logger *sl
 		}
 		pondCfgs[id] = pc
 	}
+	roomMetrics := map[string]*roomMetrics{}
+	if cfg.Metrics != nil {
+		ids := make([]string, 0, len(data.Zones))
+		for id := range data.Zones {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids) // registration order is exposition order
+		for _, id := range ids {
+			roomMetrics[id] = newRoomMetrics(cfg.Metrics, id, data.Zones[id].MaxPlayers)
+		}
+	}
 	return &Manager{
+		metrics:  roomMetrics,
 		dataHash: data.Hash,
 		seat:     seat,
 		gear:     data.Gear,
@@ -169,7 +186,7 @@ func (m *Manager) Join(ctx context.Context, req JoinRequest, peer *Peer) (*Membe
 		if !gamedata.ValidHash(client) {
 			client = fmt.Sprintf("invalid (%d bytes)", len(req.GameDataSHA256))
 		}
-		m.logger.Info("join rejected: game data mismatch", "user_id", req.UserID,
+		m.logger.InfoContext(ctx, "join rejected: game data mismatch", "user_id", req.UserID,
 			"server_sha256", m.dataHash, "client_sha256", client)
 		return nil, ufjv1.JoinRejected_REASON_GAME_DATA_MISMATCH, nil
 	}
@@ -231,6 +248,7 @@ func (m *Manager) sessionFor(zoneID string) (*Session, bool, error) {
 		return nil, false, ErrClosed
 	}
 	s := newSession(zone, m.fishing[zoneID], m.ponds[zoneID], m.world, m.rules, m.cfg, m.logger)
+	s.metrics = m.metrics[zoneID] // nil when metrics are off
 	s.room.seat = m.seat
 	s.room.gear = m.gear
 	s.room.dataHash = m.dataHash

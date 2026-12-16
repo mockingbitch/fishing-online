@@ -206,3 +206,26 @@ func TestUntrustedWarningsAreBounded(t *testing.T) {
 		t.Fatalf("next warning does not report the 41 held back:\n%s", out)
 	}
 }
+
+func TestPeerTrusted(t *testing.T) {
+	r, err := Parse("10.0.0.0/8,2001:db8::/32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for addr, want := range map[string]bool{
+		"10.1.2.3:443":         true,
+		"[2001:db8::1]:80":     true,
+		"[::ffff:10.0.0.1]:80": true,
+		"192.0.2.1:1234":       false,
+		"garbage":              false,
+		"":                     false,
+	} {
+		if got := r.PeerTrusted(addr); got != want {
+			t.Errorf("PeerTrusted(%q) = %v, want %v", addr, got, want)
+		}
+	}
+	var none *Resolver
+	if none.PeerTrusted("10.1.2.3:443") {
+		t.Error("nil resolver trusts a peer")
+	}
+}

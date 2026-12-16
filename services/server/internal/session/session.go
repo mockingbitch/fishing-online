@@ -83,6 +83,10 @@ type Session struct {
 
 	cmds chan command
 	done chan struct{} // closed when run returns
+
+	// metrics are the zone's Prometheus series; nil when metrics are off.
+	// Set before run starts.
+	metrics *roomMetrics
 }
 
 func newSession(zone *gamedata.Zone, fishCfg *fishing.Config, pondCfg *fish.Config, ws worldSetup, rules *progress.Rules, cfg Config, logger *slog.Logger) *Session {
@@ -121,6 +125,7 @@ func (s *Session) run(ctx context.Context) {
 	defer stop()
 
 	stats := newTickStats(period, s.cfg.StatsInterval)
+	summary := newRoomSummary(s.cfg.SummaryInterval, period, s.room.zone.MaxPlayers)
 	s.logger.Info("session started", "tick_rate_hz", s.cfg.TickRateHz, "max_players", s.room.zone.MaxPlayers)
 	for {
 		select {
@@ -137,13 +142,22 @@ func (s *Session) run(ctx context.Context) {
 			// input received before a tick is never left for the next one.
 			// Only this goroutine receives from cmds, so len is a safe
 			// count, and the channel capacity bounds the work.
+			t0 := time.Now()
 			for n := len(s.cmds); n > 0; n-- {
 				s.handle(<-s.cmds)
 			}
 			start := time.Now()
 			s.room.step()
-			if stats.record(start, time.Since(start)) {
-				stats.log(s.logger, len(s.room.players), s.room.counters, s.room.pond.Counters)
+			end := time.Now()
+			// Busy time for the metrics and the summary includes the
+			// commands; tick stats keep measuring room.step alone.
+			busy, players := end.Sub(t0), len(s.room.players)
+			s.metrics.observeTick(busy, players, &s.room.counters)
+			if line, ok := summary.tick(t0, busy, players, &s.room.counters); ok {
+				line.log(s.logger)
+			}
+			if stats.record(start, end.Sub(start)) {
+				stats.log(s.logger, players, s.room.counters, s.room.pond.Counters)
 			}
 		}
 	}

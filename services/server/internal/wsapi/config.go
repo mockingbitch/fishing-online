@@ -18,6 +18,7 @@ import (
 
 	"github.com/ufj/server/internal/auth"
 	"github.com/ufj/server/internal/clientip"
+	"github.com/ufj/server/internal/metrics"
 	"github.com/ufj/server/internal/session"
 	"github.com/ufj/server/internal/uuid"
 )
@@ -104,6 +105,10 @@ type Config struct {
 	// costs the server a slot and gives nothing back, and a real client
 	// joins within milliseconds of connecting.
 	MaxUnjoinedPerIP int
+
+	// Metrics receives ufj_ws_* (docs/design/phase-7-monitoring.md
+	// section 2.2). Nil turns them off.
+	Metrics *metrics.Registry
 }
 
 // Per-address defaults. In development every browser tab reaches the server

@@ -337,3 +337,29 @@ func TestWSAndAccountLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsAddr(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db"}
+	cfg, err := Load(env(base))
+	if err != nil || cfg.MetricsAddr != "" {
+		t.Fatalf("default: %q, %v; want off (empty)", cfg.MetricsAddr, err)
+	}
+	for _, good := range []string{"127.0.0.1:9464", ":9464", " [::1]:9464 ", "127.0.0.1:0"} {
+		base["METRICS_ADDR"] = good
+		cfg, err := Load(env(base))
+		if err != nil || cfg.MetricsAddr != strings.TrimSpace(good) {
+			t.Errorf("METRICS_ADDR=%q: %q, %v", good, cfg.MetricsAddr, err)
+		}
+	}
+	for _, bad := range []string{"9464", "127.0.0.1", "127.0.0.1:http", "127.0.0.1:70000", "localhost:"} {
+		base["METRICS_ADDR"] = bad
+		if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "METRICS_ADDR") {
+			t.Errorf("METRICS_ADDR=%q: %v, want an error naming it", bad, err)
+		}
+	}
+	base["METRICS_ADDR"] = "127.0.0.1:18080"
+	base["SERVER_ADDR"] = "127.0.0.1:18080"
+	if _, err := Load(env(base)); err == nil || !strings.Contains(err.Error(), "SERVER_ADDR") {
+		t.Errorf("same address as the game port: %v, want an error", err)
+	}
+}

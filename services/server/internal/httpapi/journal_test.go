@@ -91,7 +91,7 @@ func newJournalRig(t *testing.T) *journalRig {
 	j := NewJournal(src, testRules(t))
 	h := NewHandler(logger, &fakePinger{}, testInfo, nil, &Accounts{
 		Service: svc, Catches: mem, Journal: j, Origins: origin.New([]string{"http://localhost:5173"}),
-	})
+	}, nil)
 	return &journalRig{authRig: &authRig{t: t, h: h, svc: svc, mem: mem}, src: src, journal: j}
 }
 
@@ -166,7 +166,7 @@ func TestJournalUnavailable(t *testing.T) {
 	close(g.src.gate)
 
 	// No journal service at all (no database): 503.
-	h := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), &fakePinger{}, testInfo, nil, &Accounts{Service: g.svc, Catches: g.mem})
+	h := NewHandler(slog.New(slog.NewTextHandler(io.Discard, nil)), &fakePinger{}, testInfo, nil, &Accounts{Service: g.svc, Catches: g.mem}, nil)
 	g2 := &authRig{t: t, h: h, svc: g.svc, mem: g.mem}
 	if rec := g2.call(http.MethodGet, "/api/v1/me/journal", "", withCookie(token)); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("without a journal: %d", rec.Code)

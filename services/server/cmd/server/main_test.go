@@ -468,3 +468,114 @@ func TestRunLogsTrustedProxies(t *testing.T) {
 		t.Fatalf("TRUSTED_PROXIES=0.0.0.0/0: %v", err)
 	}
 }
+
+// TestRunServesMetricsOnItsOwnListener: with METRICS_ADDR the Prometheus
+// text is on a listener of its own, the game port answers /metrics with its
+// JSON 404, and a process without a verified database reports ufj_db_up 0.
+func TestRunServesMetricsOnItsOwnListener(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	logs := &safeBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, testEnv(t, map[string]string{
+			"DATABASE_OPTIONAL": "1",
+			"METRICS_ADDR":      "127.0.0.1:0",
+		}), logs)
+	}()
+	find := func(re *regexp.Regexp) string {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			select {
+			case err := <-done:
+				t.Fatalf("run returned early: %v\n%s", err, logs.String())
+			default:
+			}
+			if m := re.FindStringSubmatch(logs.String()); m != nil {
+				return m[1]
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("not in the log: %s\n%s", re, logs.String())
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	gameAddr := find(regexp.MustCompile(`server listening" addr=(\S+)`))
+	metricsAddr := find(regexp.MustCompile(`metrics listening" addr=(\S+)`))
+	if gameAddr == metricsAddr {
+		t.Fatalf("one address for both: %s", gameAddr)
+	}
+
+	resp, err := http.Get("http://" + metricsAddr + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain; version=0.0.4") {
+		t.Fatalf("/metrics: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	out := string(body)
+	for _, want := range []string{
+		"\nufj_db_up 0\n",
+		`ufj_build_info{version="0.0.0-dev",commit="unknown",game_data_sha256="`,
+		"\nprocess_start_time_seconds ",
+		"\ngo_goroutines ",
+		"\nufj_ws_connections 0\n",
+		`ufj_room_capacity{zone="freshwater_lake_01"} `,
+		"\nufj_catch_writer_queue_depth 0\n",
+		"\nufj_db_query_errors_total ",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("metrics miss %q:\n%s", want, out)
+		}
+	}
+	// Only /metrics on that listener.
+	if resp, err := http.Get("http://" + metricsAddr + "/healthz"); err != nil || resp.StatusCode != 404 {
+		t.Errorf("metrics listener /healthz: %v %v, want 404", resp, err)
+	} else {
+		resp.Body.Close()
+	}
+	// The game port does not serve metrics.
+	gresp, err := http.Get("http://" + gameAddr + "/metrics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gbody, _ := io.ReadAll(gresp.Body)
+	gresp.Body.Close()
+	if gresp.StatusCode != 404 || !strings.Contains(string(gbody), "not_found") || strings.Contains(string(gbody), "ufj_") {
+		t.Errorf("game port /metrics: %d %s, want the JSON 404", gresp.StatusCode, gbody)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("shutdown: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("server did not stop")
+	}
+	if _, err := http.Get("http://" + metricsAddr + "/metrics"); err == nil {
+		t.Error("metrics listener still answers after shutdown")
+	}
+}
+
+// TestRunRefusesATakenMetricsPort: a taken METRICS_ADDR is a startup error.
+func TestRunRefusesATakenMetricsPort(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	err = run(ctx, testEnv(t, map[string]string{
+		"DATABASE_OPTIONAL": "1",
+		"METRICS_ADDR":      taken.Addr().String(),
+	}), &safeBuffer{})
+	if err == nil || !strings.Contains(err.Error(), "METRICS_ADDR") {
+		t.Fatalf("run = %v, want an error naming METRICS_ADDR", err)
+	}
+}

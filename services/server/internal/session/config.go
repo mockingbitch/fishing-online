@@ -18,6 +18,7 @@ import (
 
 	"github.com/ufj/server/internal/config"
 	"github.com/ufj/server/internal/fishing"
+	"github.com/ufj/server/internal/metrics"
 	"github.com/ufj/server/internal/uuid"
 )
 
@@ -97,6 +98,14 @@ type Config struct {
 	// StatsInterval is how often tick timing is logged at debug level.
 	StatsInterval time.Duration
 
+	// SummaryInterval is how often a room may log its Info-level
+	// "room summary" line (metrics.go); 0 turns the line off.
+	SummaryInterval time.Duration
+
+	// Metrics receives the Prometheus series of every zone
+	// (ufj_room_*). Nil turns them off.
+	Metrics *metrics.Registry
+
 	// Catches receives the record of every landed fish. Nil means landings
 	// are not stored (logged at WARN); the server always sets it.
 	Catches CatchSink
@@ -150,6 +159,7 @@ func DefaultConfig() Config {
 		OutboundQueueLen: 64,
 		CommandQueueLen:  256,
 		StatsInterval:    10 * time.Second,
+		SummaryInterval:  time.Minute,
 
 		JournalAttempts:       5,
 		JournalAttemptTimeout: 5 * time.Second,
@@ -185,6 +195,9 @@ func (c Config) validate() error {
 	}
 	if c.CommandQueueLen < 1 {
 		return fmt.Errorf("session config: CommandQueueLen %d must be >= 1", c.CommandQueueLen)
+	}
+	if c.SummaryInterval < 0 {
+		return fmt.Errorf("session config: SummaryInterval %v must be >= 0", c.SummaryInterval)
 	}
 	if len(c.WeatherSalt) == 0 {
 		return fmt.Errorf("session config: WeatherSalt is empty")

@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,12 @@ type harness struct {
 
 func newHarness(t *testing.T, mutate func(*Config)) *harness {
 	t.Helper()
+	return newHarnessLogging(t, mutate, quietLogger)
+}
+
+// newHarnessLogging is newHarness with the manager logging to logger.
+func newHarnessLogging(t *testing.T, mutate func(*Config), logger *slog.Logger) *harness {
+	t.Helper()
 	h := &harness{t: t, ticks: make(chan time.Time)}
 	cfg := DefaultConfig()
 	cfg.NewTicker = func(time.Duration) (<-chan time.Time, func()) { return h.ticks, func() {} }
@@ -44,7 +51,7 @@ func newHarness(t *testing.T, mutate func(*Config)) *harness {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h.cancel = cancel
-	mgr, err := NewManager(ctx, data, cfg, quietLogger)
+	mgr, err := NewManager(ctx, data, cfg, logger)
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

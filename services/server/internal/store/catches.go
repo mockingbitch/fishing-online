@@ -10,11 +10,13 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/ufj/server/internal/metrics"
 	"github.com/ufj/server/internal/uuid"
 )
 
@@ -220,7 +222,46 @@ type CatchWriter struct {
 	abort    context.CancelFunc
 	done     chan struct{}
 	dropped  int // records not written because of abort; read after done
+
+	// For the metrics: write attempts that failed and are retried, and
+	// records given up on, by cause. Written where the matching ERROR or
+	// WARN line is logged.
+	retries   atomic.Uint64
+	droppedBy [numDropCauses]atomic.Uint64
 }
+
+// dropCause is why a record was not written
+// (ufj_catch_writer_dropped_total{cause}).
+type dropCause int
+
+const (
+	dropQueueFull        dropCause = iota // Submit: the queue was full
+	dropClosed                            // Submit: the writer was closed
+	dropRejected                          // the database refused the record (class 22, 23, 42)
+	dropRetriesExhausted                  // an unknown error, catchOtherAttempts times
+	dropShutdown                          // still unwritten at the shutdown deadline
+	numDropCauses
+)
+
+func (c dropCause) String() string {
+	return [...]string{"queue_full", "closed", "rejected", "retries_exhausted", "shutdown"}[c]
+}
+
+// RegisterMetrics exposes the queue depth, the retries and the dropped
+// records by cause.
+func (w *CatchWriter) RegisterMetrics(reg *metrics.Registry) {
+	reg.GaugeFunc("ufj_catch_writer_queue_depth", "Landed fish waiting to be written.",
+		func() float64 { return float64(len(w.queue)) })
+	reg.CounterFunc("ufj_catch_writer_retries_total", "Catch writes that failed and are retried.", w.retries.Load)
+	for c := range numDropCauses {
+		reg.CounterFunc("ufj_catch_writer_dropped_total",
+			"Landed fish that were not written: missing from the journal for good. The record is in the ERROR log line.",
+			w.droppedBy[c].Load, metrics.Label{Name: "cause", Value: c.String()})
+	}
+}
+
+// Dropped returns the records dropped for a cause, for tests.
+func (w *CatchWriter) droppedFor(c dropCause) uint64 { return w.droppedBy[c].Load() }
 
 // NewCatchWriter starts the writer. queueLen <= 0 means DefaultCatchQueueLen.
 // The caller must call Close.
@@ -256,6 +297,7 @@ func (w *CatchWriter) Submit(rec CatchRecord) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.closed {
+		w.droppedBy[dropClosed].Add(1)
 		w.logger.Error("catch record dropped: writer is closed", "record", rec)
 		return false
 	}
@@ -269,6 +311,7 @@ func (w *CatchWriter) Submit(rec CatchRecord) bool {
 		byID[rec.CatchID] = rec
 		return true
 	default:
+		w.droppedBy[dropQueueFull].Add(1)
 		w.logger.Error("catch record dropped: write queue is full", "queue_len", cap(w.queue), "record", rec)
 		return false
 	}
@@ -339,9 +382,11 @@ func (w *CatchWriter) run() {
 		// Aborted: log this record and everything still queued.
 		w.logger.Error("catch record dropped: shutdown deadline", "record", rec)
 		w.dropped++
+		w.droppedBy[dropShutdown].Add(1)
 		for left := range w.queue {
 			w.logger.Error("catch record dropped: shutdown deadline", "record", left)
 			w.dropped++
+			w.droppedBy[dropShutdown].Add(1)
 			w.settle(left)
 		}
 	}
@@ -369,12 +414,15 @@ func (w *CatchWriter) write(rec CatchRecord) bool {
 		class := classifyWriteError(err)
 		switch {
 		case class == errPermanent:
+			w.droppedBy[dropRejected].Add(1)
 			w.logger.Error("catch record dropped: rejected by the database", "err", err, "record", rec)
 			return true
 		case class == errOther && attempt >= w.otherAttempts:
+			w.droppedBy[dropRetriesExhausted].Add(1)
 			w.logger.Error("catch record dropped: write failed repeatedly", "attempts", attempt, "err", err, "record", rec)
 			return true
 		}
+		w.retries.Add(1)
 		w.logger.Warn("catch record write failed; retrying", "class", class.String(), "attempt", attempt,
 			"retry_in", delay, "err", err, "catch_id", rec.CatchID.String())
 

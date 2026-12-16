@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -17,6 +18,13 @@ import (
 type Config struct {
 	// Addr is the TCP listen address of the HTTP server (SERVER_ADDR).
 	Addr string
+	// MetricsAddr is the listen address of the Prometheus endpoint
+	// GET /metrics (METRICS_ADDR). Empty (the default) turns it off. It is
+	// a listener of its own, never the game port: nginx never proxies to it
+	// (docs/design/phase-7-monitoring.md section 2.5). On a host use a
+	// loopback address (127.0.0.1:9464); in a container ":9464" without
+	// publishing the port.
+	MetricsAddr string
 	// DatabaseURL is the PostgreSQL connection URL (DATABASE_URL).
 	DatabaseURL string
 	// LogLevel is the minimum level that gets logged (LOG_LEVEL).
@@ -144,6 +152,7 @@ const (
 func Load(getenv func(string) string) (Config, error) {
 	cfg := Config{
 		Addr:        valueOr(getenv("SERVER_ADDR"), defaultAddr),
+		MetricsAddr: strings.TrimSpace(getenv("METRICS_ADDR")),
 		DatabaseURL: strings.TrimSpace(getenv("DATABASE_URL")),
 		LogFormat:   strings.ToLower(valueOr(getenv("LOG_FORMAT"), defaultLogFormat)),
 
@@ -202,6 +211,15 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("%s %q is not an integer in [1, %d]", lim.env, raw, lim.max)
 		}
 		*lim.dst = n
+	}
+	if cfg.MetricsAddr != "" {
+		if err := checkListenAddr(cfg.MetricsAddr); err != nil {
+			return Config{}, fmt.Errorf("METRICS_ADDR %q: %w", cfg.MetricsAddr, err)
+		}
+		// Port 0 (tests: any free port) gives two different ports anyway.
+		if _, port, _ := net.SplitHostPort(cfg.MetricsAddr); cfg.MetricsAddr == cfg.Addr && port != "0" {
+			return Config{}, fmt.Errorf("METRICS_ADDR %q must differ from SERVER_ADDR: metrics are never served on the game port", cfg.MetricsAddr)
+		}
 	}
 	trusted, err := clientip.ParsePrefixes(getenv("TRUSTED_PROXIES"))
 	if err != nil {
@@ -296,6 +314,18 @@ func Load(getenv func(string) string) (Config, error) {
 		*rate.dst = r
 	}
 	return cfg, nil
+}
+
+// checkListenAddr accepts "host:port" or ":port" with a numeric port.
+func checkListenAddr(addr string) error {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return errors.New("not host:port (e.g. 127.0.0.1:9464, or :9464 inside a container)")
+	}
+	if n, err := strconv.Atoi(port); err != nil || n < 0 || n > 65535 {
+		return errors.New("the port must be a number in [0, 65535]")
+	}
+	return nil
 }
 
 func valueOr(v, fallback string) string {

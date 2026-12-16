@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ufj/server/internal/clientip"
+	"github.com/ufj/server/internal/metrics"
 )
 
 // readyTimeout bounds how long /readyz waits for the database.
@@ -40,7 +41,7 @@ type BuildInfo struct {
 
 type api struct {
 	logger *slog.Logger
-	ready  *readiness
+	ready  *Readiness
 	info   BuildInfo
 	// clientIP is the client address resolver of the account endpoints,
 	// used for the request log; nil logs the TCP peer only.
@@ -48,14 +49,20 @@ type api struct {
 }
 
 // NewHandler returns the root handler: routes wrapped in panic recovery and
-// request logging. ws serves the realtime endpoint at /ws; nil leaves the
-// route out. accounts serves the account endpoints; nil makes them answer
-// 503 (a server started without a database).
-func NewHandler(logger *slog.Logger, db Pinger, info BuildInfo, ws http.Handler, accounts *Accounts) http.Handler {
+// request logging, with a request id on every request. db is wrapped in a
+// Readiness unless it is one already (then shared, e.g. with ufj_db_up). ws serves the
+// realtime endpoint at /ws; nil leaves the route out. accounts serves the
+// account endpoints; nil makes them answer 503 (a server started without a
+// database). reg receives ufj_http_*; nil turns them off.
+func NewHandler(logger *slog.Logger, db Pinger, info BuildInfo, ws http.Handler, accounts *Accounts, reg *metrics.Registry) http.Handler {
 	if info.GameDataFixtures == nil {
 		info.GameDataFixtures = []string{}
 	}
-	a := &api{logger: logger, ready: newReadiness(db, logger), info: info}
+	ready, shared := db.(*Readiness)
+	if !shared {
+		ready = NewReadiness(db, logger)
+	}
+	a := &api{logger: logger, ready: ready, info: info}
 	if accounts != nil {
 		a.clientIP = accounts.ClientIP
 	}
@@ -74,7 +81,7 @@ func NewHandler(logger *slog.Logger, db Pinger, info BuildInfo, ws http.Handler,
 		writeJSON(w, http.StatusNotFound, errorBody{Error: "not_found"})
 	})
 
-	return logRequests(logger, a.clientIP, recoverPanics(logger, mux))
+	return logRequests(logger, a.clientIP, newHTTPMetrics(reg), recoverPanics(logger, mux))
 }
 
 type errorBody struct {
@@ -100,7 +107,7 @@ func (a *api) handleReadyz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 	defer cancel()
 
-	if err := a.ready.check(ctx); err != nil {
+	if err := a.ready.Ping(ctx); err != nil {
 		// The full error is logged once per ping (readiness.ping); the
 		// response only carries a coarse reason so it cannot leak hosts or
 		// credentials.

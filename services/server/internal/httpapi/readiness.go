@@ -15,9 +15,13 @@ import (
 // client's poll interval and any orchestrator's probe period.
 const readyCacheTTL = time.Second
 
-// readiness caches the result of the database ping. Concurrent callers
+// Readiness caches the result of the database ping. Concurrent callers
 // while a ping is running wait for that ping instead of starting their own.
-type readiness struct {
+// One instance answers both /readyz and the ufj_db_up metric, so neither
+// browsers nor scrapes can make the database see more than one ping per
+// readyCacheTTL. It is itself a Pinger: NewHandler uses a *Readiness it is
+// given as it is, instead of wrapping it in a second cache.
+type Readiness struct {
 	db     Pinger
 	logger *slog.Logger
 	ttl    time.Duration
@@ -29,15 +33,16 @@ type readiness struct {
 	inflight chan struct{} // closed when the running ping ends; nil: none
 }
 
-func newReadiness(db Pinger, logger *slog.Logger) *readiness {
-	return &readiness{db: db, logger: logger, ttl: readyCacheTTL, now: time.Now}
+// NewReadiness returns the cached, single-flight check of db.
+func NewReadiness(db Pinger, logger *slog.Logger) *Readiness {
+	return &Readiness{db: db, logger: logger, ttl: readyCacheTTL, now: time.Now}
 }
 
-// check returns the cached result, or pings once for every caller that
+// Ping returns the cached result, or pings once for every caller that
 // arrives while no fresh result exists. The ping runs on its own context
 // (readyTimeout), so a caller that gives up does not cancel it for the
 // others; ctx only bounds how long this caller waits.
-func (r *readiness) check(ctx context.Context) error {
+func (r *Readiness) Ping(ctx context.Context) error {
 	r.mu.Lock()
 	if !r.at.IsZero() && r.now().Sub(r.at) < r.ttl {
 		err := r.err
@@ -64,7 +69,7 @@ func (r *readiness) check(ctx context.Context) error {
 
 // ping runs one database ping and publishes its result. The failure is
 // logged here, once per ping, not once per request.
-func (r *readiness) ping(done chan struct{}) {
+func (r *Readiness) ping(done chan struct{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), readyTimeout)
 	err := r.db.Ping(ctx)
 	cancel()

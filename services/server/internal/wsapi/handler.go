@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ufj/server/internal/auth"
+	"github.com/ufj/server/internal/logging"
+	"github.com/ufj/server/internal/metrics"
 	"github.com/ufj/server/internal/origin"
 	ufjv1 "github.com/ufj/server/internal/protocol/ufj/v1"
 	"github.com/ufj/server/internal/ratelimit"
@@ -49,6 +52,39 @@ type Handler struct {
 	// minEpoch is the lowest session epoch still admitted per account;
 	// it only grows.
 	minEpoch map[uuid.UUID]int32
+
+	// joinRejected and closed count JoinRejected by reason and closed
+	// sockets by close reason; nil (metrics off) ignores writes.
+	joinRejected *metrics.CounterVec
+	closed       *metrics.CounterVec
+}
+
+// maxReasonSeries bounds each reason vec. Both reasons are enums of a
+// dozen values; an unknown enum number still lands in "other" past this.
+const maxReasonSeries = 32
+
+// registerMetrics exposes the connection gauges and the reason counters.
+func (h *Handler) registerMetrics(reg *metrics.Registry) {
+	reg.GaugeFunc("ufj_ws_connections", "Open /ws sockets, joined or not.", func() float64 {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return float64(h.open)
+	})
+	maxConns := float64(h.cfg.MaxConnections)
+	reg.GaugeFunc("ufj_ws_max_connections", "WS_MAX_CONNECTIONS: past it new sockets get 503.",
+		func() float64 { return maxConns })
+	h.joinRejected = reg.CounterVec("ufj_ws_join_rejected_total",
+		"JoinSession refused, by JoinRejected.Reason (game_data_mismatch after a deploy: stale clients).",
+		[]string{"reason"}, maxReasonSeries)
+	h.closed = reg.CounterVec("ufj_ws_closed_total",
+		"Sockets closed after the upgrade, by close reason (slow_consumer: bandwidth; rate_limited, malformed_message: modified clients; a frame over the size limit, close 1009, counts as gone).",
+		[]string{"reason"}, maxReasonSeries)
+}
+
+// joinRejectedLabel is the enum name without REASON_, in lower case:
+// REASON_GAME_DATA_MISMATCH is "game_data_mismatch".
+func joinRejectedLabel(r ufjv1.JoinRejected_Reason) string {
+	return strings.ToLower(strings.TrimPrefix(r.String(), "REASON_"))
 }
 
 // ipSlots counts the open sockets of one remote address.
@@ -77,13 +113,17 @@ func NewHandler(ctx context.Context, sessions *session.Manager, cfg Config, logg
 	if cfg.HandshakeAccountRate <= 0 || cfg.HandshakeAccountBurst <= 0 {
 		cfg.HandshakeAccountRate, cfg.HandshakeAccountBurst = DefaultHandshakeAccountRate, DefaultHandshakeAccountBurst
 	}
-	return &Handler{
+	h := &Handler{
 		ctx: ctx, cfg: cfg, sessions: sessions, logger: logger, origins: origin.New(cfg.AllowedOrigins),
 		ipShakes:      ratelimit.New(cfg.HandshakeIPRate, cfg.HandshakeIPBurst, maxHandshakeBuckets),
 		accountShakes: ratelimit.New(cfg.HandshakeAccountRate, cfg.HandshakeAccountBurst, maxHandshakeBuckets),
 		perIP:         make(map[string]*ipSlots), perAccount: make(map[uuid.UUID]int),
 		users: make(map[uuid.UUID]map[*conn]struct{}), minEpoch: make(map[uuid.UUID]int32),
 	}
+	if cfg.Metrics != nil {
+		h.registerMetrics(cfg.Metrics)
+	}
+	return h
 }
 
 // Revoke is called after a logout moved the account to epoch: tokens of
@@ -284,7 +324,7 @@ func (h *Handler) release(key string, joined bool) {
 // retries with its backoff.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.origins.Allowed(r) {
-		h.logger.Warn("websocket origin rejected", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
+		h.logger.WarnContext(r.Context(), "websocket origin rejected", "origin", r.Header.Get("Origin"), "remote", r.RemoteAddr)
 		http.Error(w, "origin not allowed", http.StatusForbidden)
 		return
 	}
@@ -317,12 +357,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// spends its own bucket, never the live session's, and once that is
 	// empty it no longer spends the address's tokens either.
 	if wait, ok := h.accountShakes.Allow(userID.String()+":"+strconv.Itoa(int(epoch)), now); !ok {
-		h.logger.Warn("websocket refused: handshake rate of one account", "user_id", userID.String(), "address", key)
+		h.logger.WarnContext(r.Context(), "websocket refused: handshake rate of one account", "user_id", userID.String(), "address", key)
 		tooMany(w, wait)
 		return
 	}
 	if wait, ok := h.ipShakes.Allow(key, now); !ok {
-		h.logger.Warn("websocket refused: handshake rate of one address", "address", key, "remote", r.RemoteAddr)
+		h.logger.WarnContext(r.Context(), "websocket refused: handshake rate of one address", "address", key, "remote", r.RemoteAddr)
 		tooMany(w, wait)
 		return
 	}
@@ -330,9 +370,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		switch limit {
 		case limitAddress:
-			h.logger.Warn("websocket refused: too many connections from one address", "address", key)
+			h.logger.WarnContext(r.Context(), "websocket refused: too many connections from one address", "address", key)
 		case limitAccount:
-			h.logger.Warn("websocket refused: too many connections of one account", "user_id", userID.String(), "address", key)
+			h.logger.WarnContext(r.Context(), "websocket refused: too many connections of one account", "user_id", userID.String(), "address", key)
 		}
 		if status == http.StatusTooManyRequests {
 			tooMany(w, 0)
@@ -341,7 +381,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, http.StatusText(status), status)
 		return
 	}
-	c := &conn{h: h, ipKey: key, epoch: epoch, logger: h.logger.With("remote", r.RemoteAddr, "client", client)}
+	connLogger := h.logger.With("remote", r.RemoteAddr, "client", client)
+	if id := logging.RequestID(r.Context()); id != "" {
+		// The handshake's request id ties the socket's own lines (join
+		// rejected, websocket closed) to its "http request" line and to
+		// the lines logged with its context (Manager.Join): one key, so
+		// one grep finds them all.
+		connLogger = connLogger.With("request_id", id)
+	}
+	c := &conn{h: h, ipKey: key, epoch: epoch, logger: connLogger}
 	defer func() { h.release(key, c.joined.Load()) }()
 
 	lookupCtx, cancel := context.WithTimeout(r.Context(), h.cfg.LookupTimeout)
@@ -360,7 +408,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.peer = h.sessions.NewPeer()
 	if status, ok := h.register(c); !ok {
 		if status == http.StatusTooManyRequests {
-			h.logger.Warn("websocket refused: too many connections of one account", "user_id", userID.String(), "address", key)
+			h.logger.WarnContext(r.Context(), "websocket refused: too many connections of one account", "user_id", userID.String(), "address", key)
 			tooMany(w, 0)
 			return
 		}
@@ -374,7 +422,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		// Accept has already written the HTTP error response.
-		h.logger.Debug("websocket handshake failed", "err", err, "remote", r.RemoteAddr)
+		h.logger.DebugContext(r.Context(), "websocket handshake failed", "err", err, "remote", r.RemoteAddr)
 		return
 	}
 	c.ws = ws
@@ -450,6 +498,7 @@ func (c *conn) serve(parent context.Context) {
 	if readErr != nil {
 		attrs = append(attrs, "read_err", readErr.Error())
 	}
+	c.h.closed.With(c.peer.Reason().String()).Inc()
 	c.logger.Info("websocket closed", attrs...)
 }
 
@@ -616,6 +665,7 @@ func (c *conn) rejectJoin(reason ufjv1.JoinRejected_Reason) {
 	} else {
 		c.peer.Send(frame)
 	}
+	c.h.joinRejected.With(joinRejectedLabel(reason)).Inc()
 	c.logger.Info("join rejected", "reason", reason.String())
 	c.peer.Close(session.ReasonJoinRejected)
 }

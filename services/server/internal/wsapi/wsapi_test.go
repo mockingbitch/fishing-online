@@ -104,7 +104,7 @@ func newTestServerWithData(t *testing.T, tuneData func(*gamedata.Data), tuneSess
 	svc.SetRevoker(h)
 	srv := httptest.NewServer(httpapi.NewHandler(logger, okPinger{}, httpapi.BuildInfo{Phase: "1"}, h, &httpapi.Accounts{
 		Service: svc, Catches: mem, Origins: origin.New(cfg.AllowedOrigins), ClientIP: cfg.ClientIP,
-	}))
+	}, nil))
 
 	t.Cleanup(func() {
 		cancel()

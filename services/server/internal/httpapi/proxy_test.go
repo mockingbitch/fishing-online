@@ -45,7 +45,7 @@ func newProxyRigOn(t *testing.T, mem *authtest.MemStore, trusted string, tune fu
 	}
 	h := NewHandler(logger, &fakePinger{}, testInfo, nil, &Accounts{
 		Service: svc, Catches: mem, CookieSecure: true, Origins: origin.New([]string{"http://localhost:5173"}), ClientIP: res,
-	})
+	}, nil)
 	return &authRig{t: t, h: h, svc: svc, mem: mem}
 }
 

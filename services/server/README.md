@@ -31,6 +31,7 @@ Chạy cả server trong container: `docker compose --profile full up -d` (build
 |---|---|---|
 | `DATABASE_URL` | không có, bắt buộc | URL PostgreSQL, scheme `postgres://` |
 | `SERVER_ADDR` | `:8080` | Địa chỉ lắng nghe HTTP |
+| `METRICS_ADDR` | rỗng (tắt) | Địa chỉ lắng nghe riêng của `GET /metrics` (định dạng text của Prometheus 0.0.4), dạng `host:port` hoặc `:port`. Rỗng thì không có metrics. Không được trùng `SERVER_ADDR`: cổng game không bao giờ phục vụ `/metrics`. Chạy thẳng trên máy: `127.0.0.1:9464`; trong container: `:9464` và **không** publish cổng này. Xem mục "Monitoring" |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `LOG_FORMAT` | `text` | `text` hoặc `json` |
 | `GAME_DATA_DIR` | `../../packages/game-data/data` | Thư mục chứa `zones.json`. Đường dẫn tương đối tính từ thư mục đang chạy server |
@@ -64,8 +65,10 @@ Trừ `/ws`, mọi phản hồi là JSON (`Content-Type: application/json; chars
 | `GET /readyz` | 200 `{"status":"ok","db":"ok"}` khi PostgreSQL trả lời ping trong 2 giây. 503 `{"status":"unavailable","db":"unreachable"}` hoặc `"db":"timeout"` nếu không. Kết quả ping được giữ 1 giây và các request đồng thời dùng chung một lần ping, nên database chịu tối đa một ping mỗi giây dù endpoint mở cho trình duyệt (client hỏi 5 giây một lần). Với `DATABASE_OPTIONAL` và khởi động không có database: luôn 503 `"db":"not_migrated"`. Lỗi chi tiết chỉ nằm trong log. |
 | `GET /api/v1/version` | 200 `{"version":"0.0.0-dev","phase":"7","commit":"9940a70b5bb9-dirty","gameDataSha256":"4544f6b7…","gameDataFixtures":[]}`. `version` và `commit` gắn lúc build bằng `-ldflags -X` (`make build`, build arg `VERSION`/`COMMIT` của Dockerfile; mặc định `0.0.0-dev` và `unknown`). Không trả phiên bản Go (review bảo mật N1). `gameDataSha256` là hash của 5 file dữ liệu server đang chạy (64 ký tự hex chữ thường), để bước deploy so với bản build client; `gameDataFixtures` liệt kê fixture của dữ liệu, mảng rỗng với dữ liệu thật |
 | `GET /ws` | Nâng cấp lên WebSocket (101). Xem mục "Realtime" bên dưới. Lỗi bắt tay trả về dạng văn bản: 426 nếu không phải yêu cầu nâng cấp, 403 nếu origin không được phép, 401 nếu cookie không hợp lệ, 429 nếu địa chỉ hoặc tài khoản này đã dùng hết số kết nối hay số lần bắt tay của nó (bucket có `Retry-After`), 503 nếu server đã đủ số kết nối hoặc đang tắt |
-| Đường dẫn khác | 404 `{"error":"not_found"}` |
+| Đường dẫn khác | 404 `{"error":"not_found"}` (kể cả `/metrics`: metrics chỉ có trên `METRICS_ADDR`) |
 | Sai method | 405 `{"error":"method_not_allowed"}`, header `Allow: GET, HEAD` |
+
+Mọi phản hồi có header `X-Request-ID`. Server nhận giá trị `X-Request-ID` của request chỉ khi kết nối TCP đến từ một proxy trong `TRUSTED_PROXIES` **và** giá trị đúng 32 ký tự hex chữ thường (dạng `$request_id` của nginx); trường hợp khác header bị bỏ qua và server tự sinh một id mới, để client không chọn được id ghi vào log. Khi chạy không có tài khoản (`DATABASE_OPTIONAL`), server luôn tự sinh. Id nằm trong dòng log `http request` và trong mọi dòng log handler ghi kèm context của request (`request_id=…`), nên một lỗi `account endpoint` hay `journal` nối được với request gây ra nó. Socket `/ws` mang id của request bắt tay trong các dòng của nó, cũng dưới tên `request_id` (`join rejected`, `websocket closed`, `join rejected: game data mismatch`), nên một lần grep tìm được mọi dòng của một socket. `/healthz` và `/readyz` trả 2xx thì dòng `http request` ở mức Debug (mỗi client hỏi `/readyz` 5 giây một lần).
 
 Server không bật CORS. Dev server của web client proxy `/healthz`, `/readyz`, `/api` và `/ws` sang `http://localhost:8080`.
 
@@ -282,6 +285,56 @@ Mọi giới hạn theo địa chỉ (đăng nhập, đăng ký, bucket `/api/v1
 - **Giới hạn đã biết: IPv6 gộp theo /48.** Mọi giới hạn theo địa chỉ coi một khối /48 là một client, vì một thuê bao thường giữ cả /48 hoặc /56. Nhà mạng cấp /64 cho từng thuê bao trong cùng một /48 (một số mạng di động) thì những thuê bao đó chia chung giới hạn như sau CGNAT.
 - **Giới hạn đã biết: CGNAT.** Nhà mạng di động, ký túc xá, trường học đặt nhiều người sau một địa chỉ IPv4 công cộng; với server họ là một client. Họ chia chung 16 kết nối `/ws`, 50 lần đăng nhập sai mỗi 15 phút (người đã từng đăng nhập từ địa chỉ đó được miễn), 5 tài khoản mới mỗi giờ. Không sửa được ở tầng địa chỉ; theo dõi khi có người chơi thật.
 
+## Monitoring
+
+Thiết kế: `docs/design/phase-7-monitoring.md`. Server chỉ ghi số đo và phơi chúng ra; scrape, lưu và cảnh báo là việc của Prometheus/Alertmanager (cấu hình chưa làm, mục 9 bước 5 của thiết kế).
+
+Đặt `METRICS_ADDR` thì server mở thêm một listener (cùng process, `http.Server` riêng, chỉ có `GET`/`HEAD /metrics`; đường dẫn khác 404, method khác 405). Cổng bị chiếm là lỗi khởi động. Listener này hỏng giữa chừng thì server ghi ERROR và game vẫn chạy (Prometheus thấy `up == 0`). Không có xác thực: nội dung chỉ là số đếm, hash dữ liệu và commit. Không đưa cổng này qua nginx, không publish nó ra internet.
+
+Code: gói `internal/metrics` tự viết, chỉ dùng thư viện chuẩn (counter, gauge đọc qua hàm, histogram thời gian). Các lệnh ghi trên đường nóng (`Counter.Inc`, `Histogram.Observe`) không khóa và không cấp phát. Kiểm bằng `go test ./internal/metrics ./internal/session -run 'Alloc|Observe'` và `go test -run xxx -bench 'Observe' ./internal/metrics ./internal/session`.
+
+### Metric
+
+| Metric | Kiểu | Label | Đo gì |
+|---|---|---|---|
+| `ufj_room_tick_seconds` | histogram (0.0005 … 0.066667 s) | `zone` | Thời gian bận của một tick: xả lệnh đang chờ cộng `room.step`. **Khác** `work_*` của dòng `tick stats` (chỉ `room.step`). Trên 33,3 ms là tick trễ |
+| `ufj_room_ticks_total` | counter | `zone` | Số tick đã chạy. Dưới 30/s là `time.Ticker` đã bỏ tick, đồng hồ game chạy chậm lại |
+| `ufj_room_players` | gauge | `zone` | Số chỗ đang giữ, kể cả chỗ của người mất kết nối (về 0 sau khi chỗ hết hạn) |
+| `ufj_room_capacity` | gauge | `zone` | `maxPlayers` của khu vực |
+| `ufj_room_angler_resets_total` | counter | `zone` | Lượt câu bị đặt lại vì trạng thái không hữu hạn (bug, xem log) |
+| `ufj_room_catches_lost_total` | counter | `zone` | Cá đã lên bờ mà không vào được hàng ghi |
+| `ufj_catch_writer_queue_depth` | gauge | | Số cá đang chờ ghi |
+| `ufj_catch_writer_retries_total` | counter | | Lần ghi cá lỗi và được thử lại |
+| `ufj_catch_writer_dropped_total` | counter | `cause` = `queue_full`, `closed`, `rejected`, `retries_exhausted`, `shutdown` | Cá không được ghi; bản ghi đầy đủ nằm ở dòng ERROR `catch record dropped`. `shutdown` và `closed` chỉ tăng trong lúc tắt server, sau khi listener metrics đã đóng, nên **không bao giờ được scrape**: hai nguyên nhân này chỉ thấy trong log ERROR (`catch record dropped: shutdown deadline`, `catch record dropped: writer is closed`) |
+| `ufj_ws_connections`, `ufj_ws_max_connections` | gauge | | Socket `/ws` đang mở (kể cả chưa join) và `WS_MAX_CONNECTIONS` |
+| `ufj_ws_join_rejected_total` | counter | `reason` = tên `JoinRejected.Reason` bỏ `REASON_`, chữ thường (`game_data_mismatch`, `session_full`, `protocol_version`, `unknown_zone`, `already_playing`…) | `JoinSession` bị từ chối |
+| `ufj_ws_closed_total` | counter | `reason` = `CloseReason.String()` (`gone`, `left`, `join_rejected`, `slow_consumer`, `idle_timeout`, `rate_limited`, `malformed_message`, `replaced`, `seat_released`, `server_shutdown`…) | Socket đã nâng cấp bị đóng, theo lý do. Frame vượt giới hạn kích thước (thư viện đóng với mã 1009) được tính là `gone`, không phải `malformed_message`: lỗi đó đến từ lệnh đọc, như mất kết nối |
+| `ufj_http_requests_total` | counter | `route` = pattern của mux (`/api/v1/auth/login`…; không khớp thì `/`), `code` trong danh sách cố định, ngoài danh sách là `other` | Request HTTP. `/ws` được đếm khi socket kết thúc (101 nếu đã nâng cấp) |
+| `ufj_http_request_duration_seconds` | histogram (0.005 … 5 s) | `route` (không có `/ws`) | Thời lượng request |
+| `ufj_db_up` | gauge | | 1 khi database trả lời lần ping gần nhất (timeout 2 s) và schema đã được kiểm lúc khởi động; luôn 0 với `DATABASE_OPTIONAL` khởi động không có database. Dùng chung bộ nhớ đệm 1 s và cơ chế một-lần-ping với `/readyz`: scrape và trình duyệt cộng lại chỉ làm database nhận tối đa một ping mỗi giây |
+| `ufj_db_pool_max_conns`, `ufj_db_pool_acquired_conns` | gauge | | Pool pgx |
+| `ufj_db_pool_empty_acquire_total`, `ufj_db_pool_empty_acquire_wait_seconds_total` | counter | | Số lần và tổng thời gian phải chờ kết nối |
+| `ufj_db_query_errors_total` | counter | | Truy vấn lỗi ở mọi package (qua `pgx.QueryTracer`). Không tính context bị hủy và `pgx.ErrNoRows`; có tính quá hạn (database chậm). Ping không đi qua tracer |
+| `ufj_metrics_overflow_total` | counter | | Quan sát bị dồn vào series `other` vì một metric có label đã chạm giới hạn số series |
+| `ufj_build_info` | gauge = 1 | `version`, `commit`, `game_data_sha256` | Bản đang chạy |
+| `process_start_time_seconds`, `process_resident_memory_bytes`, `process_open_fds`, `process_max_fds`, `go_goroutines` | gauge | | Process (đọc `/proc/self`; không có `/proc` thì bỏ series). `process_start_time_seconds` là lúc đăng ký metrics khi khởi động |
+
+Mọi khu vực có series `ufj_room_*` ngay từ lúc khởi động (players 0), trước khi phòng được tạo.
+
+### Quy tắc label
+
+Label chỉ lấy từ tập hữu hạn: `zone` (id trong dữ liệu game), `reason`/`cause` (enum), `route` (pattern của mux, không bao giờ là đường dẫn thô), `code` (danh sách cố định), và `version`/`commit`/`game_data_sha256` (một giá trị mỗi process). **Không bao giờ** dùng user id, player id, tên, IP, đường dẫn thô, catch id, User-Agent, origin. Mỗi metric có label tạo series khi dùng có giới hạn số series; vượt thì dồn vào series có mọi label là `other` và `ufj_metrics_overflow_total` tăng.
+
+### Dòng log `room summary`
+
+Mức Info, mỗi phòng tối đa một dòng mỗi 60 s (`session.Config.SummaryInterval`), đọc được cả khi không có Prometheus. Chỉ ghi khi trong cửa sổ có người trong phòng (`players > 0` lúc đóng cửa sổ), có tick vượt chu kỳ, hoặc số người khác lúc mở cửa sổ; phòng trống yên lặng thì không ghi.
+
+```text
+level=INFO msg="room summary" zone=freshwater_lake_01 players=8 capacity=8 ticks=1800 ticks_missed=0 busy_max_ms=0.207 overruns=0 catches_queued=0 catches_lost=0 angler_resets=0
+```
+
+`ticks` là số tick trong cửa sổ, `ticks_missed` = round(thời lượng cửa sổ / chu kỳ) − `ticks` (tick `time.Ticker` đã bỏ), `busy_max_ms` là thời gian bận lớn nhất của một tick (xả lệnh cộng `room.step`), `overruns` là số tick bận lâu hơn một chu kỳ. `catches_queued`, `catches_lost`, `angler_resets` là số **trong cửa sổ**, không phải tổng dồn (tổng dồn nằm ở `tick stats` mức Debug và ở metric).
+
 ## Mô hình session
 
 - Mỗi khu vực trong dữ liệu game có nhiều nhất một session, tạo khi có người đầu tiên xin vào và tồn tại đến khi server tắt. Session chỉ nằm trong bộ nhớ.
@@ -369,8 +422,9 @@ Test tích hợp tạo một schema riêng tên `ufj_test_<ngẫu nhiên>` và x
 cmd/server/          điểm vào: cấu hình, dữ liệu game, migration, HTTP server, tắt êm
 cmd/wsprobe/         công cụ thử /ws (không thuộc binary server)
 internal/config/     đọc biến môi trường
-internal/logging/    logger slog
-internal/httpapi/    router, handler, middleware log và recover
+internal/logging/    logger slog, request id trong context
+internal/metrics/    số đo vận hành, định dạng text Prometheus (thư viện chuẩn)
+internal/httpapi/    router, handler, middleware log, request id, metrics HTTP và recover
 internal/gamedata/   nạp và kiểm tra zones.json, hình học vùng đi được
 internal/world/      quy tắc di chuyển (hàm thuần, khớp movement.mjs)
 internal/fishing/    mô hình câu cá (thuần): tín hiệu phao, giật, fight, Angler

@@ -45,7 +45,7 @@ func newAuthRigWith(t *testing.T, secure bool, tune func(*auth.Config)) *authRig
 	}
 	h := NewHandler(logger, &fakePinger{}, testInfo, nil, &Accounts{
 		Service: svc, Catches: mem, CookieSecure: secure, Origins: origin.New([]string{"http://localhost:5173"}),
-	})
+	}, nil)
 	return &authRig{t: t, h: h, svc: svc, mem: mem}
 }
 

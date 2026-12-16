@@ -23,6 +23,7 @@ import (
 	"github.com/ufj/server/internal/gamedata"
 	"github.com/ufj/server/internal/httpapi"
 	"github.com/ufj/server/internal/logging"
+	"github.com/ufj/server/internal/metrics"
 	"github.com/ufj/server/internal/origin"
 	"github.com/ufj/server/internal/progress"
 	"github.com/ufj/server/internal/session"
@@ -49,6 +50,8 @@ const (
 	// records to reach the database. It has its own clock: the HTTP
 	// shutdown may already have used up shutdownTimeout.
 	catchDrainTimeout = 10 * time.Second
+	// dbUpTimeout bounds the database ping of one scrape (ufj_db_up).
+	dbUpTimeout = 2 * time.Second
 )
 
 func main() {
@@ -162,11 +165,21 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	td := &teardown{logger: logger, drainTimeout: catchDrainTimeout}
 	defer td.run()
 
+	// Metrics exist only with METRICS_ADDR; reg nil turns every part off.
+	var reg *metrics.Registry
+	if cfg.MetricsAddr != "" {
+		reg = metrics.NewRegistry()
+		metrics.RegisterProcess(reg, metrics.BuildInfo{Version: version, Commit: commit, GameDataSHA256: data.Hash})
+	}
+
 	db, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	td.db = db
+	if reg != nil {
+		db.RegisterMetrics(reg)
+	}
 
 	schemaVerified := true
 	migrateCtx, cancel := context.WithTimeout(ctx, migrateTimeout)
@@ -198,10 +211,24 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	}
 	// Serve closes it too; this covers the returns before Serve starts.
 	defer ln.Close()
+	// The metrics listener is opened here too, so a taken port is a
+	// startup error as well. It is a listener of its own: the game port
+	// never serves /metrics (docs/design/phase-7-monitoring.md 2.5).
+	var metricsLn net.Listener
+	if reg != nil {
+		metricsLn, err = net.Listen("tcp", cfg.MetricsAddr)
+		if err != nil {
+			return fmt.Errorf("listen on METRICS_ADDR %s: %w", cfg.MetricsAddr, err)
+		}
+		defer metricsLn.Close()
+	}
 
 	// The rooms submit every landed fish here; it writes off the tick.
 	catches := store.NewCatchWriter(db, logger, store.DefaultCatchQueueLen)
 	td.writer = catches
+	if reg != nil {
+		catches.RegisterMetrics(reg)
+	}
 
 	// gameCtx ends the sessions and the WebSocket connections. It is
 	// cancelled on the shutdown signal (via ctx) or when run returns.
@@ -210,6 +237,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	sessionCfg := session.DefaultConfig()
 	sessionCfg.Catches = catches
 	sessionCfg.WeatherSalt = cfg.WeatherSalt
+	sessionCfg.Metrics = reg
 	// The fish journal reads the database plus the records still queued.
 	// Without a verified database there is no journal (and no CatchNews).
 	var journal *httpapi.Journal
@@ -235,6 +263,7 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	wsCfg.MaxConnections = cfg.WSMaxConnections
 	wsCfg.MaxConnsPerAccount = cfg.WSMaxConnsPerAccount
 	wsCfg.ClientIP = clientIP
+	wsCfg.Metrics = reg
 	if cfg.WSHandshakeIPRate > 0 {
 		wsCfg.HandshakeIPRate = cfg.WSHandshakeIPRate
 	}
@@ -290,8 +319,24 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	}
 
 	// A process that skipped the migrations must not report ready when the
-	// database comes back later: its schema was never checked.
-	readiness := readinessFor(db, schemaVerified)
+	// database comes back later: its schema was never checked. One cached,
+	// single-flight check answers /readyz and ufj_db_up: at most one
+	// database ping per second whatever the request and scrape rates.
+	readiness := httpapi.NewReadiness(readinessFor(db, schemaVerified), logger)
+	if reg != nil {
+		// Asked at scrape time on the scrape's goroutine, never on a tick.
+		// Same answer as /readyz: a process that skipped the migrations
+		// reports 0 even when the database answers.
+		reg.GaugeFunc("ufj_db_up", "1 when the database answered its last ping (cached 1 s, shared with /readyz, 2 s timeout) and the schema was verified at startup.",
+			func() float64 {
+				pctx, cancel := context.WithTimeout(context.Background(), dbUpTimeout)
+				defer cancel()
+				if readiness.Ping(pctx) != nil {
+					return 0
+				}
+				return 1
+			})
+	}
 
 	srv := &http.Server{
 		Handler: httpapi.NewHandler(logger, readiness, httpapi.BuildInfo{
@@ -300,13 +345,20 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 			Commit:           commit,
 			GameDataSHA256:   data.Hash,
 			GameDataFixtures: data.Fixtures,
-		}, ws, httpAcc),
+		}, ws, httpAcc, reg),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 16,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+
+	if metricsLn != nil {
+		stopMetrics := serveMetrics(metricsLn, reg, logger)
+		// Deferred after td.run, so it runs before it: the scrape's
+		// database ping ends before the database is closed.
+		defer stopMetrics()
 	}
 
 	serveErr := make(chan error, 1)
@@ -340,6 +392,40 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	}
 	logger.Info("server stopped")
 	return nil
+}
+
+// serveMetrics serves GET /metrics, and nothing else, on ln with a server
+// of its own. A failure of this listener is logged and does not stop the
+// game: the scraper's "up" goes to 0, which is the alert. The returned
+// function shuts the server down and waits for it.
+func serveMetrics(ln net.Listener, reg *metrics.Registry, logger *slog.Logger) (stop func()) {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", reg.Handler())
+	msrv := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       5 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    1 << 14,
+		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := msrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("metrics server stopped; the game keeps running without /metrics", "err", err)
+		}
+	}()
+	logger.Info("metrics listening", "addr", ln.Addr().String())
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		defer cancel()
+		if err := msrv.Shutdown(ctx); err != nil {
+			logger.Warn("metrics server shutdown", "err", err)
+		}
+		<-done
+	}
 }
 
 // invalidatingSink queues a landed fish, then drops the account's cached

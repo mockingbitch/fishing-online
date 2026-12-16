@@ -90,6 +90,18 @@ Giới hạn đã biết: người chơi sau CGNAT (mạng di động, trường
 - `/healthz`: server còn sống. Không chạm database.
 - `/readyz`: server và database. Client gọi mỗi 5 giây để hiện trạng thái server, nên không chặn ở proxy được. Server giới hạn số lần hỏi database của `/readyz` (security review S5, xem `services/server/README.md`).
 
+## Monitoring
+
+Thiết kế: `docs/design/phase-7-monitoring.md`. Danh sách số đo, label và dòng log `room summary`: `services/server/README.md`, mục "Monitoring".
+
+- Server mở `/metrics` (định dạng text của Prometheus) trên một cổng riêng, `METRICS_ADDR`; để trống là tắt. Chạy thẳng trên máy: `METRICS_ADDR=127.0.0.1:9464`. Trong container: `METRICS_ADDR=:9464` và **không** publish cổng đó; nếu buộc phải publish thì chỉ `127.0.0.1:9464:9464`.
+- nginx không proxy cổng này. `/metrics` trên cổng game trả 404, và qua nginx cũng 404 (`location /` chỉ phục vụ file có thật).
+- Không có xác thực: nội dung chỉ là số đếm, hash `game-data` và commit, không có định danh người chơi hay IP.
+- nginx gửi `X-Request-ID` (`$request_id`) sang server ở `/api/` và `/ws`; server ghi `request_id` vào log của request đó. Để nối với access log của nginx, thêm `$request_id` vào `log_format` ở khối `http`.
+- Log có `user_id` và IP. Thời gian giữ log và giữ số đo: chưa chốt.
+
+Chưa làm (chờ người dùng quyết): chạy Prometheus và Alertmanager, luật cảnh báo, kênh nhận cảnh báo, dịch vụ uptime bên ngoài gọi `/healthz` (Prometheus cùng máy không báo được khi chính máy đó chết).
+
 ## Phát hành
 
 Client và server phải cùng một bản `game-data`: server từ chối client lệch hash (`docs/design/phase-7-game-data-version.md` mục 13.2).
@@ -135,7 +147,7 @@ Server có thể cần thêm biến tùy bản (khóa dev, cờ dev); nếu nó 
 ## Chưa làm
 
 - Dựng trên máy thật có TLS và tên miền; khối `ufj-tls.conf.example` chưa chạy.
-- Monitoring (Phase 7, làm sau).
+- Prometheus, Alertmanager, luật cảnh báo (mục "Monitoring").
 - Sao lưu PostgreSQL, quyền tài khoản database.
 - Ghim hash `game-data` mong đợi của server qua biến môi trường (`docs/content/backlog.md`, dòng "Yêu cầu deploy cho phiên bản game-data").
 - CD, CDN.

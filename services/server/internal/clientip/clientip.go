@@ -157,6 +157,14 @@ func (r *Resolver) Trusted() []string {
 	return out
 }
 
+// PeerTrusted reports whether the TCP peer ("ip:port") is a trusted proxy,
+// so headers only a proxy may set (X-Request-ID) can be believed. A nil
+// Resolver trusts nobody. It never logs.
+func (r *Resolver) PeerTrusted(remoteAddr string) bool {
+	peer, ok := parseAddr(remoteAddr)
+	return ok && r.isTrusted(peer)
+}
+
 func (r *Resolver) isTrusted(a netip.Addr) bool {
 	if r == nil {
 		return false

@@ -1,12 +1,17 @@
 package httpapi
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"time"
 
 	"github.com/ufj/server/internal/clientip"
+	"github.com/ufj/server/internal/logging"
+	"github.com/ufj/server/internal/metrics"
 )
 
 // statusRecorder remembers the status code and body size of a response.
@@ -35,27 +40,80 @@ func (r *statusRecorder) Write(b []byte) (int, error) {
 // Unwrap lets http.ResponseController reach the underlying writer.
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
-// logRequests logs every request. With trusted proxies the client address
-// they forwarded is logged as "client" next to the TCP peer ("remote").
-func logRequests(logger *slog.Logger, clientIP *clientip.Resolver, next http.Handler) http.Handler {
+// RequestIDHeader carries the request id: taken from nginx ($request_id)
+// when well formed, generated otherwise, and sent back on the response.
+const RequestIDHeader = "X-Request-ID"
+
+// requestID returns the id the request arrived with when a trusted proxy
+// (TRUSTED_PROXIES) sent it and it is exactly 32 lower-case hex characters
+// (nginx's $request_id); otherwise a fresh one. A client cannot choose the
+// id that goes into every log line of its request: from any other peer the
+// header is ignored, and a malformed one is replaced rather than cleaned.
+// A nil resolver (no account endpoints: DATABASE_OPTIONAL, tests) trusts
+// nobody.
+func requestID(r *http.Request, clientIP *clientip.Resolver) string {
+	if id := r.Header.Get(RequestIDHeader); validRequestID(id) && clientIP.PeerTrusted(r.RemoteAddr) {
+		return id
+	}
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+)
+	return hex.EncodeToString(b[:])
+}
+
+func validRequestID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// healthRoutes are logged at Debug when they succeed: every open client
+// asks /readyz every 5 s, which would drown the Info log.
+var healthRoutes = map[string]bool{"/healthz": true, "/readyz": true}
+
+// logRequests gives every request an id (in its context, so the handlers'
+// *Context log calls carry request_id, and on the response), logs it, and
+// counts it in the metrics. With trusted proxies the client address they
+// forwarded is logged as "client" next to the TCP peer ("remote").
+func logRequests(logger *slog.Logger, clientIP *clientip.Resolver, m *httpMetrics, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		id := requestID(r, clientIP)
+		w.Header().Set(RequestIDHeader, id)
+		// The mux writes Pattern on the request it is given, so this
+		// request, not the caller's, is the one to read it from.
+		r = r.WithContext(logging.WithRequestID(r.Context(), id))
 		rec := &statusRecorder{ResponseWriter: w}
 		next.ServeHTTP(rec, r)
 		if rec.status == 0 {
 			rec.status = http.StatusOK // handler returned without writing
 		}
+		elapsed := time.Since(start)
+		route := routeLabel(r.Pattern)
+		m.observe(route, rec.status, elapsed)
 
 		level := slog.LevelInfo
-		if rec.status >= 500 {
+		switch {
+		case rec.status >= 500:
 			level = slog.LevelWarn
+		case rec.status < 300 && healthRoutes[route]:
+			level = slog.LevelDebug
+		}
+		if !logger.Enabled(r.Context(), level) {
+			return
 		}
 		attrs := []any{
 			"method", r.Method,
 			"path", r.URL.Path,
 			"status", rec.status,
 			"bytes", rec.bytes,
-			"duration_ms", float64(time.Since(start).Microseconds()) / 1000,
+			"duration_ms", float64(elapsed.Microseconds()) / 1000,
 			"remote", r.RemoteAddr,
 		}
 		if clientIP != nil {
@@ -81,4 +139,78 @@ func recoverPanics(logger *slog.Logger, next http.Handler) http.Handler {
 		}()
 		next.ServeHTTP(w, r)
 	})
+}
+
+// httpMetrics are ufj_http_requests_total{route,code} and
+// ufj_http_request_duration_seconds{route}. A nil *httpMetrics ignores
+// everything.
+type httpMetrics struct {
+	requests *metrics.CounterVec
+	duration *metrics.HistogramVec
+}
+
+// requestBuckets are the bounds of ufj_http_request_duration_seconds: a
+// login hashes with argon2 (tens of milliseconds to a second under load).
+var requestBuckets = []time.Duration{
+	5 * time.Millisecond, 25 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond,
+	500 * time.Millisecond, time.Second, 2500 * time.Millisecond, 5 * time.Second,
+}
+
+// The route set is the mux's own registered patterns (about a dozen), the
+// codes a fixed list: the bounds only catch a programming mistake.
+const (
+	maxRequestSeries  = 256
+	maxDurationSeries = 32
+)
+
+func newHTTPMetrics(reg *metrics.Registry) *httpMetrics {
+	if reg == nil {
+		return nil
+	}
+	return &httpMetrics{
+		requests: reg.CounterVec("ufj_http_requests_total",
+			"HTTP requests by mux route pattern and status code (/ws counted when the socket ends, 101 for an upgrade).",
+			[]string{"route", "code"}, maxRequestSeries),
+		duration: reg.HistogramVec("ufj_http_request_duration_seconds",
+			"HTTP request duration by mux route pattern; /ws is left out (its duration is the life of the socket).",
+			[]string{"route"}, requestBuckets, maxDurationSeries),
+	}
+}
+
+func (m *httpMetrics) observe(route string, status int, d time.Duration) {
+	if m == nil {
+		return
+	}
+	m.requests.With(route, codeLabel(status)).Inc()
+	if route != "/ws" {
+		m.duration.With(route).Observe(d)
+	}
+}
+
+// routeLabel is the pattern the mux matched. Every pattern is a literal
+// this package registered; a request the mux answered itself (a redirect
+// to a cleaned path) has none and counts under the catch-all "/". The raw
+// path is never a label (design section 2.6).
+func routeLabel(pattern string) string {
+	if pattern == "" {
+		return "/"
+	}
+	return pattern
+}
+
+// knownCodes are the status codes kept as their own label value; any other
+// is "other".
+var knownCodes = func() map[int]string {
+	m := map[int]string{}
+	for _, c := range []int{101, 200, 201, 204, 301, 302, 304, 307, 308, 400, 401, 403, 404, 405, 409, 413, 415, 422, 429, 500, 502, 503, 504} {
+		m[c] = strconv.Itoa(c)
+	}
+	return m
+}()
+
+func codeLabel(status int) string {
+	if s, ok := knownCodes[status]; ok {
+		return s
+	}
+	return "other"
 }
