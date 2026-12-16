@@ -10,6 +10,7 @@ import type { Camera } from '@babylonjs/core/Cameras/camera';
 import type { FreeCamera as FreeCameraType } from '@babylonjs/core/Cameras/freeCamera';
 import { Vector3 } from '@babylonjs/core/Maths/math.vector';
 import type { Scene } from '@babylonjs/core/scene';
+import type { HdrFilterHold } from './hdrFilterHold';
 import fishingFile from '@ufj/game-data/fishing';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { adaptationTarget, adaptStep, horizontalIlluminance, luminance, meanIrradiance, type SceneLights } from './adaptation';
@@ -28,9 +29,9 @@ const KOSCHMIEDER = 3.912;
 export const NOON_FRAC = noonFrac(skyConfig.sun);
 
 /** The probe's modules, loaded once per page; started as soon as a SkyLighting exists (in parallel with the sky materials). */
-let probeModules: Promise<[typeof import('@babylonjs/core/Probes/reflectionProbe'), typeof import('@babylonjs/core/Materials/Textures/Filtering/hdrFiltering'), typeof import('@babylonjs/core/Cameras/freeCamera')]> | null = null;
+let probeModules: Promise<[typeof import('@babylonjs/core/Probes/reflectionProbe'), typeof import('@babylonjs/core/Materials/Textures/Filtering/hdrFiltering'), typeof import('@babylonjs/core/Cameras/freeCamera'), typeof import('./hdrFilterHold')]> | null = null;
 function loadProbeModules() {
-  probeModules ??= Promise.all([import('@babylonjs/core/Probes/reflectionProbe'), import('@babylonjs/core/Materials/Textures/Filtering/hdrFiltering'), import('@babylonjs/core/Cameras/freeCamera')]);
+  probeModules ??= Promise.all([import('@babylonjs/core/Probes/reflectionProbe'), import('@babylonjs/core/Materials/Textures/Filtering/hdrFiltering'), import('@babylonjs/core/Cameras/freeCamera'), import('./hdrFilterHold')]);
   return probeModules;
 }
 
@@ -92,7 +93,8 @@ function smooth(t: number): number {
  * The probe, as the Phase 6 spike settled it: every refresh makes a NEW ReflectionProbe
  * whose render list is the probe sky only, renders it once (through customRenderTargets:
  * nothing else would render it), prefilters it in place with HDRFiltering (which releases
- * the probe's own render texture, so it can never render again), makes it the scene's
+ * the probe's own render texture, so it can never render again; its shader is kept compiled
+ * from one probe to the next by HdrFilterHold), makes it the scene's
  * environment and disposes the previous one. A new texture each time also recomputes the
  * diffuse spherical harmonics, so night light is not left with noon colours. The
  * environment is assigned only once a probe exists: a PBR material waits for a pending
@@ -422,6 +424,8 @@ export class SkyLighting {
     this.fallback = null;
     this.camera?.dispose();
     this.camera = null;
+    this.filterHold?.release();
+    this.filterHold = null;
   }
 
   private blendWeather() {
@@ -479,7 +483,7 @@ export class SkyLighting {
         throw new Error('sky probe failure requested for diagnostics');
       }
       // Loaded with the first probe, not at start-up: the world draws before any probe exists anyway.
-      const [{ ReflectionProbe }, { HDRFiltering }, { FreeCamera }] = await loadProbeModules();
+      const [{ ReflectionProbe }, { HDRFiltering }, { FreeCamera }, { HdrFilterHold: Hold }] = await loadProbeModules();
       // The first probe is small and cheaply filtered so the lake gets its light quickly (design: within 2 s);
       // the full one follows on the next frame.
       const first = this.probesMade === 0 && !this.schedule.failing;
@@ -511,6 +515,9 @@ export class SkyLighting {
       if (!engine.getCaps().textureLOD || !(engine as unknown as { _features?: { allowTexturePrefiltering?: boolean } })._features?.allowTexturePrefiltering) {
         throw new Error('HDR prefiltering is not available on this device');
       }
+      // The steady probes' filter shader stays compiled from one probe to the next (hdrFilterHold.ts);
+      // the first, cheaper probe's is made once per scene and not kept.
+      if (!first) (this.filterHold ??= new Hold(engine)).hold(quality, texture.gammaSpace);
       await new HDRFiltering(engine, { quality }).prefilter(texture);
       if (this.disposed) {
         probe.dispose();
@@ -548,6 +555,8 @@ export class SkyLighting {
   }
 
   private camera: Camera | null = null;
+  /** Keeps the probe filter's shader compiled between probes; released with the sky. */
+  private filterHold: HdrFilterHold | null = null;
 
   private probeCamera(Free: typeof FreeCameraType): Camera {
     if (!this.camera) {
