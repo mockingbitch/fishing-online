@@ -112,6 +112,31 @@ export const skyConfig = {
     deckUpShare: 0.5,
     /** Below this cover the deck in the probe fades with the cover (its gain is divided by at least this). */
     deckMinCover: 0.05,
+    /**
+     * The same for the twilight glow on the horizon (per unit of its peak radiance as lit: twilightGlow ×
+     * twilight × probeOverlayScale × environmentIntensity) and for the night sky with the moon (per unit of
+     * nightHorizon × night, as lit). Measured on SwiftShader 2026-12-16 as the difference in the probe's up
+     * irradiance with and without that part (clear sky, fresh probes from −13° to +19°): glow 0.0291 at every
+     * sun height, night 0.275–0.281 (the moon's share moves a little with it). They follow from the shapes the
+     * overlay shader draws, not from the GPU, but are `assumed` on other GPUs. The stars bring at most about 1 %
+     * of the probe's up irradiance (−8°) and are left to the sky's curve.
+     */
+    glowUpShare: 0.029,
+    nightUpShare: 0.28,
+    /**
+     * A probe is made early, before the day has moved jumpDayFrac, once environmentIntensity has to be
+     * corrected by more than this factor either way between probes (environmentIntensityBetweenProbes):
+     * the light still adds up, but the sky the water mirrors is the old one (the twilight glow coming in at
+     * sunset is mirrored by the water and not by the up irradiance the correction keeps; at the start of
+     * sunrise under cloud the water mirrors a night sky ~30 % brighter and bluer than the grey deck). Never
+     * sooner than earlyMinS after the last probe started, so at worst one probe in that many seconds (a probe
+     * blocks the main thread ~1–2 s on SwiftShader). Both `assumed`. Measured 2026-12-16 (?fake, SwiftShader,
+     * clock at the real day's speed through 0.13 of the day around sunrise and around sunset, clear and
+     * overcast): 12 probes per window without it, 13–14 with 2, 14 with 1.5; the largest step at a landing
+     * under a clear sky at sunset ×1.57 with 2, ×1.31 with 1.5.
+     */
+    earlyCorrection: 1.5,
+    earlyMinS: 6,
   },
   /**
    * The flat fallback cube (probe failed) is one grey; its brightness is matched to what a

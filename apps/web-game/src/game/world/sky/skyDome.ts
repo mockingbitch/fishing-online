@@ -14,6 +14,14 @@ export const PROBE_LAYER = 0x10000000;
 
 type RGB = [number, number, number];
 
+/**
+ * The cloud deck's opacity at full cover, and how much of the overlay's own light (night sky, glow,
+ * stars, moon) it takes away at that opacity: the overlay shader's numbers, also used by SkyLighting to
+ * know how bright each part of the probe is.
+ */
+export const DECK_ALPHA = 0.94;
+export const DECK_DIMS_LIGHT = 0.6;
+
 /** Everything the dome needs for one frame. Filled by SkyLighting, read by SkyDome.apply. */
 export interface SkyState {
   /** Unit vectors towards the sun and the moon. */
@@ -135,11 +143,11 @@ void main(void) {
   // Cloud deck: covers the Preetham sky (and its sun) with a flat grey, a little lighter on the sun's side.
   float sunSide = 0.85 + 0.25 * max(dot(d, sunDir), 0.0);
   vec3 cloud = cloudColor * sunSide * mix(0.9, 1.05, up);
-  float alpha = cover * 0.94;
-  vec3 color = cloud * alpha + light * (1.0 - alpha * 0.6);
+  float alpha = cover * ${DECK_ALPHA.toFixed(3)};
+  vec3 color = cloud * alpha + light * (1.0 - alpha * ${DECK_DIMS_LIGHT.toFixed(3)});
 
 #ifdef PROBE
-  color = cloud * alpha * cloudProbe + light * (1.0 - alpha * 0.6);
+  color = cloud * alpha * cloudProbe + light * (1.0 - alpha * ${DECK_DIMS_LIGHT.toFixed(3)});
   // Ground under the horizon: the water reflects it, and it lights things from below.
   float below = smoothstep(0.0, -0.06, d.y);
   color = mix(color, groundColor, below);

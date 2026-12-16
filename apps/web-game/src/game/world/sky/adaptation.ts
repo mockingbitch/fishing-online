@@ -78,27 +78,49 @@ export function adaptStep(current: number, target: number, frameSeconds: number,
 }
 
 /**
- * scene.environmentIntensity between two sky probes, with the cloud deck kept at its radiance now.
+ * scene.environmentIntensity between two sky probes, with each part of the probe's sky that follows its
+ * own curve kept at its radiance now.
  *
- * The probe holds the sky divided by the sky's brightness when it was rendered, and the cloud deck at
- * the radiance it had then (also divided by that brightness). `base` (∝ the sky's brightness now) makes
- * the sky part right between probes, but scales the deck by the SKY's curve: around sunrise and sunset
- * under cloud the deck takes over from the night fill (or gives it back) much faster than the sky
- * brightens, so a probe from 24 s before left the lake far too dark or too bright and the next probe
- * changed it at once (measured 2026-12-16: ×0.5 to ×2.3 in view brightness when a probe landed). The
- * difference between the deck now and the deck as drawn is added to the probe's up irradiance.
+ * The probe holds the sky divided by the sky's brightness when it was rendered (skyConfig.skyRadiance),
+ * and `base` (∝ that brightness now) multiplies it back, which keeps the Preetham sky and the ground
+ * right between probes. Three parts of the probe change on curves of their own and were scaled by the
+ * wrong one: the cloud deck (under cloud at sunrise and sunset it takes over from the night fill much
+ * faster than the sky brightens), the twilight glow on the horizon (full from −3° to −1°, gone by +3°,
+ * while the sky's brightness doubles) and the night sky with the moon (gone between −8° and −1°). A probe
+ * 0.01 of the day old (24 s of the real day) left the lake too dark or too bright and the next probe
+ * changed it at once (measured 2026-12-16 on SwiftShader, view brightness at a landing: under cloud
+ * ×0.5 to ×2.3 from the deck; under a clear sky ×0.68 to ×2.0, the glow, which the water mirrors).
+ * For each part the difference between its radiance now and as the probe drew it (scaled by `base`) is
+ * added to the probe's up irradiance.
+ *
+ * Allocation-free: the parts are parallel arrays of the same length.
  *
  * @param base environmentIntensity that keeps the probe's sky part right now
  * @param radianceNow the sky's brightness now (skyConfig.skyRadiance), the same curve `base` follows
  * @param radianceThen the sky's brightness when the probe was rendered
- * @param deckThen radiance of the cloud deck in the probe when it was rendered
- * @param deckNow radiance of the cloud deck now
+ * @param partsThen radiance of each part in the probe when it was rendered (as lit: after environmentIntensity)
+ * @param partsNow radiance of each part now
  * @param probeUp luminance of the probe's up irradiance (its spherical polynomial), before environmentIntensity
- * @param deckUpShare up irradiance of the probe per unit of deck radiance (skyConfig.probe.deckUpShare)
+ * @param upShares up irradiance of the probe per unit of each part's radiance (skyConfig.probe)
  */
-export function environmentIntensityBetweenProbes(base: number, radianceNow: number, radianceThen: number, deckThen: number, deckNow: number, probeUp: number, deckUpShare: number): number {
-  if (!(probeUp > 0) || !(radianceThen > 0) || !Number.isFinite(deckThen) || !Number.isFinite(deckNow) || !Number.isFinite(radianceNow)) return base;
-  const deckAsDrawn = (deckThen * radianceNow) / radianceThen;
-  const corrected = base + (deckUpShare * (deckNow - deckAsDrawn)) / probeUp;
+export function environmentIntensityBetweenProbes(
+  base: number,
+  radianceNow: number,
+  radianceThen: number,
+  partsThen: ArrayLike<number>,
+  partsNow: ArrayLike<number>,
+  probeUp: number,
+  upShares: ArrayLike<number>,
+): number {
+  if (!(probeUp > 0) || !(radianceThen > 0) || !Number.isFinite(radianceNow)) return base;
+  const scale = radianceNow / radianceThen;
+  let missing = 0;
+  for (let i = 0; i < upShares.length; i++) {
+    const then = partsThen[i] as number;
+    const now = partsNow[i] as number;
+    if (!Number.isFinite(then) || !Number.isFinite(now)) return base;
+    missing += (upShares[i] as number) * (now - then * scale);
+  }
+  const corrected = base + missing / probeUp;
   return Number.isFinite(corrected) ? Math.max(0, corrected) : base;
 }

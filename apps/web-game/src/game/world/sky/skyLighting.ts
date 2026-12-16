@@ -15,7 +15,7 @@ import fishingFile from '@ufj/game-data/fishing';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { adaptationTarget, adaptStep, environmentIntensityBetweenProbes, horizontalIlluminance, luminance, meanIrradiance, type SceneLights } from './adaptation';
 import { ProbeSchedule } from './probeSchedule';
-import { createSkyState, PROBE_LAYER, type SkyDome, type SkyState } from './skyDome';
+import { createSkyState, DECK_ALPHA, DECK_DIMS_LIGHT, PROBE_LAYER, type SkyDome, type SkyState } from './skyDome';
 import { nightWeight, periodWeights, sampleColor, sampleNumber, skyConfig, type PeriodLook, type WeatherLook } from './skyConfig';
 import { createWeatherMix, moonDir, noonFrac, sunDir, WEATHER_IDS, type SkyDirection, type WeatherMix } from './worldTime';
 
@@ -24,6 +24,16 @@ export const PERIODS: readonly { id: string; startFrac: number }[] = fishingFile
 
 /** ln(1 / 0.02): exponential fog of this density over a distance d leaves 2 % contrast at d = 3.912 / density. */
 const KOSCHMIEDER = 3.912;
+
+/** Parts of the probe's sky whose radiance follows its own curve, not skyConfig.skyRadiance (environmentIntensityBetweenProbes). */
+const PART_DECK = 0;
+const PART_GLOW = 1;
+const PART_NIGHT = 2;
+const PART_UP_SHARES: readonly number[] = [skyConfig.probe.deckUpShare, skyConfig.probe.glowUpShare, skyConfig.probe.nightUpShare];
+/** Radiance as lit (after the overlay's gain and environmentIntensity) per unit of the overlay's colour. */
+const OVERLAY_LIT = skyConfig.probeOverlayScale * skyConfig.environmentIntensity;
+const GLOW_LUMINANCE = luminance(...skyConfig.twilightGlow);
+const NIGHT_LUMINANCE = luminance(...skyConfig.nightHorizon);
 
 /** Midday of the drawn sun path: what is shown before the server says what time it is. */
 export const NOON_FRAC = noonFrac(skyConfig.sun);
@@ -103,9 +113,9 @@ function smooth(t: number): number {
  *
  * The probe is rendered with the sky's expected brightness divided out (SkyState.probeSkyGain
  * and probeOverlayGain: skyConfig scale / skyRadiance) and environmentIntensity multiplies it back every frame, so the
- * light follows the sun smoothly between two probes instead of stepping every 30 s. The cloud deck's
- * radiance follows its own curve, so environmentIntensity also makes up the difference between the deck
- * the probe holds and the deck now (adaptation.ts environmentIntensityBetweenProbes).
+ * light follows the sun smoothly between two probes instead of stepping every 30 s. The cloud deck, the
+ * twilight glow and the night sky follow curves of their own, so environmentIntensity also makes up the
+ * difference between each as the probe holds it and as it is now (adaptation.ts environmentIntensityBetweenProbes).
  */
 export class SkyLighting {
   readonly state: SkyState = createSkyState();
@@ -140,12 +150,17 @@ export class SkyLighting {
   /** Environments made so far, probes and flat fallbacks alike (a failing probe still ends the snap). */
   private environmentsMade = 0;
   private readonly keyScratch = new Color3();
-  /** This frame's sky brightness (skyConfig.skyRadiance) and the radiance of the cloud deck the probe draws: what a probe rendered now holds. */
+  /**
+   * This frame's sky brightness (skyConfig.skyRadiance) and the radiance (as lit) of the parts of the probe's
+   * sky that follow their own curves (PART_*): what a probe rendered now holds.
+   */
   private frameRadiance = Number.NaN;
-  private frameDeck = Number.NaN;
-  /** The same for the probe that is the environment (NaN for none or the flat fallback, which has no deck). */
+  private readonly frameParts = new Float64Array(PART_UP_SHARES.length).fill(Number.NaN);
+  /** The same for the probe that is the environment (NaN for none or the flat fallback). */
   private envRadiance = Number.NaN;
-  private envDeck = Number.NaN;
+  private readonly envParts = new Float64Array(PART_UP_SHARES.length).fill(Number.NaN);
+  /** environmentIntensity over what the sky's curve alone gives this frame (1: no correction). */
+  private correction = 1;
 
   private dayFrac = NOON_FRAC;
   private weather: WeatherMix = createWeatherMix();
@@ -176,7 +191,8 @@ export class SkyLighting {
     this.refreshS = options.refreshS;
     // Start fetching the probe's code now, not when the first probe is due.
     void loadProbeModules().catch(() => {});
-    this.schedule = new ProbeSchedule({ refreshS: options.refreshS, jumpDayFrac: skyConfig.probe.jumpDayFrac, jumpCover: skyConfig.probe.jumpCover, retryAfterRefreshes: skyConfig.probe.retryAfterRefreshes });
+    const { jumpDayFrac, jumpCover, retryAfterRefreshes, earlyCorrection, earlyMinS } = skyConfig.probe;
+    this.schedule = new ProbeSchedule({ refreshS: options.refreshS, jumpDayFrac, jumpCover, retryAfterRefreshes, earlyCorrection, earlyMinS });
     const periods: Record<string, number> = {};
     for (const period of PERIODS) periods[period.id] = 0;
     this.look = { night: 0, lightLevel: 1, shadowDarkness: 0.1, weather: this.weather, periods, skyLight: [1, 1, 1], illuminance: 1, illuminanceClear: 1, illuminanceWeather: 1, cloudRadiance: 0, keyLight: [0, 0, 0], skyRadiance: 0, adaptation: 1, sunElevationDeg: 90, dayFrac: NOON_FRAC };
@@ -340,20 +356,26 @@ export class SkyLighting {
     look.illuminanceClear = Math.max(illuminanceClear, floorClear);
     look.illuminanceWeather = direct + fillPart + cloudRadiance * cover;
     // The deck in the probe: its colour curve (also what the display sky shows) scaled to that radiance.
-    const deckLum = luminance(cloud[0], cloud[1], cloud[2]) * 0.94 * Math.max(cover, skyConfig.probe.deckMinCover) * skyConfig.probeOverlayScale * skyConfig.environmentIntensity;
+    const deckLum = luminance(cloud[0], cloud[1], cloud[2]) * DECK_ALPHA * Math.max(cover, skyConfig.probe.deckMinCover) * OVERLAY_LIT;
     state.probeCloudGain = deckLum > 1e-6 ? cloudRadiance / deckLum : 0;
     this.dome.apply(state);
-    // What a probe rendered this frame holds: the deck at this radiance (fading below deckMinCover).
+    // What a probe rendered this frame holds: the deck at this radiance (fading below deckMinCover), and
+    // the glow and the night sky as the overlay draws them (under the deck they lose DECK_DIMS_LIGHT of its opacity).
     this.frameRadiance = radiance;
-    this.frameDeck = deckLum > 1e-6 ? cloudRadiance * Math.min(1, cover / skyConfig.probe.deckMinCover) : 0;
+    const underDeck = 1 - DECK_ALPHA * DECK_DIMS_LIGHT * cover;
+    this.frameParts[PART_DECK] = deckLum > 1e-6 ? cloudRadiance * Math.min(1, cover / skyConfig.probe.deckMinCover) : 0;
+    this.frameParts[PART_GLOW] = OVERLAY_LIT * GLOW_LUMINANCE * state.twilight * underDeck;
+    this.frameParts[PART_NIGHT] = OVERLAY_LIT * NIGHT_LUMINANCE * state.night * underDeck;
     // The probe holds sky × scale / radiance(when rendered); multiplying by radiance(now) gives the
     // sky's real brightness, and between two probes it follows the sun smoothly instead of in steps.
-    // The cloud deck follows its own radiance, not the sky's (environmentIntensityBetweenProbes).
+    // The deck, the glow and the night sky follow their own radiance, not the sky's (environmentIntensityBetweenProbes).
     this.readEnvironmentLight();
     const base = skyConfig.environmentIntensity * radiance * (this.usingFallback ? sampleNumber(skyConfig.fallbackLevel, elevation) : 1);
     this.scene.environmentIntensity = this.usingFallback
       ? base
-      : environmentIntensityBetweenProbes(base, radiance, this.envRadiance, this.envDeck, this.frameDeck, luminance(lights.envUp[0], lights.envUp[1], lights.envUp[2]), skyConfig.probe.deckUpShare);
+      : environmentIntensityBetweenProbes(base, radiance, this.envRadiance, this.envParts, this.frameParts, luminance(lights.envUp[0], lights.envUp[1], lights.envUp[2]), PART_UP_SHARES);
+    // How far the probe in use is from the sky now: far enough, and the next probe comes early (ProbeSchedule).
+    this.correction = base > 0 ? this.scene.environmentIntensity / base : 1;
 
     // The light as numbers: what a line mirrors, and what the eye adapts to.
     this.key.diffuse.toArray(lights.keyColor);
@@ -402,8 +424,15 @@ export class SkyLighting {
       probeSize: this.probeSize,
       environmentIntensity: this.scene.environmentIntensity,
       /** Radiance of the cloud deck in the probe that is the environment, and now (environmentIntensityBetweenProbes). */
-      probeDeck: this.envDeck,
-      deckNow: this.frameDeck,
+      probeDeck: this.envParts[PART_DECK],
+      deckNow: this.frameParts[PART_DECK],
+      /** The same for the twilight glow and the night sky. */
+      probeGlow: this.envParts[PART_GLOW],
+      glowNow: this.frameParts[PART_GLOW],
+      probeNight: this.envParts[PART_NIGHT],
+      nightNow: this.frameParts[PART_NIGHT],
+      /** environmentIntensity over the sky's curve alone; beyond skyConfig.probe.earlyCorrection the next probe comes early. */
+      correction: this.correction,
       exposure: this.scene.imageProcessingConfiguration.exposure,
       keyIntensity: this.key.intensity,
       fillIntensity: this.fill.intensity,
@@ -464,7 +493,7 @@ export class SkyLighting {
   }
 
   private scheduleProbe(frameSeconds: number): void {
-    if (this.schedule.due(frameSeconds, this.dayFrac, this.weather.cover, this.refreshing || this.probesHeld || this.probesPaused || !this.dome.ready)) void this.makeProbe();
+    if (this.schedule.due(frameSeconds, this.dayFrac, this.weather.cover, this.refreshing || this.probesHeld || this.probesPaused || !this.dome.ready, this.correction)) void this.makeProbe();
   }
 
   /**
@@ -519,7 +548,7 @@ export class SkyLighting {
       probe.renderList?.push(...this.dome.probeMeshes);
       const texture = probe.cubeTexture;
       texture.activeCamera = this.probeCamera(FreeCamera);
-      let rendered: { radiance: number; deck: number };
+      let rendered: { radiance: number; parts: Float64Array };
       try {
         rendered = await this.renderedOnce(texture);
       } finally {
@@ -557,7 +586,7 @@ export class SkyLighting {
       probe = null;
       scene.environmentTexture = this.probe.cubeTexture;
       this.envRadiance = rendered.radiance;
-      this.envDeck = rendered.deck;
+      this.envParts.set(rendered.parts);
       previous?.dispose();
       if (this.schedule.failing) {
         this.schedule.success();
@@ -598,7 +627,7 @@ export class SkyLighting {
    * only its clear colour. So the target joins the frame only once it reports ready, and
    * "done" is the sixth face's onAfterRender, not an unbind. Rejects after ~10 s of frames.
    */
-  private renderedOnce(texture: RenderTargetTexture): Promise<{ radiance: number; deck: number }> {
+  private renderedOnce(texture: RenderTargetTexture): Promise<{ radiance: number; parts: Float64Array }> {
     const { scene } = this;
     return new Promise((resolve, reject) => {
       let frames = 0;
@@ -606,9 +635,9 @@ export class SkyLighting {
       const finish = (error?: Error) => {
         scene.onBeforeRenderObservable.remove(watchdog);
         texture.onAfterRenderObservable.remove(faces);
-        // The faces are drawn in one frame, after update(): its sky brightness and deck are what the probe holds.
+        // The faces are drawn in one frame, after update(): its sky brightness and parts are what the probe holds.
         if (error) reject(error);
-        else resolve({ radiance: this.frameRadiance, deck: this.frameDeck });
+        else resolve({ radiance: this.frameRadiance, parts: this.frameParts.slice() });
       };
       const faces = texture.onAfterRenderObservable.add((face) => {
         if (face === 5) finish();
@@ -640,7 +669,8 @@ export class SkyLighting {
     }
     const env: BaseTexture = this.fallback;
     this.scene.environmentTexture = env;
-    this.envRadiance = this.envDeck = Number.NaN;
+    this.envRadiance = Number.NaN;
+    this.envParts.fill(Number.NaN);
     this.environmentsMade++;
     this.probe?.dispose();
     this.probe = null;
