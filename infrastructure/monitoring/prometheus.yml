@@ -1,0 +1,33 @@
+# Prometheus for the game server (docs/design/phase-7-monitoring.md 2.7).
+# Run with the compose profile "monitoring" (docker-compose.yml); see
+# docs/deployment/README.md, "Monitoring".
+#
+# Retention is a command-line flag, not part of this file: docker-compose.yml
+# sets --storage.tsdb.retention.time (15 days, assumed).
+#
+# Check:
+#   docker run --rm --entrypoint promtool \
+#     -v "$PWD/infrastructure/monitoring:/etc/ufj-monitoring:ro" \
+#     prom/prometheus:v3.17.0 check config /etc/ufj-monitoring/prometheus.yml
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+# Relative to this file's directory.
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  # The server's METRICS_ADDR listener (":9464" inside its container, never
+  # published on the host). "server" is the compose service name, reached
+  # over the compose network. The alert rules select job="ufj".
+  - job_name: ufj
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["server:9464"]

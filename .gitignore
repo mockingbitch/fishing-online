@@ -18,3 +18,7 @@ services/server/server
 
 # Fixture game data written by make server-short-day / server-fixture
 .cache/
+
+# Filled Alertmanager config (receiver secrets or addresses); the example stays
+# in git
+infrastructure/monitoring/alertmanager.yml

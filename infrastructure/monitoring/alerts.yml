@@ -1,0 +1,222 @@
+# Alert rules for the game server (docs/design/phase-7-monitoring.md 2.7).
+# Metric names: services/server/README.md, "Monitoring".
+#
+# Every threshold and duration below is an assumption ("# assumed"): none has
+# been measured under real load or a playtest with real players. Revisit them
+# after the load test and the playtests (PLAN.md section 15, Phase 7).
+#
+# Tests: alerts.test.yml. Check both:
+#   docker run --rm --entrypoint promtool \
+#     -v "$PWD/infrastructure/monitoring:/etc/ufj-monitoring:ro" -w /etc/ufj-monitoring \
+#     prom/prometheus:v3.17.0 check rules alerts.yml
+#   ... test rules alerts.test.yml
+#
+# Note on increase(): the counters ufj_ws_join_rejected_total,
+# ufj_ws_closed_total and ufj_http_requests_total create a series on the first
+# event, so increase() does not see that first event (the series has no
+# earlier sample). The ufj_room_* and ufj_catch_writer_* counters exist from
+# startup at 0, so a single event there is seen.
+
+groups:
+  - name: ufj
+    rules:
+      # The server's /metrics did not answer: process dead, hung, or
+      # METRICS_ADDR wrong. A dead machine is NOT caught here (Prometheus runs
+      # on it); that needs an external uptime check of /healthz (undecided).
+      - alert: ServerDown
+        expr: up{job="ufj"} == 0
+        for: 1m # assumed
+        labels:
+          severity: critical
+        annotations:
+          summary: "Game server {{ $labels.instance }} is not answering /metrics"
+          description: "Read the server log, restart it. Players cannot connect while it is down."
+
+      # The process started again within 15 minutes (a panic in a room
+      # goroutine kills the process on purpose: there is no recover).
+      - alert: ServerRestarted
+        expr: changes(process_start_time_seconds{job="ufj"}[15m]) > 0 # assumed window
+        labels:
+          severity: warning
+        annotations:
+          summary: "Game server {{ $labels.instance }} restarted in the last 15 minutes"
+          description: "Look for a panic or an OOM kill in the log before the restart. Every room and every fight in progress was lost."
+
+      - alert: DatabaseDown
+        expr: ufj_db_up{job="ufj"} == 0
+        for: 1m # assumed
+        labels:
+          severity: critical
+        annotations:
+          summary: "Game server {{ $labels.instance }} cannot reach PostgreSQL"
+          description: "Nobody can sign in; landed fish queue up in the catch writer. Check PostgreSQL."
+
+      # A room ran fewer than 29 ticks a second (30 Hz target) while someone
+      # was in it: time.Ticker dropped ticks, game time slows down for players.
+      - alert: TicksDropped
+        expr: |
+          rate(ufj_room_ticks_total{job="ufj"}[1m]) < 29 # assumed
+          and on (job, instance, zone)
+          ufj_room_players{job="ufj"} > 0
+        for: 2m # assumed
+        labels:
+          severity: critical
+        annotations:
+          summary: "Room {{ $labels.zone }} runs at {{ $value | printf \"%.1f\" }} ticks/s"
+          description: "The server is CPU bound. Profile it (tick stats at LOG_LEVEL=debug), reduce load."
+
+      # p99 of the tick's busy time above half the 33.3 ms budget: the room
+      # still keeps up, but has little margin left.
+      - alert: TickSlow
+        expr: |
+          histogram_quantile(0.99,
+            sum by (job, instance, zone, le) (rate(ufj_room_tick_seconds_bucket{job="ufj"}[5m]))
+          ) > 0.016 # assumed (half of the 33.3 ms tick budget; a bucket bound)
+          and on (job, instance, zone)
+          ufj_room_players{job="ufj"} > 0
+        for: 10m # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "Room {{ $labels.zone }}: p99 tick time {{ $value | humanizeDuration }}"
+          description: "Ticks will start to drop if this grows past 33.3 ms. Compare with tick stats (LOG_LEVEL=debug)."
+
+      # A landed fish was not stored: the player lost it for good. Causes
+      # "shutdown" and "closed" happen after the metrics listener has closed
+      # and are only ever in the ERROR log.
+      - alert: CatchLost
+        expr: |
+          sum by (job, instance) (increase(ufj_catch_writer_dropped_total{job="ufj"}[10m])) > 0
+          or
+          sum by (job, instance) (increase(ufj_room_catches_lost_total{job="ufj"}[10m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Landed fish were not stored on {{ $labels.instance }}"
+          description: "Players lost catches. The full records are in the log lines \"catch record dropped\" and \"catch not recorded\"; re-insert them by hand."
+
+      - alert: CatchQueueBacklog
+        expr: ufj_catch_writer_queue_depth{job="ufj"} > 100 # assumed (queue holds 4096)
+        for: 2m # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} catches waiting to be written on {{ $labels.instance }}"
+          description: "The database is slow or failing (see ufj_catch_writer_retries_total). At 4096 the queue drops catches."
+
+      # An angler was reset because its state was not finite: a simulation
+      # bug, the player lost the cast without a result.
+      - alert: AnglerReset
+        expr: increase(ufj_room_angler_resets_total{job="ufj"}[1h]) > 0 # assumed window
+        labels:
+          severity: warning
+        annotations:
+          summary: "Room {{ $labels.zone }}: an angler was reset (non-finite state)"
+          description: "Simulation bug. Find the ERROR line \"angler reset\" (why, phase, tension) and open an issue."
+
+      # Clients with another game data hash than the server: an old client
+      # still cached after a deploy, or client and server built apart.
+      - alert: GameDataMismatch
+        expr: |
+          sum by (job, instance) (
+            increase(ufj_ws_join_rejected_total{job="ufj", reason="game_data_mismatch"}[10m])
+          ) > 5 # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} joins refused for a game data mismatch in 10 minutes"
+          description: "Compare GET /api/v1/version gameDataSha256 with dist/game-data.sha256; check that index.html is not cached (docs/deployment/README.md, Phát hành)."
+
+      # The lake has been full for 30 minutes and people were turned away.
+      # session_full has no zone label, so the rejection side is per server.
+      - alert: RoomFull
+        expr: |
+          (
+            min_over_time(ufj_room_players{job="ufj"}[30m]) # assumed window
+            >= on (job, instance, zone) ufj_room_capacity{job="ufj"}
+          )
+          and on (job, instance)
+          (
+            sum by (job, instance) (
+              increase(ufj_ws_join_rejected_total{job="ufj", reason="session_full"}[30m])
+            ) > 0
+          )
+        labels:
+          severity: warning
+        annotations:
+          summary: "Room {{ $labels.zone }} full for 30 minutes and refusing players"
+          description: "Not enough capacity, or seats held by idle or hostile clients (security review S3)."
+
+      - alert: WSNearLimit
+        expr: |
+          ufj_ws_connections{job="ufj"}
+            / on (job, instance) (ufj_ws_max_connections{job="ufj"} > 0)
+          > 0.8 # assumed
+        for: 5m # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of WS_MAX_CONNECTIONS in use on {{ $labels.instance }}"
+          description: "New players get 503 at the limit. Raise WS_MAX_CONNECTIONS, or look for clients holding sockets (security review S2)."
+
+      # Many 429 on login/register: password guessing, or TRUSTED_PROXIES is
+      # wrong and every player shares the proxy's address (security review S1).
+      - alert: AuthRateLimited
+        expr: |
+          sum by (job, instance) (
+            increase(ufj_http_requests_total{job="ufj", route=~"/api/v1/auth/(login|register)", code="429"}[10m])
+          ) > 50 # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} rate-limited login/register requests in 10 minutes"
+          description: "Password guessing, or a wrong TRUSTED_PROXIES (check the \"client\" field of the http request log lines and the X-Forwarded-For WARN)."
+
+      # Share of 5xx over every route but /ws (a socket's status is counted
+      # when it ends). /readyz is included: its 503 is what players' status
+      # indicator shows. Few requests make the share jumpy (one 500 out of
+      # three requests is 33 %).
+      - alert: HTTP5xx
+        expr: |
+          sum by (job, instance) (rate(ufj_http_requests_total{job="ufj", route!="/ws", code=~"5.."}[5m]))
+            /
+          sum by (job, instance) (rate(ufj_http_requests_total{job="ufj", route!="/ws"}[5m]))
+          > 0.05 # assumed
+        for: 5m # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of HTTP requests fail with 5xx on {{ $labels.instance }}"
+          description: "Read the ERROR lines \"account endpoint\" and the http request lines with status 5xx."
+
+      - alert: SlowConsumers
+        expr: |
+          sum by (job, instance) (
+            increase(ufj_ws_closed_total{job="ufj", reason="slow_consumer"}[10m])
+          ) > 10 # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} sockets closed as slow consumers in 10 minutes"
+          description: "Bandwidth or network trouble between the server and players."
+
+      - alert: MemoryHigh
+        expr: process_resident_memory_bytes{job="ufj"} > 1.5e9 # assumed; set from the machine's real RAM
+        for: 10m # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "Game server {{ $labels.instance }} uses {{ $value | humanize1024 }}B of memory"
+          description: "Risk of an OOM kill. Look for a goroutine leak (go_goroutines) or growth in a room."
+
+      - alert: FDsHigh
+        expr: |
+          process_open_fds{job="ufj"}
+            / on (job, instance) (process_max_fds{job="ufj"} > 0)
+          > 0.8 # assumed
+        for: 5m # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of file descriptors in use on {{ $labels.instance }}"
+          description: "Raise the ulimit (nofile) of the server, or find what holds sockets open."

@@ -174,4 +174,4 @@ node tools/assets/cli.mjs publish --to prototypes/feel/public/assets --include-c
 
 Protocol: sửa `packages/game-protocol/proto/`, rồi `npm run generate -w @ufj/game-protocol` (sinh code Go vào `services/server/internal/protocol` và TypeScript vào `gen/ts`); `npm test -w @ufj/game-protocol` fail nếu code sinh ra lệch.
 
-Chưa có CI. Thư mục chưa là git repo.
+Chưa có CI (PLAN.md mục 8.1 ghi CI là việc của MVP). Repo là git, có remote GitHub; chưa có workflow nào.

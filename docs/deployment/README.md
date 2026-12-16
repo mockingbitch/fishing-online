@@ -100,7 +100,53 @@ Thiết kế: `docs/design/phase-7-monitoring.md`. Danh sách số đo, label v�
 - nginx gửi `X-Request-ID` (`$request_id`) sang server ở `/api/` và `/ws`; server ghi `request_id` vào log của request đó. Để nối với access log của nginx, thêm `$request_id` vào `log_format` ở khối `http`.
 - Log có `user_id` và IP. Thời gian giữ log và giữ số đo: chưa chốt.
 
-Chưa làm (chờ người dùng quyết): chạy Prometheus và Alertmanager, luật cảnh báo, kênh nhận cảnh báo, dịch vụ uptime bên ngoài gọi `/healthz` (Prometheus cùng máy không báo được khi chính máy đó chết).
+### Prometheus và Alertmanager
+
+Cấu hình ở `infrastructure/monitoring/`: `prometheus.yml` (job `ufj`, scrape 15 s vào `server:9464`), `alerts.yml` (16 cảnh báo của thiết kế mục 2.7, **mọi ngưỡng là giả định**, ghi `# assumed`), `alerts.test.yml` (test của từng cảnh báo), `alertmanager.yml.example`. Hai process này là công cụ vận hành, không nằm trên đường đi của request: server không gọi chúng, tắt chúng thì game vẫn chạy như cũ. Cách đọc bất biến 8 này chưa được người dùng chốt (PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8").
+
+Chạy cùng server trong compose (profile `full`, server đã đặt `METRICS_ADDR=:9464` và không publish cổng đó):
+
+```bash
+docker compose --profile full --profile monitoring up -d
+```
+
+Image ghim theo digest trong `docker-compose.yml` (`prom/prometheus:v3.17.0`, `prom/alertmanager:v0.35.1`). Số đo giữ 15 ngày (giả định, đổi bằng `PROMETHEUS_RETENTION`). Server chạy thẳng trên máy (không qua compose) thì Prometheus trong container không tới được `127.0.0.1:9464` của máy; trường hợp này chưa có cấu hình sẵn và chưa kiểm.
+
+Hai giao diện chỉ nghe ở loopback của máy chủ: Prometheus `127.0.0.1:9090`, Alertmanager `127.0.0.1:9093` (đổi bằng `PROMETHEUS_PORT`, `ALERTMANAGER_PORT`). Không mở chúng qua nginx. Xem từ máy mình qua SSH tunnel:
+
+```bash
+ssh -N -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 <người dùng>@<máy chủ>
+# rồi mở http://127.0.0.1:9090 (Alerts, Graph) và http://127.0.0.1:9093
+```
+
+Kênh nhận cảnh báo **chưa chọn**. `alertmanager.yml.example` có một receiver `default` để trống: cảnh báo hiện trong giao diện Alertmanager và không gửi đi đâu. Khi đã chọn kênh:
+
+1. Chép `infrastructure/monitoring/alertmanager.yml.example` thành `infrastructure/monitoring/alertmanager.yml` (đã có trong `.gitignore`), bỏ comment **một** khối ví dụ (email, Telegram, Discord webhook).
+2. Mật khẩu SMTP, token bot, URL webhook để trong file riêng (trường `*_file`), không viết vào file cấu hình. Mount thư mục chứa chúng chỉ đọc vào `/etc/alertmanager/secrets` (dòng comment ở service `alertmanager` trong `docker-compose.yml`); container chạy bằng user `nobody` nên file phải đọc được với user đó.
+3. Khởi động lại với `ALERTMANAGER_CONFIG=./infrastructure/monitoring/alertmanager.yml docker compose --profile full --profile monitoring up -d`. File phải có thật: thiếu thì Docker tạo một thư mục cùng tên và Alertmanager không khởi động.
+
+Sửa luật cảnh báo: sửa `alerts.yml`, chạy lại các lệnh kiểm bên dưới, rồi `docker compose restart prometheus`. Kiểm cấu hình (không cần server):
+
+```bash
+M=$PWD/infrastructure/monitoring
+docker run --rm --entrypoint promtool -v "$M:/etc/ufj-monitoring:ro" -w /etc/ufj-monitoring prom/prometheus:v3.17.0 check config prometheus.yml
+docker run --rm --entrypoint promtool -v "$M:/etc/ufj-monitoring:ro" -w /etc/ufj-monitoring prom/prometheus:v3.17.0 test rules alerts.test.yml
+docker run --rm --entrypoint amtool -v "$M:/etc/ufj-monitoring:ro" prom/alertmanager:v0.35.1 check-config /etc/ufj-monitoring/alertmanager.yml.example
+curl -s 127.0.0.1:9464/metrics | docker run --rm -i --entrypoint promtool prom/prometheus:v3.17.0 check metrics   # server chạy thẳng trên máy
+```
+
+Prometheus chạy cùng máy nên không báo được khi chính máy đó chết hoặc mất mạng. Cần một dịch vụ uptime bên ngoài gọi `https://<tên miền>/healthz`; dùng dịch vụ nào, hay không dùng: **chưa quyết**.
+
+### Xoay vòng log
+
+Các service `server`, `prometheus`, `alertmanager` trong `docker-compose.yml` dùng driver `json-file`, tối đa 5 file × 50 MB mỗi container (giả định). Service `db` để mặc định, vì đổi cấu hình log làm `make db-up` tạo lại container database trên máy dev; ở production nên đặt giới hạn log cho database theo cách nó được chạy. Server chạy ngoài Docker thì xoay vòng log theo cách chạy nó (journald, logrotate): chưa làm.
+
+### Còn chờ người dùng chốt
+
+1. Cách đọc bất biến 8 cho Prometheus và Alertmanager (PLAN.md mục 16.1, dòng "Monitoring").
+2. Kênh nhận cảnh báo.
+3. Có dùng dịch vụ uptime bên ngoài gọi `/healthz` không, dịch vụ nào.
+4. Thời gian giữ số đo (đang để 15 ngày, giả định) và giữ log (log có `user_id` và IP).
 
 ## Phát hành
 
@@ -147,7 +193,7 @@ Server có thể cần thêm biến tùy bản (khóa dev, cờ dev); nếu nó 
 ## Chưa làm
 
 - Dựng trên máy thật có TLS và tên miền; khối `ufj-tls.conf.example` chưa chạy.
-- Prometheus, Alertmanager, luật cảnh báo (mục "Monitoring").
+- Monitoring: kênh nhận cảnh báo, dịch vụ uptime bên ngoài, thời gian giữ số đo và log (chờ người dùng, mục "Monitoring"). Đã kiểm trên máy dev ngày 2026-12-16: promtool/amtool, và `prometheus.yml`, `alerts.yml`, `alertmanager.yml.example` thật trong hai container mạng host (tên `server`, `alertmanager` trỏ về 127.0.0.1) với server chạy từ mã nguồn: scrape được, tắt server thì `ServerDown` tới Alertmanager, bật lại thì `ServerRestarted`. Chưa chạy chính profile `monitoring` cùng server trong compose, chưa chạy trên máy thật, chưa ngưỡng cảnh báo nào được đo.
 - Sao lưu PostgreSQL, quyền tài khoản database.
 - Ghim hash `game-data` mong đợi của server qua biến môi trường (`docs/content/backlog.md`, dòng "Yêu cầu deploy cho phiên bản game-data").
 - CD, CDN.

@@ -2,10 +2,21 @@
 #
 #   docker compose up -d db              PostgreSQL only (the normal dev setup)
 #   docker compose --profile full up -d  PostgreSQL and the server in containers
+#   docker compose --profile full --profile monitoring up -d
+#                                        the same plus Prometheus and Alertmanager
+#                                        (docs/deployment/README.md, "Monitoring")
 #
 # Values come from the environment or a root .env file; the defaults below are
 # development-only credentials.
 name: ufj
+
+# Log rotation of every service: without it the json-file logs grow until the
+# disk is full (docs/design/phase-7-monitoring.md section 3). Sizes assumed.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "50m" # assumed
+    max-file: "5" # assumed
 
 services:
   db:
@@ -41,11 +52,16 @@ services:
         VERSION: ${VERSION:-0.0.0-dev}
         COMMIT: ${COMMIT:-unknown}
     restart: unless-stopped
+    logging: *logging
     depends_on:
       db:
         condition: service_healthy
     environment:
       SERVER_ADDR: ":8080"
+      # /metrics listener, scraped by the prometheus service over the compose
+      # network. Never add it to "ports:": it has no authentication and must
+      # not reach the internet (services/server/README.md, "Monitoring").
+      METRICS_ADDR: ":9464"
       DATABASE_URL: postgres://${POSTGRES_USER:-ufj}:${POSTGRES_PASSWORD:-ufj_dev_password}@db:5432/${POSTGRES_DB:-ufj}?sslmode=disable
       LOG_LEVEL: ${LOG_LEVEL:-info}
       LOG_FORMAT: ${LOG_FORMAT:-json}
@@ -68,5 +84,54 @@ services:
     ports:
       - "127.0.0.1:${SERVER_PORT:-8080}:8080"
 
+  # Operations tools, outside the request path: the server does not call them
+  # and plays the same without them (docs/design/phase-7-monitoring.md 2.7;
+  # PLAN.md 16.1, row "Monitoring: Prometheus, Alertmanager và bất biến 8").
+  # Scrapes the "server" service of the profile "full". UIs on loopback only:
+  # reach them over an SSH tunnel.
+  prometheus:
+    profiles: ["monitoring"]
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - --config.file=/etc/ufj-monitoring/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Keep metrics 15 days. Assumed: the user has not chosen the retention
+      # (PLAN.md 16.1, row "Monitoring").
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d} # assumed
+      # Links in alerts point here; through the SSH tunnel of the deployment
+      # doc this is the local end.
+      - --web.external-url=http://127.0.0.1:${PROMETHEUS_PORT:-9090}/
+    volumes:
+      # prometheus.yml and alerts.yml; edit, then restart the service.
+      - ./infrastructure/monitoring:/etc/ufj-monitoring:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+
+  alertmanager:
+    profiles: ["monitoring"]
+    image: prom/alertmanager:v0.35.1@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36
+    restart: unless-stopped
+    logging: *logging
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --web.external-url=http://127.0.0.1:${ALERTMANAGER_PORT:-9093}/
+    volumes:
+      # The example has an empty receiver: alerts show in the UI and go
+      # nowhere. Point ALERTMANAGER_CONFIG at a filled copy (git-ignored
+      # infrastructure/monitoring/alertmanager.yml) to send them. The file
+      # must exist: Docker would create a directory in its place.
+      - ${ALERTMANAGER_CONFIG:-./infrastructure/monitoring/alertmanager.yml.example}:/etc/alertmanager/alertmanager.yml:ro
+      # Secret files named by the *_file fields of the receiver, e.g.
+      # - /etc/ufj/alertmanager-secrets:/etc/alertmanager/secrets:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - "127.0.0.1:${ALERTMANAGER_PORT:-9093}:9093"
+
 volumes:
   db-data:
+  prometheus-data:
+  alertmanager-data:

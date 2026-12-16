@@ -1,0 +1,412 @@
+# Unit tests for alerts.yml: every alert fires on a synthetic series that
+# should fire it and stays silent on ones that should not.
+#
+#   docker run --rm --entrypoint promtool \
+#     -v "$PWD/infrastructure/monitoring:/etc/ufj-monitoring:ro" -w /etc/ufj-monitoring \
+#     prom/prometheus:v3.17.0 test rules alerts.test.yml
+#
+# Instances "a" fire, "b"/"c" must not (unless a test says otherwise). An
+# empty exp_alerts asserts that the alert is not firing (pending alerts are
+# not listed either).
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ServerDown: down for 1 minute fires; up stays silent; down for less than
+  # the "for" duration is only pending.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="ufj",instance="a"}'
+        values: '1 1 0 0 0 0 0'
+      - series: 'up{job="ufj",instance="b"}'
+        values: '1x6'
+      - series: 'up{job="other",instance="c"}'
+        values: '0x6'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: ServerDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ServerDown
+        exp_alerts:
+          - exp_labels: {alertname: ServerDown, severity: critical, job: ufj, instance: a}
+            exp_annotations:
+              summary: "Game server a is not answering /metrics"
+              description: "Read the server log, restart it. Players cannot connect while it is down."
+
+  # ServerRestarted: a new start time within 15 minutes fires; a constant one
+  # does not; the alert clears once the restart leaves the window.
+  - interval: 1m
+    input_series:
+      - series: 'process_start_time_seconds{job="ufj",instance="a"}'
+        values: '100x5 460x15'
+      - series: 'process_start_time_seconds{job="ufj",instance="b"}'
+        values: '100x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ServerRestarted
+        exp_alerts:
+          - exp_labels: {alertname: ServerRestarted, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "Game server a restarted in the last 15 minutes"
+              description: "Look for a panic or an OOM kill in the log before the restart. Every room and every fight in progress was lost."
+      - eval_time: 22m
+        alertname: ServerRestarted
+        exp_alerts: []
+
+  # DatabaseDown.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_db_up{job="ufj",instance="a"}'
+        values: '1 1 0 0 0 0'
+      - series: 'ufj_db_up{job="ufj",instance="b"}'
+        values: '1x5'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: DatabaseDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: DatabaseDown
+        exp_alerts:
+          - exp_labels: {alertname: DatabaseDown, severity: critical, job: ufj, instance: a}
+            exp_annotations:
+              summary: "Game server a cannot reach PostgreSQL"
+              description: "Nobody can sign in; landed fish queue up in the catch writer. Check PostgreSQL."
+
+  # TicksDropped: zone slow at 20 ticks/s with a player fires; 30 ticks/s
+  # with players, and 20 ticks/s in an empty room, stay silent.
+  - interval: 15s
+    input_series:
+      - series: 'ufj_room_ticks_total{job="ufj",instance="a",zone="slow"}'
+        values: '0+300x40'
+      - series: 'ufj_room_players{job="ufj",instance="a",zone="slow"}'
+        values: '1x40'
+      - series: 'ufj_room_ticks_total{job="ufj",instance="a",zone="ok"}'
+        values: '0+450x40'
+      - series: 'ufj_room_players{job="ufj",instance="a",zone="ok"}'
+        values: '3x40'
+      - series: 'ufj_room_ticks_total{job="ufj",instance="a",zone="empty"}'
+        values: '0+300x40'
+      - series: 'ufj_room_players{job="ufj",instance="a",zone="empty"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TicksDropped
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: TicksDropped
+        exp_alerts:
+          - exp_labels: {alertname: TicksDropped, severity: critical, job: ufj, instance: a, zone: slow}
+            exp_annotations:
+              summary: "Room slow runs at 20.0 ticks/s"
+              description: "The server is CPU bound. Profile it (tick stats at LOG_LEVEL=debug), reduce load."
+
+  # TickSlow: 5 % of ticks between 16 and 33 ms (p99 above 16 ms) with a
+  # player fires; all ticks under 8 ms, or slow ticks in an empty room, stay
+  # silent.
+  - interval: 15s
+    input_series:
+      # zone "slow": per 15 s, 380 ticks <= 8 ms, 20 ticks in (16 ms, 33.3 ms].
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="slow",le="0.008"}'
+        values: '0+380x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="slow",le="0.016"}'
+        values: '0+380x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="slow",le="0.033333"}'
+        values: '0+400x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="slow",le="0.066667"}'
+        values: '0+400x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="slow",le="+Inf"}'
+        values: '0+400x80'
+      - series: 'ufj_room_players{job="ufj",instance="a",zone="slow"}'
+        values: '2x80'
+      # zone "fast": every tick <= 8 ms.
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="fast",le="0.008"}'
+        values: '0+450x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="fast",le="0.016"}'
+        values: '0+450x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="fast",le="0.033333"}'
+        values: '0+450x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="fast",le="0.066667"}'
+        values: '0+450x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="fast",le="+Inf"}'
+        values: '0+450x80'
+      - series: 'ufj_room_players{job="ufj",instance="a",zone="fast"}'
+        values: '2x80'
+      # zone "empty": slow like "slow", nobody in it.
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="empty",le="0.016"}'
+        values: '0+380x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="empty",le="0.033333"}'
+        values: '0+400x80'
+      - series: 'ufj_room_tick_seconds_bucket{job="ufj",instance="a",zone="empty",le="+Inf"}'
+        values: '0+400x80'
+      - series: 'ufj_room_players{job="ufj",instance="a",zone="empty"}'
+        values: '0x80'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: TickSlow
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: TickSlow
+        exp_alerts:
+          - exp_labels: {alertname: TickSlow, severity: warning, job: ufj, instance: a, zone: slow}
+            exp_annotations:
+              summary: "Room slow: p99 tick time 29.87ms"
+              description: "Ticks will start to drop if this grows past 33.3 ms. Compare with tick stats (LOG_LEVEL=debug)."
+
+  # CatchLost: one dropped catch (a) or one lost catch (c) fires; nothing
+  # dropped (b) stays silent; the alert clears 10 minutes after the drop.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_catch_writer_dropped_total{job="ufj",instance="a",cause="rejected"}'
+        values: '0 0 0 1x20'
+      - series: 'ufj_catch_writer_dropped_total{job="ufj",instance="a",cause="queue_full"}'
+        values: '0x23'
+      - series: 'ufj_room_catches_lost_total{job="ufj",instance="a",zone="lake"}'
+        values: '0x23'
+      - series: 'ufj_catch_writer_dropped_total{job="ufj",instance="b",cause="rejected"}'
+        values: '0x23'
+      - series: 'ufj_room_catches_lost_total{job="ufj",instance="b",zone="lake"}'
+        values: '0x23'
+      - series: 'ufj_catch_writer_dropped_total{job="ufj",instance="c",cause="rejected"}'
+        values: '0x23'
+      - series: 'ufj_room_catches_lost_total{job="ufj",instance="c",zone="lake"}'
+        values: '0 0 0 0 1x19'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: CatchLost
+        exp_alerts:
+          - exp_labels: {alertname: CatchLost, severity: critical, job: ufj, instance: a}
+            exp_annotations:
+              summary: "Landed fish were not stored on a"
+              description: "Players lost catches. The full records are in the log lines \"catch record dropped\" and \"catch not recorded\"; re-insert them by hand."
+          - exp_labels: {alertname: CatchLost, severity: critical, job: ufj, instance: c}
+            exp_annotations:
+              summary: "Landed fish were not stored on c"
+              description: "Players lost catches. The full records are in the log lines \"catch record dropped\" and \"catch not recorded\"; re-insert them by hand."
+      - eval_time: 20m
+        alertname: CatchLost
+        exp_alerts: []
+
+  # CatchQueueBacklog: above 100 for 2 minutes fires; a short spike does not.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_catch_writer_queue_depth{job="ufj",instance="a"}'
+        values: '0 50 150 150 150 150'
+      - series: 'ufj_catch_writer_queue_depth{job="ufj",instance="b"}'
+        values: '150 150 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CatchQueueBacklog
+        exp_alerts:
+          - exp_labels: {alertname: CatchQueueBacklog, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "150 catches waiting to be written on a"
+              description: "The database is slow or failing (see ufj_catch_writer_retries_total). At 4096 the queue drops catches."
+
+  # AnglerReset.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_room_angler_resets_total{job="ufj",instance="a",zone="bug"}'
+        values: '0 0 1x10'
+      - series: 'ufj_room_angler_resets_total{job="ufj",instance="a",zone="fine"}'
+        values: '0x12'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AnglerReset
+        exp_alerts:
+          - exp_labels: {alertname: AnglerReset, severity: warning, job: ufj, instance: a, zone: bug}
+            exp_annotations:
+              summary: "Room bug: an angler was reset (non-finite state)"
+              description: "Simulation bug. Find the ERROR line \"angler reset\" (why, phase, tension) and open an issue."
+
+  # GameDataMismatch: 8 refusals in 10 minutes fires; 3 does not; many
+  # refusals for another reason do not.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="a",reason="game_data_mismatch"}'
+        values: '0 2 4 6 8'
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="b",reason="game_data_mismatch"}'
+        values: '0 1 2 3 3'
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="c",reason="session_full"}'
+        values: '0 10 20 30 40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GameDataMismatch
+        exp_alerts:
+          - exp_labels: {alertname: GameDataMismatch, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "8 joins refused for a game data mismatch in 10 minutes"
+              description: "Compare GET /api/v1/version gameDataSha256 with dist/game-data.sha256; check that index.html is not cached (docs/deployment/README.md, Phát hành)."
+
+  # RoomFull: full for 30 minutes with session_full refusals fires (a); full
+  # without refusals (b) and full with a free seat 24 minutes ago (c) stay
+  # silent.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_room_players{job="ufj",instance="a",zone="lake"}'
+        values: '8x40'
+      - series: 'ufj_room_capacity{job="ufj",instance="a",zone="lake"}'
+        values: '8x40'
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="a",reason="session_full"}'
+        values: '0+1x40'
+      - series: 'ufj_room_players{job="ufj",instance="b",zone="lake"}'
+        values: '8x40'
+      - series: 'ufj_room_capacity{job="ufj",instance="b",zone="lake"}'
+        values: '8x40'
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="b",reason="session_full"}'
+        values: '0x40'
+      - series: 'ufj_room_players{job="ufj",instance="c",zone="lake"}'
+        values: '8x10 7 8x29'
+      - series: 'ufj_room_capacity{job="ufj",instance="c",zone="lake"}'
+        values: '8x40'
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="c",reason="session_full"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 35m
+        alertname: RoomFull
+        exp_alerts:
+          - exp_labels: {alertname: RoomFull, severity: warning, job: ufj, instance: a, zone: lake}
+            exp_annotations:
+              summary: "Room lake full for 30 minutes and refusing players"
+              description: "Not enough capacity, or seats held by idle or hostile clients (security review S3)."
+
+  # WSNearLimit: 110 of 128 fires; 90 of 128 does not; a zero limit is
+  # ignored instead of dividing by zero.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_ws_connections{job="ufj",instance="a"}'
+        values: '110x10'
+      - series: 'ufj_ws_max_connections{job="ufj",instance="a"}'
+        values: '128x10'
+      - series: 'ufj_ws_connections{job="ufj",instance="b"}'
+        values: '90x10'
+      - series: 'ufj_ws_max_connections{job="ufj",instance="b"}'
+        values: '128x10'
+      - series: 'ufj_ws_connections{job="ufj",instance="c"}'
+        values: '5x10'
+      - series: 'ufj_ws_max_connections{job="ufj",instance="c"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: WSNearLimit
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: WSNearLimit
+        exp_alerts:
+          - exp_labels: {alertname: WSNearLimit, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "85.94% of WS_MAX_CONNECTIONS in use on a"
+              description: "New players get 503 at the limit. Raise WS_MAX_CONNECTIONS, or look for clients holding sockets (security review S2)."
+
+  # AuthRateLimited: 100 login 429 in 10 minutes fires; 20 does not; 429 on
+  # another route does not.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_http_requests_total{job="ufj",instance="a",route="/api/v1/auth/login",code="429"}'
+        values: '0+10x10'
+      - series: 'ufj_http_requests_total{job="ufj",instance="a",route="/api/v1/auth/login",code="200"}'
+        values: '0+100x10'
+      - series: 'ufj_http_requests_total{job="ufj",instance="b",route="/api/v1/auth/register",code="429"}'
+        values: '0+2x10'
+      - series: 'ufj_http_requests_total{job="ufj",instance="c",route="/api/v1/me/journal",code="429"}'
+        values: '0+100x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AuthRateLimited
+        exp_alerts:
+          - exp_labels: {alertname: AuthRateLimited, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "100 rate-limited login/register requests in 10 minutes"
+              description: "Password guessing, or a wrong TRUSTED_PROXIES (check the \"client\" field of the http request log lines and the X-Forwarded-For WARN)."
+
+  # HTTP5xx: 10 of 110 requests failing fires (a); 1 of 101 does not (b);
+  # 5xx on /ws only is ignored (c).
+  - interval: 1m
+    input_series:
+      - series: 'ufj_http_requests_total{job="ufj",instance="a",route="/readyz",code="200"}'
+        values: '0+100x15'
+      - series: 'ufj_http_requests_total{job="ufj",instance="a",route="/api/v1/auth/login",code="500"}'
+        values: '0+10x15'
+      - series: 'ufj_http_requests_total{job="ufj",instance="b",route="/readyz",code="200"}'
+        values: '0+100x15'
+      - series: 'ufj_http_requests_total{job="ufj",instance="b",route="/api/v1/auth/login",code="500"}'
+        values: '0+1x15'
+      - series: 'ufj_http_requests_total{job="ufj",instance="c",route="/healthz",code="200"}'
+        values: '0+100x15'
+      - series: 'ufj_http_requests_total{job="ufj",instance="c",route="/ws",code="503"}'
+        values: '0+50x15'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HTTP5xx
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: HTTP5xx
+        exp_alerts:
+          - exp_labels: {alertname: HTTP5xx, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "9.091% of HTTP requests fail with 5xx on a"
+              description: "Read the ERROR lines \"account endpoint\" and the http request lines with status 5xx."
+
+  # SlowConsumers: 30 in 10 minutes fires; 1 does not; another reason does not.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_ws_closed_total{job="ufj",instance="a",reason="slow_consumer"}'
+        values: '0+3x10'
+      - series: 'ufj_ws_closed_total{job="ufj",instance="b",reason="slow_consumer"}'
+        values: '0 0 0 1x8'
+      - series: 'ufj_ws_closed_total{job="ufj",instance="c",reason="gone"}'
+        values: '0+50x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: SlowConsumers
+        exp_alerts:
+          - exp_labels: {alertname: SlowConsumers, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "30 sockets closed as slow consumers in 10 minutes"
+              description: "Bandwidth or network trouble between the server and players."
+
+  # MemoryHigh.
+  - interval: 1m
+    input_series:
+      - series: 'process_resident_memory_bytes{job="ufj",instance="a"}'
+        values: '2e9x15'
+      - series: 'process_resident_memory_bytes{job="ufj",instance="b"}'
+        values: '1e9x15'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: MemoryHigh
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: MemoryHigh
+        exp_alerts:
+          - exp_labels: {alertname: MemoryHigh, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "Game server a uses 1.863GiB of memory"
+              description: "Risk of an OOM kill. Look for a goroutine leak (go_goroutines) or growth in a room."
+
+  # FDsHigh: 900 of 1024 fires; 100 of 1024 does not; a zero limit is ignored.
+  - interval: 1m
+    input_series:
+      - series: 'process_open_fds{job="ufj",instance="a"}'
+        values: '900x10'
+      - series: 'process_max_fds{job="ufj",instance="a"}'
+        values: '1024x10'
+      - series: 'process_open_fds{job="ufj",instance="b"}'
+        values: '100x10'
+      - series: 'process_max_fds{job="ufj",instance="b"}'
+        values: '1024x10'
+      - series: 'process_open_fds{job="ufj",instance="c"}'
+        values: '10x10'
+      - series: 'process_max_fds{job="ufj",instance="c"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: FDsHigh
+        exp_alerts:
+          - exp_labels: {alertname: FDsHigh, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "87.89% of file descriptors in use on a"
+              description: "Raise the ulimit (nofile) of the server, or find what holds sockets open."

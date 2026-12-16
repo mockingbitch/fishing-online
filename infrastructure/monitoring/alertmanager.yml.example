@@ -1,0 +1,66 @@
+# Alertmanager for the game server (docs/design/phase-7-monitoring.md 2.7).
+#
+# The channel that receives alerts has NOT been chosen yet (PLAN.md 16.1, row
+# "Monitoring: Prometheus, Alertmanager và bất biến 8"). As shipped, the
+# receiver "default" is empty: Alertmanager runs, groups and shows alerts in
+# its UI, and sends them nowhere.
+#
+# To send alerts: copy this file to alertmanager.yml (git-ignored), fill ONE
+# of the examples under "receivers", and start the profile with
+#   ALERTMANAGER_CONFIG=./infrastructure/monitoring/alertmanager.yml
+# (see docs/deployment/README.md, "Monitoring").
+#
+# Secrets (SMTP password, bot token, webhook URL) go in files, never in this
+# file or in git: use the *_file fields below and mount the files read-only
+# into the container (commented line in docker-compose.yml, service
+# alertmanager). The container runs as user nobody (65534): the files must be
+# readable by it.
+#
+# Check:
+#   docker run --rm --entrypoint amtool \
+#     -v "$PWD/infrastructure/monitoring:/etc/ufj-monitoring:ro" \
+#     prom/alertmanager:v0.35.1 check-config /etc/ufj-monitoring/alertmanager.yml.example
+
+route:
+  receiver: default
+  group_by: [alertname, job, instance, zone]
+  group_wait: 30s # assumed
+  group_interval: 5m # assumed
+  repeat_interval: 4h # assumed
+
+# A failing database also fails requests and backs up the catch queue; a room
+# that drops ticks is also slow. Send only the cause.
+inhibit_rules:
+  - source_matchers: [alertname="DatabaseDown"]
+    target_matchers: [alertname=~"HTTP5xx|CatchQueueBacklog"]
+    equal: [job, instance]
+  - source_matchers: [alertname="TicksDropped"]
+    target_matchers: [alertname="TickSlow"]
+    equal: [job, instance, zone]
+
+receivers:
+  # Empty on purpose until the user chooses a channel. Fill exactly one of
+  # the commented blocks.
+  - name: default
+
+    # --- Email ---
+    # email_configs:
+    #   - to: ops@example.org
+    #     from: alerts@example.org
+    #     smarthost: smtp.example.org:587
+    #     auth_username: alerts@example.org
+    #     auth_password_file: /etc/alertmanager/secrets/smtp_password
+    #     require_tls: true
+    #     send_resolved: true
+
+    # --- Telegram (bot created with @BotFather; chat id of the group) ---
+    # telegram_configs:
+    #   - bot_token_file: /etc/alertmanager/secrets/telegram_bot_token
+    #     chat_id: -1001234567890
+    #     parse_mode: HTML
+    #     send_resolved: true
+
+    # --- Discord (channel webhook) ---
+    # discord_configs:
+    #   - webhook_url_file: /etc/alertmanager/secrets/discord_webhook_url
+    #     send_resolved: true

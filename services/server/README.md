@@ -287,7 +287,7 @@ Mọi giới hạn theo địa chỉ (đăng nhập, đăng ký, bucket `/api/v1
 
 ## Monitoring
 
-Thiết kế: `docs/design/phase-7-monitoring.md`. Server chỉ ghi số đo và phơi chúng ra; scrape, lưu và cảnh báo là việc của Prometheus/Alertmanager (cấu hình chưa làm, mục 9 bước 5 của thiết kế).
+Thiết kế: `docs/design/phase-7-monitoring.md`. Server chỉ ghi số đo và phơi chúng ra; scrape, lưu và cảnh báo là việc của Prometheus/Alertmanager (cấu hình ở `infrastructure/monitoring/`, profile compose `monitoring`; cách chạy ở `docs/deployment/README.md`, mục "Monitoring").
 
 Đặt `METRICS_ADDR` thì server mở thêm một listener (cùng process, `http.Server` riêng, chỉ có `GET`/`HEAD /metrics`; đường dẫn khác 404, method khác 405). Cổng bị chiếm là lỗi khởi động. Listener này hỏng giữa chừng thì server ghi ERROR và game vẫn chạy (Prometheus thấy `up == 0`). Không có xác thực: nội dung chỉ là số đếm, hash dữ liệu và commit. Không đưa cổng này qua nginx, không publish nó ra internet.
 

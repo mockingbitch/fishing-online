@@ -1,7 +1,7 @@
 # Thiết kế monitoring cho server Go (Phase 7)
 
 - **Ngày:** 2026-12-15. Agent `game-architect`, chỉ đọc.
-- **Trạng thái:** thiết kế, chưa implement. Bước 4 (mục 9) chờ bản sửa bảo mật của `httpapi`/`wsapi`/`auth`. Ba câu hỏi cho người dùng ở cuối mục 8 chưa có câu trả lời. Dòng mục 16 "Monitoring" chưa ghi (`/decision`).
+- **Trạng thái:** bước 1–4 (mục 9) đã implement (endpoint `/metrics`, dòng `room summary`, request id; tên metric thật ở `services/server/README.md`, mục "Monitoring"). Bước 5 đã viết ngày 2026-12-16: `infrastructure/monitoring/` (`prometheus.yml`, `alerts.yml` với 16 cảnh báo của mục 2.7 và mọi ngưỡng `# assumed`, `alerts.test.yml`, `alertmanager.yml.example` với receiver để trống), profile compose `monitoring` (image ghim digest, giao diện chỉ ở 127.0.0.1), xoay vòng log json-file 50m × 5 (giả định); cách chạy ở `docs/deployment/README.md`, mục "Monitoring". Bước 6–8 chưa làm. Các quyết định còn mở theo PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8": cách đọc bất biến 8, kênh nhận cảnh báo, uptime bên ngoài gọi `/healthz`, thời gian giữ số đo (đang để 15 ngày, giả định) và log.
 - **Đã xử lý sau khi viết:** mâu thuẫn `/readyz` ở mục 7 đã sửa trong `ufj-site.conf` (2026-12-15): `/readyz` mở cho trình duyệt, server tự giới hạn số lần hỏi database.
 
 ## 1. Phán quyết
