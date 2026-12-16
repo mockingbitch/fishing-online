@@ -27,12 +27,24 @@ route:
   group_wait: 30s # assumed
   group_interval: 5m # assumed
   repeat_interval: 4h # assumed
+  routes:
+    # Watchdog (alerts.yml) always fires. It belongs to an external dead
+    # man's switch that alerts when the heartbeat STOPS (Prometheus,
+    # Alertmanager or the machine died), never to people. The service is
+    # not chosen yet (PLAN.md 16.1, row "Monitoring: Prometheus,
+    # Alertmanager và bất biến 8"): until then "deadman" is empty and the
+    # heartbeat goes nowhere, so a dead monitoring stack is NOT detected.
+    - matchers: [alertname="Watchdog"]
+      receiver: deadman
+      group_wait: 0s
+      group_interval: 1m # assumed; set to what the chosen service expects
+      repeat_interval: 1m # assumed; set to what the chosen service expects
 
 # A failing database also fails requests and backs up the catch queue; a room
 # that drops ticks is also slow. Send only the cause.
 inhibit_rules:
   - source_matchers: [alertname="DatabaseDown"]
-    target_matchers: [alertname=~"HTTP5xx|CatchQueueBacklog"]
+    target_matchers: [alertname=~"HTTP5xx|CatchQueueBacklog|DBQueryErrors|CatchWritesRetrying"]
     equal: [job, instance]
   - source_matchers: [alertname="TicksDropped"]
     target_matchers: [alertname="TickSlow"]
@@ -64,3 +76,11 @@ receivers:
     # discord_configs:
     #   - webhook_url_file: /etc/alertmanager/secrets/discord_webhook_url
     #     send_resolved: true
+
+  # The dead man's switch for Watchdog. Empty on purpose until the user
+  # chooses the service (see the route above). Most such services take a
+  # plain webhook; keep its URL in a file, like the other secrets.
+  - name: deadman
+    # webhook_configs:
+    #   - url_file: /etc/alertmanager/secrets/deadman_url
+    #     send_resolved: false

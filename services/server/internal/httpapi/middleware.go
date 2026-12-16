@@ -163,18 +163,42 @@ const (
 	maxDurationSeries = 32
 )
 
+// accountRoutes are the patterns accountsAPI.routes registers
+// (TestPresetRequestSeries checks they match). The alerts HTTP5xx and
+// AuthRateLimited read them.
+var accountRoutes = []string{
+	"/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/auth/logout",
+	"/api/v1/auth/me", "/api/v1/me/catches", "/api/v1/me/journal",
+}
+
+// presetRequestSeries are the route/code pairs created at 0 at startup: a
+// series that appears on its first event hides that event from increase()
+// and rate(). They are the pairs the alerts count: 5xx on the account
+// routes, 429 on the two password endpoints.
+func presetRequestSeries() [][2]string {
+	var out [][2]string
+	for _, route := range accountRoutes {
+		out = append(out, [2]string{route, "500"}, [2]string{route, "503"})
+	}
+	return append(out, [2]string{"/api/v1/auth/login", "429"}, [2]string{"/api/v1/auth/register", "429"})
+}
+
 func newHTTPMetrics(reg *metrics.Registry) *httpMetrics {
 	if reg == nil {
 		return nil
 	}
-	return &httpMetrics{
+	m := &httpMetrics{
 		requests: reg.CounterVec("ufj_http_requests_total",
-			"HTTP requests by mux route pattern and status code (/ws counted when the socket ends, 101 for an upgrade).",
+			"HTTP requests by mux route pattern and status code (/ws counted when the socket ends, 101 for an upgrade). 5xx on the account routes and 429 on login/register exist from startup at 0.",
 			[]string{"route", "code"}, maxRequestSeries),
 		duration: reg.HistogramVec("ufj_http_request_duration_seconds",
 			"HTTP request duration by mux route pattern; /ws is left out (its duration is the life of the socket).",
 			[]string{"route"}, requestBuckets, maxDurationSeries),
 	}
+	for _, rc := range presetRequestSeries() {
+		m.requests.With(rc[0], rc[1])
+	}
+	return m
 }
 
 func (m *httpMetrics) observe(route string, status int, d time.Duration) {

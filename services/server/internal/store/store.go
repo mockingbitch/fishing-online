@@ -94,7 +94,16 @@ func (t errorTracer) TraceQueryEnd(_ context.Context, _ *pgx.Conn, data pgx.Trac
 }
 
 func countsAsQueryError(err error) bool {
-	return err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, pgx.ErrNoRows)
+	return err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, pgx.ErrNoRows) && !isUsernameTaken(err)
+}
+
+// isUsernameTaken is the unique violation CreateUser turns into
+// ErrUsernameTaken: an expected answer to a player picking a taken name,
+// not a database fault, so it does not feed ufj_db_query_errors_total (and
+// its alert).
+func isUsernameTaken(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == sqlStateUniqueViolation && pgErr.ConstraintName == usernameUniqueName
 }
 
 // QueryErrors returns the number of failed queries so far.

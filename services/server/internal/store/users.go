@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/ufj/server/internal/uuid"
@@ -68,8 +67,7 @@ func (s *Store) CreateUser(ctx context.Context, username, displayName, hash stri
 		RETURNING id, session_epoch`,
 		username, displayName, hash).Scan(&id, &u.Epoch)
 	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == sqlStateUniqueViolation && pgErr.ConstraintName == usernameUniqueName {
+		if isUsernameTaken(err) {
 			return User{}, ErrUsernameTaken
 		}
 		return User{}, fmt.Errorf("insert user: %w", err)

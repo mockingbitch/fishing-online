@@ -298,29 +298,29 @@ Code: gói `internal/metrics` tự viết, chỉ dùng thư viện chuẩn (coun
 
 | Metric | Kiểu | Label | Đo gì |
 |---|---|---|---|
-| `ufj_room_tick_seconds` | histogram (0.0005 … 0.066667 s) | `zone` | Thời gian bận của một tick: xả lệnh đang chờ cộng `room.step`. **Khác** `work_*` của dòng `tick stats` (chỉ `room.step`). Trên 33,3 ms là tick trễ |
+| `ufj_room_tick_seconds` | histogram (0.0005 … 0.066667 s) | `zone` | Thời gian bận của goroutine phòng trong một chu kỳ tick: mọi lệnh nó xử lý kể từ tick trước (cả lệnh nhận lúc đang chờ tick lẫn lệnh còn trong hàng lúc tick tới) cộng `room.step`. **Khác** `work_*` của dòng `tick stats` (chỉ `room.step`). Trên 33,3 ms là tick trễ |
 | `ufj_room_ticks_total` | counter | `zone` | Số tick đã chạy. Dưới 30/s là `time.Ticker` đã bỏ tick, đồng hồ game chạy chậm lại |
 | `ufj_room_players` | gauge | `zone` | Số chỗ đang giữ, kể cả chỗ của người mất kết nối (về 0 sau khi chỗ hết hạn) |
 | `ufj_room_capacity` | gauge | `zone` | `maxPlayers` của khu vực |
 | `ufj_room_angler_resets_total` | counter | `zone` | Lượt câu bị đặt lại vì trạng thái không hữu hạn (bug, xem log) |
-| `ufj_room_catches_lost_total` | counter | `zone` | Cá đã lên bờ mà không vào được hàng ghi |
+| `ufj_room_catches_lost_total` | counter | `zone` | Cá đã lên bờ mà không vào được hàng ghi. **Gồm cả** những bản ghi `CatchWriter.Submit` từ chối, mà `ufj_catch_writer_dropped_total` với `cause` `queue_full` hoặc `closed` cũng đếm: không cộng hai metric này với nhau |
 | `ufj_catch_writer_queue_depth` | gauge | | Số cá đang chờ ghi |
-| `ufj_catch_writer_retries_total` | counter | | Lần ghi cá lỗi và được thử lại |
-| `ufj_catch_writer_dropped_total` | counter | `cause` = `queue_full`, `closed`, `rejected`, `retries_exhausted`, `shutdown` | Cá không được ghi; bản ghi đầy đủ nằm ở dòng ERROR `catch record dropped`. `shutdown` và `closed` chỉ tăng trong lúc tắt server, sau khi listener metrics đã đóng, nên **không bao giờ được scrape**: hai nguyên nhân này chỉ thấy trong log ERROR (`catch record dropped: shutdown deadline`, `catch record dropped: writer is closed`) |
+| `ufj_catch_writer_retries_total` | counter | | Lần ghi cá lỗi và được thử lại. Lỗi tạm thời (mất kết nối, read-only `25006`, đĩa đầy hay quá nhiều kết nối `53xxx`) được thử lại tới khi tắt server trong khi ping vẫn thành công, nên số này tăng đều là dấu hiệu duy nhất (cảnh báo `CatchWritesRetrying`) |
+| `ufj_catch_writer_dropped_total` | counter | `cause` = `queue_full`, `closed`, `rejected`, `retries_exhausted`, `shutdown` | Cá không được ghi; bản ghi đầy đủ nằm ở dòng ERROR `catch record dropped`. `queue_full` và `closed` (Submit từ chối) cũng nằm trong `ufj_room_catches_lost_total`; ba nguyên nhân còn lại là bản ghi đã vào hàng. `shutdown` và `closed` chỉ tăng trong lúc tắt server, sau khi listener metrics đã đóng, nên **không bao giờ được scrape**: hai nguyên nhân này chỉ thấy trong log ERROR (`catch record dropped: shutdown deadline`, `catch record dropped: writer is closed`) |
 | `ufj_ws_connections`, `ufj_ws_max_connections` | gauge | | Socket `/ws` đang mở (kể cả chưa join) và `WS_MAX_CONNECTIONS` |
-| `ufj_ws_join_rejected_total` | counter | `reason` = tên `JoinRejected.Reason` bỏ `REASON_`, chữ thường (`game_data_mismatch`, `session_full`, `protocol_version`, `unknown_zone`, `already_playing`…) | `JoinSession` bị từ chối |
-| `ufj_ws_closed_total` | counter | `reason` = `CloseReason.String()` (`gone`, `left`, `join_rejected`, `slow_consumer`, `idle_timeout`, `rate_limited`, `malformed_message`, `replaced`, `seat_released`, `server_shutdown`…) | Socket đã nâng cấp bị đóng, theo lý do. Frame vượt giới hạn kích thước (thư viện đóng với mã 1009) được tính là `gone`, không phải `malformed_message`: lỗi đó đến từ lệnh đọc, như mất kết nối |
-| `ufj_http_requests_total` | counter | `route` = pattern của mux (`/api/v1/auth/login`…; không khớp thì `/`), `code` trong danh sách cố định, ngoài danh sách là `other` | Request HTTP. `/ws` được đếm khi socket kết thúc (101 nếu đã nâng cấp) |
+| `ufj_ws_join_rejected_total` | counter | `reason` = tên `JoinRejected.Reason` bỏ `REASON_`, chữ thường (`game_data_mismatch`, `session_full`, `protocol_version`, `unknown_zone`, `already_playing`…) | `JoinSession` bị từ chối. Mọi lý do của enum có series bằng 0 ngay từ lúc khởi động |
+| `ufj_ws_closed_total` | counter | `reason` = `CloseReason.String()` (`gone`, `left`, `join_rejected`, `slow_consumer`, `idle_timeout`, `rate_limited`, `malformed_message`, `replaced`, `seat_released`, `server_shutdown`…) | Socket đã nâng cấp bị đóng, theo lý do. Mọi lý do (`session.CloseReasons()`) có series bằng 0 từ lúc khởi động. Frame vượt giới hạn kích thước (thư viện đóng với mã 1009) được tính là `gone`, không phải `malformed_message`: lỗi đó đến từ lệnh đọc, như mất kết nối |
+| `ufj_http_requests_total` | counter | `route` = pattern của mux (`/api/v1/auth/login`…; không khớp thì `/`), `code` trong danh sách cố định, ngoài danh sách là `other` | Request HTTP. `/ws` được đếm khi socket kết thúc (101 nếu đã nâng cấp). Các cặp mà cảnh báo đọc có series bằng 0 từ lúc khởi động: `500` và `503` trên sáu route tài khoản (`/api/v1/auth/*`, `/api/v1/me/*`), `429` trên login và register; các cặp khác xuất hiện ở request đầu tiên |
 | `ufj_http_request_duration_seconds` | histogram (0.005 … 5 s) | `route` (không có `/ws`) | Thời lượng request |
 | `ufj_db_up` | gauge | | 1 khi database trả lời lần ping gần nhất (timeout 2 s) và schema đã được kiểm lúc khởi động; luôn 0 với `DATABASE_OPTIONAL` khởi động không có database. Dùng chung bộ nhớ đệm 1 s và cơ chế một-lần-ping với `/readyz`: scrape và trình duyệt cộng lại chỉ làm database nhận tối đa một ping mỗi giây |
 | `ufj_db_pool_max_conns`, `ufj_db_pool_acquired_conns` | gauge | | Pool pgx |
 | `ufj_db_pool_empty_acquire_total`, `ufj_db_pool_empty_acquire_wait_seconds_total` | counter | | Số lần và tổng thời gian phải chờ kết nối |
-| `ufj_db_query_errors_total` | counter | | Truy vấn lỗi ở mọi package (qua `pgx.QueryTracer`). Không tính context bị hủy và `pgx.ErrNoRows`; có tính quá hạn (database chậm). Ping không đi qua tracer |
+| `ufj_db_query_errors_total` | counter | | Truy vấn lỗi ở mọi package (qua `pgx.QueryTracer`). Không tính context bị hủy, `pgx.ErrNoRows`, và vi phạm unique `users_username_key` (người chơi chọn tên đã có, `ErrUsernameTaken`); có tính quá hạn (database chậm). Ping không đi qua tracer |
 | `ufj_metrics_overflow_total` | counter | | Quan sát bị dồn vào series `other` vì một metric có label đã chạm giới hạn số series |
 | `ufj_build_info` | gauge = 1 | `version`, `commit`, `game_data_sha256` | Bản đang chạy |
 | `process_start_time_seconds`, `process_resident_memory_bytes`, `process_open_fds`, `process_max_fds`, `go_goroutines` | gauge | | Process (đọc `/proc/self`; không có `/proc` thì bỏ series). `process_start_time_seconds` là lúc đăng ký metrics khi khởi động |
 
-Mọi khu vực có series `ufj_room_*` ngay từ lúc khởi động (players 0), trước khi phòng được tạo.
+Mọi khu vực có series `ufj_room_*` ngay từ lúc khởi động (players 0), trước khi phòng được tạo. Mọi counter mà `infrastructure/monitoring/alerts.yml` đếm bằng `increase()`/`rate()` đều có series từ lúc khởi động: một series chỉ xuất hiện ở sự kiện đầu tiên thì `increase()` không thấy sự kiện đó.
 
 ### Quy tắc label
 
@@ -334,7 +334,7 @@ Mức Info, mỗi phòng tối đa một dòng mỗi 60 s (`session.Config.Summa
 level=INFO msg="room summary" zone=freshwater_lake_01 players=8 capacity=8 ticks=1800 ticks_missed=0 busy_max_ms=0.207 overruns=0 catches_queued=0 catches_lost=0 angler_resets=0
 ```
 
-`ticks` là số tick trong cửa sổ, `ticks_missed` = round(thời lượng cửa sổ / chu kỳ) − `ticks` (tick `time.Ticker` đã bỏ), `busy_max_ms` là thời gian bận lớn nhất của một tick (xả lệnh cộng `room.step`), `overruns` là số tick bận lâu hơn một chu kỳ. `catches_queued`, `catches_lost`, `angler_resets` là số **trong cửa sổ**, không phải tổng dồn (tổng dồn nằm ở `tick stats` mức Debug và ở metric).
+`ticks` là số tick trong cửa sổ, `ticks_missed` = round(thời lượng cửa sổ / chu kỳ) − `ticks` (tick `time.Ticker` đã bỏ), `busy_max_ms` là thời gian bận lớn nhất của một tick (mọi lệnh xử lý kể từ tick trước cộng `room.step`, cùng định nghĩa với `ufj_room_tick_seconds`), `overruns` là số tick bận lâu hơn một chu kỳ. `catches_queued`, `catches_lost`, `angler_resets` là số **trong cửa sổ**, không phải tổng dồn (tổng dồn nằm ở `tick stats` mức Debug và ở metric).
 
 ## Mô hình session
 

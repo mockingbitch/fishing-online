@@ -52,7 +52,7 @@ tests:
           - exp_labels: {alertname: ServerRestarted, severity: warning, job: ufj, instance: a}
             exp_annotations:
               summary: "Game server a restarted in the last 15 minutes"
-              description: "Look for a panic or an OOM kill in the log before the restart. Every room and every fight in progress was lost."
+              description: "Look for a panic or an OOM kill in the log before the restart (docker logs). Every room and every fight in progress was lost. Also grep that log for \"catch record dropped\": catches dropped at shutdown (cause shutdown or closed) are counted after the metrics listener closed, so no alert ever saw them; re-insert the records by hand."
       - eval_time: 22m
         alertname: ServerRestarted
         exp_alerts: []
@@ -102,7 +102,7 @@ tests:
           - exp_labels: {alertname: TicksDropped, severity: critical, job: ufj, instance: a, zone: slow}
             exp_annotations:
               summary: "Room slow runs at 20.0 ticks/s"
-              description: "The server is CPU bound. Profile it (tick stats at LOG_LEVEL=debug), reduce load."
+              description: "Ticks are late or missing. Read the Info-level \"room summary\" lines of the zone (ticks_missed, busy_max_ms, overruns): high busy_max_ms means the room's work is slow, low busy_max_ms with ticks missed means the goroutine is starved (CPU, GC, host). If the tick rate is near 0 the room is stuck: instead of a plain restart, run docker kill -s QUIT <server container>, which writes every goroutine's stack to docker logs and stops the server; save that log, then start it again (docker compose up -d server; docker does not restart a container it was told to kill). Do not switch to LOG_LEVEL=debug: it is read at startup and the restart loses the rooms and the evidence."
 
   # TickSlow: 5 % of ticks between 16 and 33 ms (p99 above 16 ms) with a
   # player fires; all ticks under 8 ms, or slow ticks in an empty room, stay
@@ -154,7 +154,7 @@ tests:
           - exp_labels: {alertname: TickSlow, severity: warning, job: ufj, instance: a, zone: slow}
             exp_annotations:
               summary: "Room slow: p99 tick time 29.87ms"
-              description: "Ticks will start to drop if this grows past 33.3 ms. Compare with tick stats (LOG_LEVEL=debug)."
+              description: "Ticks will start to drop if this grows past 33.3 ms. Read the Info-level \"room summary\" lines of the zone (busy_max_ms, overruns, players) to see when it started and with how many players."
 
   # CatchLost: one dropped catch (a) or one lost catch (c) fires; nothing
   # dropped (b) stays silent; the alert clears 10 minutes after the drop.
@@ -222,24 +222,61 @@ tests:
               summary: "Room bug: an angler was reset (non-finite state)"
               description: "Simulation bug. Find the ERROR line \"angler reset\" (why, phase, tension) and open an issue."
 
-  # GameDataMismatch: 8 refusals in 10 minutes fires; 3 does not; many
-  # refusals for another reason do not.
-  - interval: 1m
+  # GameDataMismatch. Every process started at time 0, so time() is the
+  # uptime; the series exists from startup at 0 (wsapi presets it).
+  #   a: refusals every 20 s without end (client and server built apart):
+  #      silent for the first 15 minutes, then fires.
+  #   b: one stale tab right after the deploy, refused every 20 s for its
+  #      5-minute retry window (16 refusals): never fires.
+  #   c: one stale tab coming back 30 minutes later (16 refusals, counter
+  #      already above 0 so increase() extrapolates): does not fire.
+  #   d: many refusals for another reason: does not fire.
+  #   e: eight tabs open during the deploy, each refused every 20 s for 5
+  #      minutes (128 refusals): silent, because the process is younger
+  #      than 15 minutes while they are in the window.
+  - interval: 20s
     input_series:
+      - series: 'process_start_time_seconds{job="ufj",instance="a"}'
+        values: '0x150'
       - series: 'ufj_ws_join_rejected_total{job="ufj",instance="a",reason="game_data_mismatch"}'
-        values: '0 2 4 6 8'
+        values: '0+1x150'
+      - series: 'process_start_time_seconds{job="ufj",instance="b"}'
+        values: '0x150'
       - series: 'ufj_ws_join_rejected_total{job="ufj",instance="b",reason="game_data_mismatch"}'
-        values: '0 1 2 3 3'
-      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="c",reason="session_full"}'
-        values: '0 10 20 30 40'
+        values: '0 1+1x15 16x134'
+      - series: 'process_start_time_seconds{job="ufj",instance="c"}'
+        values: '0x150'
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="c",reason="game_data_mismatch"}'
+        values: '7x90 8+1x15 23x44'
+      - series: 'process_start_time_seconds{job="ufj",instance="d"}'
+        values: '0x150'
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="d",reason="session_full"}'
+        values: '0+5x150'
+      - series: 'process_start_time_seconds{job="ufj",instance="e"}'
+        values: '0x150'
+      - series: 'ufj_ws_join_rejected_total{job="ufj",instance="e",reason="game_data_mismatch"}'
+        values: '0 8+8x15 128x134'
     alert_rule_test:
-      - eval_time: 4m
+      - eval_time: 5m
+        alertname: GameDataMismatch
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: GameDataMismatch
+        exp_alerts: []
+      - eval_time: 20m
         alertname: GameDataMismatch
         exp_alerts:
           - exp_labels: {alertname: GameDataMismatch, severity: warning, job: ufj, instance: a}
             exp_annotations:
-              summary: "8 joins refused for a game data mismatch in 10 minutes"
-              description: "Compare GET /api/v1/version gameDataSha256 with dist/game-data.sha256; check that index.html is not cached (docs/deployment/README.md, Phát hành)."
+              summary: "30 joins refused for a game data mismatch in 10 minutes"
+              description: "Compare GET /api/v1/version gameDataSha256 with dist/game-data.sha256; check that index.html is not cached (docs/deployment/README.md, Ph\u00e1t h\u00e0nh)."
+      - eval_time: 36m
+        alertname: GameDataMismatch
+        exp_alerts:
+          - exp_labels: {alertname: GameDataMismatch, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "30 joins refused for a game data mismatch in 10 minutes"
+              description: "Compare GET /api/v1/version gameDataSha256 with dist/game-data.sha256; check that index.html is not cached (docs/deployment/README.md, Ph\u00e1t h\u00e0nh)."
 
   # RoomFull: full for 30 minutes with session_full refusals fires (a); full
   # without refusals (b) and full with a free seat 24 minutes ago (c) stay
@@ -322,22 +359,42 @@ tests:
               summary: "100 rate-limited login/register requests in 10 minutes"
               description: "Password guessing, or a wrong TRUSTED_PROXIES (check the \"client\" field of the http request log lines and the X-Forwarded-For WARN)."
 
-  # HTTP5xx: 10 of 110 requests failing fires (a); 1 of 101 does not (b);
-  # 5xx on /ws only is ignored (c).
+  # HTTP5xx, on the account routes only.
+  #   a: 24 open clients poll /readyz and /api/v1/version every 5 s (288
+  #      requests a minute each, all 200) while EVERY login (3/min) and
+  #      journal read (5/min) fails with 500: fires (the polling must not
+  #      dilute it).
+  #   b: healthy account traffic with one 500 out of about a hundred, and
+  #      /readyz answering 503: does not fire.
+  #   c: very little traffic, one isolated 500 (a share of 1 in 6): does not
+  #      fire, a handful of 5xx is required.
+  #   d: 5xx on /ws and on the catch-all only: ignored.
   - interval: 1m
     input_series:
       - series: 'ufj_http_requests_total{job="ufj",instance="a",route="/readyz",code="200"}'
-        values: '0+100x15'
+        values: '0+288x30'
+      - series: 'ufj_http_requests_total{job="ufj",instance="a",route="/api/v1/version",code="200"}'
+        values: '0+288x30'
       - series: 'ufj_http_requests_total{job="ufj",instance="a",route="/api/v1/auth/login",code="500"}'
-        values: '0+10x15'
-      - series: 'ufj_http_requests_total{job="ufj",instance="b",route="/readyz",code="200"}'
-        values: '0+100x15'
+        values: '0+3x30'
+      - series: 'ufj_http_requests_total{job="ufj",instance="a",route="/api/v1/me/journal",code="500"}'
+        values: '0+5x30'
+      - series: 'ufj_http_requests_total{job="ufj",instance="b",route="/api/v1/auth/login",code="200"}'
+        values: '0+20x30'
       - series: 'ufj_http_requests_total{job="ufj",instance="b",route="/api/v1/auth/login",code="500"}'
-        values: '0+1x15'
-      - series: 'ufj_http_requests_total{job="ufj",instance="c",route="/healthz",code="200"}'
-        values: '0+100x15'
-      - series: 'ufj_http_requests_total{job="ufj",instance="c",route="/ws",code="503"}'
-        values: '0+50x15'
+        values: '0x10 1x20'
+      - series: 'ufj_http_requests_total{job="ufj",instance="b",route="/readyz",code="503"}'
+        values: '0+50x30'
+      - series: 'ufj_http_requests_total{job="ufj",instance="c",route="/api/v1/auth/login",code="200"}'
+        values: '0+1x30'
+      - series: 'ufj_http_requests_total{job="ufj",instance="c",route="/api/v1/me/journal",code="500"}'
+        values: '0x10 1x20'
+      - series: 'ufj_http_requests_total{job="ufj",instance="d",route="/api/v1/auth/login",code="200"}'
+        values: '0+10x30'
+      - series: 'ufj_http_requests_total{job="ufj",instance="d",route="/ws",code="503"}'
+        values: '0+50x30'
+      - series: 'ufj_http_requests_total{job="ufj",instance="d",route="/",code="500"}'
+        values: '0+50x30'
     alert_rule_test:
       - eval_time: 4m
         alertname: HTTP5xx
@@ -347,7 +404,14 @@ tests:
         exp_alerts:
           - exp_labels: {alertname: HTTP5xx, severity: warning, job: ufj, instance: a}
             exp_annotations:
-              summary: "9.091% of HTTP requests fail with 5xx on a"
+              summary: "100% of account requests fail with 5xx on a"
+              description: "Read the ERROR lines \"account endpoint\" and the http request lines with status 5xx."
+      - eval_time: 25m
+        alertname: HTTP5xx
+        exp_alerts:
+          - exp_labels: {alertname: HTTP5xx, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "100% of account requests fail with 5xx on a"
               description: "Read the ERROR lines \"account endpoint\" and the http request lines with status 5xx."
 
   # SlowConsumers: 30 in 10 minutes fires; 1 does not; another reason does not.
@@ -387,26 +451,143 @@ tests:
               summary: "Game server a uses 1.863GiB of memory"
               description: "Risk of an OOM kill. Look for a goroutine leak (go_goroutines) or growth in a room."
 
-  # FDsHigh: 900 of 1024 fires; 100 of 1024 does not; a zero limit is ignored.
+  # FDsHigh, against the connection limit, not process_max_fds.
+  #   a: 900 fds with WS_MAX_CONNECTIONS 128 (limit 512): fires.
+  #   b: 300 fds with 128: does not fire.
+  #   c: a leak to 50000 fds on a process whose soft limit Go raised to
+  #      524288 (the old share would be 9.5 %): fires.
+  #   d: 5000 fds with WS_MAX_CONNECTIONS 4096 (limit 8448): does not fire.
+  #   e: 900 fds for 5 minutes only: does not fire.
   - interval: 1m
     input_series:
       - series: 'process_open_fds{job="ufj",instance="a"}'
-        values: '900x10'
-      - series: 'process_max_fds{job="ufj",instance="a"}'
-        values: '1024x10'
+        values: '900x20'
+      - series: 'ufj_ws_max_connections{job="ufj",instance="a"}'
+        values: '128x20'
       - series: 'process_open_fds{job="ufj",instance="b"}'
-        values: '100x10'
-      - series: 'process_max_fds{job="ufj",instance="b"}'
-        values: '1024x10'
+        values: '300x20'
+      - series: 'ufj_ws_max_connections{job="ufj",instance="b"}'
+        values: '128x20'
       - series: 'process_open_fds{job="ufj",instance="c"}'
-        values: '10x10'
+        values: '50000x20'
       - series: 'process_max_fds{job="ufj",instance="c"}'
-        values: '0x10'
+        values: '524288x20'
+      - series: 'ufj_ws_max_connections{job="ufj",instance="c"}'
+        values: '128x20'
+      - series: 'process_open_fds{job="ufj",instance="d"}'
+        values: '5000x20'
+      - series: 'ufj_ws_max_connections{job="ufj",instance="d"}'
+        values: '4096x20'
+      - series: 'process_open_fds{job="ufj",instance="e"}'
+        values: '900x5 100x15'
+      - series: 'ufj_ws_max_connections{job="ufj",instance="e"}'
+        values: '128x20'
     alert_rule_test:
-      - eval_time: 6m
+      - eval_time: 8m
+        alertname: FDsHigh
+        exp_alerts: []
+      - eval_time: 15m
         alertname: FDsHigh
         exp_alerts:
           - exp_labels: {alertname: FDsHigh, severity: warning, job: ufj, instance: a}
             exp_annotations:
-              summary: "87.89% of file descriptors in use on a"
-              description: "Raise the ulimit (nofile) of the server, or find what holds sockets open."
+              summary: "900 file descriptors open on a"
+              description: "More than the connection limit explains: likely a descriptor leak. Compare with ufj_ws_connections and ufj_db_pool_acquired_conns, list them with ls -l /proc/<pid>/fd or ss -tanp in the container, and restart with a goroutine dump (docker kill -s QUIT <server container>, save docker logs, docker compose up -d server). Raising the ulimit does not help: the limit is already the hard limit."
+          - exp_labels: {alertname: FDsHigh, severity: warning, job: ufj, instance: c}
+            exp_annotations:
+              summary: "50000 file descriptors open on c"
+              description: "More than the connection limit explains: likely a descriptor leak. Compare with ufj_ws_connections and ufj_db_pool_acquired_conns, list them with ls -l /proc/<pid>/fd or ss -tanp in the container, and restart with a goroutine dump (docker kill -s QUIT <server container>, save docker logs, docker compose up -d server). Raising the ulimit does not help: the limit is already the hard limit."
+
+  # DBQueryErrors: one failing query a minute for 10 minutes fires (a); a
+  # single error (b) and an error every 3 minutes (c) do not.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_db_query_errors_total{job="ufj",instance="a"}'
+        values: '0+1x20'
+      - series: 'ufj_db_query_errors_total{job="ufj",instance="b"}'
+        values: '0x5 1x15'
+      - series: 'ufj_db_query_errors_total{job="ufj",instance="c"}'
+        values: '0 0 0 1 1 1 2 2 2 3 3 3 4 4 4 5 5 5 6 6 6'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: DBQueryErrors
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: DBQueryErrors
+        exp_alerts:
+          - exp_labels: {alertname: DBQueryErrors, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "Database queries keep failing on a (0.02/s)"
+              description: "Read the ERROR lines \"account endpoint\", \"journal\", \"recent catches\" and the WARN lines \"catch record write failed; retrying\" for the SQLSTATE, and the PostgreSQL log: missing migration or privilege, disk full, read-only, too many connections."
+
+  # CatchWritesRetrying: a record stuck on a transient error retries at
+  # least every 30 s (a, 2 a minute): fires after 5 minutes. A blip of a few
+  # retries (b) does not.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_catch_writer_retries_total{job="ufj",instance="a"}'
+        values: '0+2x20'
+      - series: 'ufj_catch_writer_retries_total{job="ufj",instance="b"}'
+        values: '0 0 3 5 5x17'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CatchWritesRetrying
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: CatchWritesRetrying
+        exp_alerts:
+          - exp_labels: {alertname: CatchWritesRetrying, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "Catch writes have been failing and retrying for 5 minutes on a"
+              description: "Landed fish wait in memory (ufj_catch_writer_queue_depth) and are lost if the server stops before the database recovers. Read the WARN lines \"catch record write failed; retrying\" for the SQLSTATE; check disk space, read-only mode and connection count of PostgreSQL. Do not restart the server until the queue is empty."
+
+  # AbuseCloses: 10 rate_limited in 10 minutes fires (a); 3 rate_limited
+  # plus 3 malformed_message fire together (d); 1 malformed (b) and many
+  # ordinary closes (c) do not.
+  - interval: 1m
+    input_series:
+      - series: 'ufj_ws_closed_total{job="ufj",instance="a",reason="rate_limited"}'
+        values: '0+1x10'
+      - series: 'ufj_ws_closed_total{job="ufj",instance="b",reason="malformed_message"}'
+        values: '0 0 0 1x8'
+      - series: 'ufj_ws_closed_total{job="ufj",instance="c",reason="gone"}'
+        values: '0+50x10'
+      - series: 'ufj_ws_closed_total{job="ufj",instance="d",reason="rate_limited"}'
+        values: '0x7 3x4'
+      - series: 'ufj_ws_closed_total{job="ufj",instance="d",reason="malformed_message"}'
+        values: '0x7 3x4'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: AbuseCloses
+        exp_alerts:
+          - exp_labels: {alertname: AbuseCloses, severity: warning, job: ufj, instance: a}
+            exp_annotations:
+              summary: "10 sockets closed as rate_limited or malformed_message in 10 minutes"
+              description: "A modified client or an attack. The \"websocket closed\" log lines with that reason carry user_id and the remote address; consider banning the account or the address at nginx."
+          - exp_labels: {alertname: AbuseCloses, severity: warning, job: ufj, instance: d}
+            exp_annotations:
+              summary: "6 sockets closed as rate_limited or malformed_message in 10 minutes"
+              description: "A modified client or an attack. The \"websocket closed\" log lines with that reason carry user_id and the remote address; consider banning the account or the address at nginx."
+
+  # Watchdog fires at every evaluation, with nothing scraped at all. It has
+  # no non-firing case by design: its absence at the dead man's switch is
+  # the signal.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="ufj",instance="a"}'
+        values: '0x5'
+    alert_rule_test:
+      - eval_time: 0m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: {alertname: Watchdog, severity: none}
+            exp_annotations:
+              summary: "Alerting pipeline is alive"
+              description: "Always firing. Route it to an external dead man's switch; never to people."
+      - eval_time: 5m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: {alertname: Watchdog, severity: none}
+            exp_annotations:
+              summary: "Alerting pipeline is alive"
+              description: "Always firing. Route it to an external dead man's switch; never to people."

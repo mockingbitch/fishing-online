@@ -252,10 +252,12 @@ func (c dropCause) String() string {
 func (w *CatchWriter) RegisterMetrics(reg *metrics.Registry) {
 	reg.GaugeFunc("ufj_catch_writer_queue_depth", "Landed fish waiting to be written.",
 		func() float64 { return float64(len(w.queue)) })
-	reg.CounterFunc("ufj_catch_writer_retries_total", "Catch writes that failed and are retried.", w.retries.Load)
+	reg.CounterFunc("ufj_catch_writer_retries_total",
+		"Catch writes that failed and are retried. Transient errors (connection lost, read-only, disk full, too many connections) retry until shutdown while the ping still works: a steady rise is the only sign of them.",
+		w.retries.Load)
 	for c := range numDropCauses {
 		reg.CounterFunc("ufj_catch_writer_dropped_total",
-			"Landed fish that were not written: missing from the journal for good. The record is in the ERROR log line.",
+			"Landed fish that were not written: missing from the journal for good. The record is in the ERROR log line. Causes queue_full and closed (Submit refused) are also in ufj_room_catches_lost_total: do not add the two; the other causes are records already queued.",
 			w.droppedBy[c].Load, metrics.Label{Name: "cause", Value: c.String()})
 	}
 }

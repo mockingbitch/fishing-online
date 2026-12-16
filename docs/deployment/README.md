@@ -95,7 +95,7 @@ Giới hạn đã biết: người chơi sau CGNAT (mạng di động, trường
 
 Thiết kế: `docs/design/phase-7-monitoring.md`. Danh sách số đo, label và dòng log `room summary`: `services/server/README.md`, mục "Monitoring".
 
-- Server mở `/metrics` (định dạng text của Prometheus) trên một cổng riêng, `METRICS_ADDR`; để trống là tắt. Chạy thẳng trên máy: `METRICS_ADDR=127.0.0.1:9464`. Trong container: `METRICS_ADDR=:9464` và **không** publish cổng đó; nếu buộc phải publish thì chỉ `127.0.0.1:9464:9464`.
+- Server mở `/metrics` (định dạng text của Prometheus) trên một cổng riêng, `METRICS_ADDR`; để trống là tắt. Trong container (cách duy nhất có cấu hình Prometheus sẵn, xem dưới): `METRICS_ADDR=:9464` và **không** publish cổng đó; nếu buộc phải publish thì chỉ `127.0.0.1:9464:9464`. Chạy thẳng trên máy với `METRICS_ADDR=127.0.0.1:9464` thì chỉ `curl` từ chính máy đó đọc được: Prometheus của profile `monitoring` chạy trong container và không tới được loopback của máy.
 - nginx không proxy cổng này. `/metrics` trên cổng game trả 404, và qua nginx cũng 404 (`location /` chỉ phục vụ file có thật).
 - Không có xác thực: nội dung chỉ là số đếm, hash `game-data` và commit, không có định danh người chơi hay IP.
 - nginx gửi `X-Request-ID` (`$request_id`) sang server ở `/api/` và `/ws`; server ghi `request_id` vào log của request đó. Để nối với access log của nginx, thêm `$request_id` vào `log_format` ở khối `http`.
@@ -103,7 +103,7 @@ Thiết kế: `docs/design/phase-7-monitoring.md`. Danh sách số đo, label v�
 
 ### Prometheus và Alertmanager
 
-Cấu hình ở `infrastructure/monitoring/`: `prometheus.yml` (job `ufj`, scrape 15 s vào `server:9464`), `alerts.yml` (16 cảnh báo của thiết kế mục 2.7, **mọi ngưỡng là giả định**, ghi `# assumed`), `alerts.test.yml` (test của từng cảnh báo), `alertmanager.yml.example`. Hai process này là công cụ vận hành, không nằm trên đường đi của request: server không gọi chúng, tắt chúng thì game vẫn chạy như cũ. Cách đọc bất biến 8 này chưa được người dùng chốt (PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8").
+Cấu hình ở `infrastructure/monitoring/`: `prometheus.yml` (job `ufj`, scrape 15 s vào `server:9464`), `alerts.yml` (20 cảnh báo: 16 của thiết kế mục 2.7, thêm `DBQueryErrors`, `CatchWritesRetrying`, `AbuseCloses` và `Watchdog` sau review đối kháng; **mọi ngưỡng là giả định**, ghi `# assumed`), `alerts.test.yml` (test của từng cảnh báo), `alertmanager.yml.example`. Hai process này là công cụ vận hành, không nằm trên đường đi của request: server không gọi chúng, tắt chúng thì game vẫn chạy như cũ. Cách đọc bất biến 8 này chưa được người dùng chốt (PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8").
 
 Chạy cùng server trong compose (profile `full`, server đã đặt `METRICS_ADDR=:9464` và không publish cổng đó):
 
@@ -111,7 +111,17 @@ Chạy cùng server trong compose (profile `full`, server đã đặt `METRICS_A
 docker compose --profile full --profile monitoring up -d
 ```
 
-Image ghim theo digest trong `docker-compose.yml` (`prom/prometheus:v3.17.0`, `prom/alertmanager:v0.35.1`). Số đo giữ 15 ngày (giả định, đổi bằng `PROMETHEUS_RETENTION`). Server chạy thẳng trên máy (không qua compose) thì Prometheus trong container không tới được `127.0.0.1:9464` của máy; trường hợp này chưa có cấu hình sẵn và chưa kiểm.
+Image ghim theo digest trong `docker-compose.yml` (`prom/prometheus:v3.17.0`, `prom/alertmanager:v0.35.1`). Số đo giữ 15 ngày (giả định, đổi bằng `PROMETHEUS_RETENTION`).
+
+**Monitoring dùng được với cách chạy nào, hôm nay:**
+
+| Cách chạy server | Prometheus của profile `monitoring` scrape được? | Ghi chú |
+|---|---|---|
+| Service `server` của compose (profile `full`) cùng profile `monitoring` | Theo cấu hình thì được: `server:9464` qua mạng bridge của compose | **Chưa từng chạy** trên máy nào: profile `full` publish cổng 8080, máy dev đang có container khác giữ cổng đó. Quyền ghi volume của Prometheus và Alertmanager với user `nobody` cũng chưa kiểm |
+| Binary chạy thẳng trên máy (systemd, `make server`) | **Không.** `prometheus.yml` trỏ `server:9464`, và container không tới được `127.0.0.1` của máy | Chưa có cấu hình. Cần một trong hai: chạy Prometheus bằng `network_mode: host` và đổi target thành `127.0.0.1:9464`, hoặc cho server nghe ở địa chỉ gateway của mạng Docker và chặn cổng đó bằng firewall. Cả hai chưa viết, chưa kiểm |
+| Server ở máy khác với Prometheus | Không có cấu hình | Ngoài thiết kế: cổng metrics không có xác thực, không được đi qua mạng ngoài |
+
+Lần chạy thật duy nhất (bước 6, 2026-12-16): Prometheus và Alertmanager trong hai container mạng host, tên `server` và `alertmanager` trỏ về 127.0.0.1, server chạy từ mã nguồn; chỉ `ServerDown` và `ServerRestarted` đã tới Alertmanager. Các cảnh báo khác mới được kiểm bằng series tổng hợp (`alerts.test.yml`).
 
 Hai giao diện chỉ nghe ở loopback của máy chủ: Prometheus `127.0.0.1:9090`, Alertmanager `127.0.0.1:9093` (đổi bằng `PROMETHEUS_PORT`, `ALERTMANAGER_PORT`). Không mở chúng qua nginx. Xem từ máy mình qua SSH tunnel:
 
@@ -120,7 +130,7 @@ ssh -N -L 9090:127.0.0.1:9090 -L 9093:127.0.0.1:9093 <người dùng>@<máy ch�
 # rồi mở http://127.0.0.1:9090 (Alerts, Graph) và http://127.0.0.1:9093
 ```
 
-Kênh nhận cảnh báo **chưa chọn**. `alertmanager.yml.example` có một receiver `default` để trống: cảnh báo hiện trong giao diện Alertmanager và không gửi đi đâu. Khi đã chọn kênh:
+Kênh nhận cảnh báo **chưa chọn**. `alertmanager.yml.example` có một receiver `default` để trống: cảnh báo hiện trong giao diện Alertmanager và không gửi đi đâu. Cảnh báo `Watchdog` luôn bắn và đi theo route riêng tới receiver `deadman`, cũng để trống: nó phải tới một dịch vụ dead man's switch bên ngoài, dịch vụ đó báo khi **không** còn nhận được nhịp (Prometheus, Alertmanager hoặc cả máy đã chết). Dịch vụ nào: **chưa quyết**, cùng câu hỏi với uptime bên ngoài; cho tới khi có, monitoring chết thì không ai biết. Khi đã chọn kênh:
 
 1. Chép `infrastructure/monitoring/alertmanager.yml.example` thành `infrastructure/monitoring/alertmanager.yml` (đã có trong `.gitignore`), bỏ comment **một** khối ví dụ (email, Telegram, Discord webhook).
 2. Mật khẩu SMTP, token bot, URL webhook để trong file riêng (trường `*_file`), không viết vào file cấu hình. Mount thư mục chứa chúng chỉ đọc vào `/etc/alertmanager/secrets` (dòng comment ở service `alertmanager` trong `docker-compose.yml`); container chạy bằng user `nobody` nên file phải đọc được với user đó.
@@ -146,7 +156,7 @@ Các service `server`, `prometheus`, `alertmanager` trong `docker-compose.yml` d
 
 1. Cách đọc bất biến 8 cho Prometheus và Alertmanager (PLAN.md mục 16.1, dòng "Monitoring").
 2. Kênh nhận cảnh báo.
-3. Có dùng dịch vụ uptime bên ngoài gọi `/healthz` không, dịch vụ nào.
+3. Có dùng dịch vụ uptime bên ngoài gọi `/healthz` không, dịch vụ nào; dead man's switch nào nhận `Watchdog`.
 4. Thời gian giữ số đo (đang để 15 ngày, giả định) và giữ log (log có `user_id` và IP).
 
 ## Phát hành
@@ -199,7 +209,6 @@ Server có thể cần thêm biến tùy bản (khóa dev, cờ dev); nếu nó 
 ## Chưa làm
 
 - Dựng trên máy thật có TLS và tên miền; khối `ufj-tls.conf.example` chưa chạy.
-- Monitoring: kênh nhận cảnh báo, dịch vụ uptime bên ngoài, thời gian giữ số đo và log (chờ người dùng, mục "Monitoring"). Đã kiểm trên máy dev ngày 2026-12-16: promtool/amtool, và `prometheus.yml`, `alerts.yml`, `alertmanager.yml.example` thật trong hai container mạng host (tên `server`, `alertmanager` trỏ về 127.0.0.1) với server chạy từ mã nguồn: scrape được, tắt server thì `ServerDown` tới Alertmanager, bật lại thì `ServerRestarted`. Chưa chạy chính profile `monitoring` cùng server trong compose, chưa chạy trên máy thật, chưa ngưỡng cảnh báo nào được đo.
+- Monitoring: kênh nhận cảnh báo, dịch vụ uptime bên ngoài và dead man's switch cho `Watchdog`, thời gian giữ số đo và log (chờ người dùng, mục "Monitoring"). Cấu hình Prometheus cho server chạy thẳng trên máy (không qua compose): chưa có. Đã kiểm trên máy dev ngày 2026-12-16: promtool/amtool, và `prometheus.yml`, `alerts.yml`, `alertmanager.yml.example` thật trong hai container mạng host (tên `server`, `alertmanager` trỏ về 127.0.0.1) với server chạy từ mã nguồn: scrape được, tắt server thì `ServerDown` tới Alertmanager, bật lại thì `ServerRestarted`; các cảnh báo khác chỉ qua series tổng hợp. Chưa chạy chính profile `monitoring` cùng server trong compose (đường mạng `server:9464`, quyền volume cho user `nobody`), chưa chạy trên máy thật, chưa ngưỡng cảnh báo nào được đo.
 - Sao lưu PostgreSQL, quyền tài khoản database.
-- Ghim hash `game-data` mong đợi của server qua biến môi trường (`docs/content/backlog.md`, dòng "Yêu cầu deploy cho phiên bản game-data").
 - CD, CDN.

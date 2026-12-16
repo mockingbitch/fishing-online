@@ -11,11 +11,14 @@
 #     prom/prometheus:v3.17.0 check rules alerts.yml
 #   ... test rules alerts.test.yml
 #
-# Note on increase(): the counters ufj_ws_join_rejected_total,
-# ufj_ws_closed_total and ufj_http_requests_total create a series on the first
-# event, so increase() does not see that first event (the series has no
-# earlier sample). The ufj_room_* and ufj_catch_writer_* counters exist from
-# startup at 0, so a single event there is seen.
+# Note on increase(): a counter series that appears on its first event hides
+# that event from increase() and rate() (no earlier sample). Every series the
+# alerts below count exists from startup at 0: ufj_room_*, ufj_catch_writer_*,
+# ufj_db_query_errors_total, every reason of ufj_ws_join_rejected_total and
+# ufj_ws_closed_total, and ufj_http_requests_total for 5xx on the account
+# routes and 429 on login/register. Other route/code pairs of
+# ufj_http_requests_total still appear on their first request; they only add
+# to the HTTP5xx denominator.
 
 groups:
   - name: ufj
@@ -40,7 +43,7 @@ groups:
           severity: warning
         annotations:
           summary: "Game server {{ $labels.instance }} restarted in the last 15 minutes"
-          description: "Look for a panic or an OOM kill in the log before the restart. Every room and every fight in progress was lost."
+          description: "Look for a panic or an OOM kill in the log before the restart (docker logs). Every room and every fight in progress was lost. Also grep that log for \"catch record dropped\": catches dropped at shutdown (cause shutdown or closed) are counted after the metrics listener closed, so no alert ever saw them; re-insert the records by hand."
 
       - alert: DatabaseDown
         expr: ufj_db_up{job="ufj"} == 0
@@ -63,7 +66,7 @@ groups:
           severity: critical
         annotations:
           summary: "Room {{ $labels.zone }} runs at {{ $value | printf \"%.1f\" }} ticks/s"
-          description: "The server is CPU bound. Profile it (tick stats at LOG_LEVEL=debug), reduce load."
+          description: "Ticks are late or missing. Read the Info-level \"room summary\" lines of the zone (ticks_missed, busy_max_ms, overruns): high busy_max_ms means the room's work is slow, low busy_max_ms with ticks missed means the goroutine is starved (CPU, GC, host). If the tick rate is near 0 the room is stuck: instead of a plain restart, run docker kill -s QUIT <server container>, which writes every goroutine's stack to docker logs and stops the server; save that log, then start it again (docker compose up -d server; docker does not restart a container it was told to kill). Do not switch to LOG_LEVEL=debug: it is read at startup and the restart loses the rooms and the evidence."
 
       # p99 of the tick's busy time above half the 33.3 ms budget: the room
       # still keeps up, but has little margin left.
@@ -79,11 +82,13 @@ groups:
           severity: warning
         annotations:
           summary: "Room {{ $labels.zone }}: p99 tick time {{ $value | humanizeDuration }}"
-          description: "Ticks will start to drop if this grows past 33.3 ms. Compare with tick stats (LOG_LEVEL=debug)."
+          description: "Ticks will start to drop if this grows past 33.3 ms. Read the Info-level \"room summary\" lines of the zone (busy_max_ms, overruns, players) to see when it started and with how many players."
 
       # A landed fish was not stored: the player lost it for good. Causes
       # "shutdown" and "closed" happen after the metrics listener has closed
-      # and are only ever in the ERROR log.
+      # and are only ever in the ERROR log (ServerRestarted says to grep).
+      # A record Submit refuses (queue_full) is in both counters: the "or"
+      # of two "> 0" tests is right either way; never add the two counters.
       - alert: CatchLost
         expr: |
           sum by (job, instance) (increase(ufj_catch_writer_dropped_total{job="ufj"}[10m])) > 0
@@ -116,11 +121,20 @@ groups:
 
       # Clients with another game data hash than the server: an old client
       # still cached after a deploy, or client and server built apart.
+      # A deploy alone must not fire it: every tab open during the deploy
+      # reconnects, is refused, and retries every 20 s for 5 minutes
+      # (apps/web-game/src/net/config.ts updateRetryMs, updateRetryWindowMs),
+      # at most 16 refusals per tab. Hence a threshold above one tab's worth,
+      # and nothing in the first 15 minutes of a process (the 10-minute window
+      # plus the 5-minute retry window), so the refusals of the deploy itself
+      # have left the window before the alert can look.
       - alert: GameDataMismatch
         expr: |
           sum by (job, instance) (
             increase(ufj_ws_join_rejected_total{job="ufj", reason="game_data_mismatch"}[10m])
-          ) > 5 # assumed
+          ) > 20 # assumed (one stale tab: at most 16 refusals, increase() extrapolates that to about 17)
+          and on (job, instance)
+          (time() - process_start_time_seconds{job="ufj"}) > 900 # assumed (10m window + 5m client retry window)
         labels:
           severity: warning
         annotations:
@@ -172,21 +186,27 @@ groups:
           summary: "{{ $value | printf \"%.0f\" }} rate-limited login/register requests in 10 minutes"
           description: "Password guessing, or a wrong TRUSTED_PROXIES (check the \"client\" field of the http request log lines and the X-Forwarded-For WARN)."
 
-      # Share of 5xx over every route but /ws (a socket's status is counted
-      # when it ends). /readyz is included: its 503 is what players' status
-      # indicator shows. Few requests make the share jumpy (one 500 out of
-      # three requests is 33 %).
+      # Share of 5xx on the account routes (/api/v1/auth/*, /api/v1/me/*).
+      # Not over every route: each open client polls /readyz and
+      # /api/v1/version every 5 s (apps/web-game/src/net/serverStatus.ts),
+      # which would bury failing logins and journal reads under thousands of
+      # 200s; a /readyz 503 is DatabaseDown's job. /ws counts a socket when it
+      # ends and "/" is the 404 catch-all. Few requests make the share jumpy
+      # (one 500 out of three is 33 %), so a handful of 5xx is required too.
       - alert: HTTP5xx
         expr: |
-          sum by (job, instance) (rate(ufj_http_requests_total{job="ufj", route!="/ws", code=~"5.."}[5m]))
-            /
-          sum by (job, instance) (rate(ufj_http_requests_total{job="ufj", route!="/ws"}[5m]))
-          > 0.05 # assumed
+          (
+            sum by (job, instance) (rate(ufj_http_requests_total{job="ufj", route=~"/api/v1/(auth|me)/.+", code=~"5.."}[5m]))
+              /
+            sum by (job, instance) (rate(ufj_http_requests_total{job="ufj", route=~"/api/v1/(auth|me)/.+"}[5m]))
+          ) > 0.05 # assumed
+          and on (job, instance)
+          sum by (job, instance) (increase(ufj_http_requests_total{job="ufj", route=~"/api/v1/(auth|me)/.+", code=~"5.."}[5m])) > 2 # assumed
         for: 5m # assumed
         labels:
           severity: warning
         annotations:
-          summary: "{{ $value | humanizePercentage }} of HTTP requests fail with 5xx on {{ $labels.instance }}"
+          summary: "{{ $value | humanizePercentage }} of account requests fail with 5xx on {{ $labels.instance }}"
           description: "Read the ERROR lines \"account endpoint\" and the http request lines with status 5xx."
 
       - alert: SlowConsumers
@@ -209,14 +229,77 @@ groups:
           summary: "Game server {{ $labels.instance }} uses {{ $value | humanize1024 }}B of memory"
           description: "Risk of an OOM kill. Look for a goroutine leak (go_goroutines) or growth in a room."
 
+      # File descriptors far above what the connection limit allows: a leak
+      # (sockets or files not closed). Not a share of process_max_fds: Go
+      # (>= 1.19) raises the soft RLIMIT_NOFILE to the hard limit at start,
+      # so process_max_fds is about 524288 or more and a share never fires.
+      # Legitimate use is one fd per WebSocket (at most WS_MAX_CONNECTIONS),
+      # about as many again for HTTP keep-alive and handshakes in flight
+      # behind nginx, the database pool, listeners and a few files.
       - alert: FDsHigh
         expr: |
           process_open_fds{job="ufj"}
-            / on (job, instance) (process_max_fds{job="ufj"} > 0)
-          > 0.8 # assumed
+            > on (job, instance)
+          (2 * ufj_ws_max_connections{job="ufj"} + 256) # assumed (2 per allowed socket + 256 for pool, listeners, files)
+        for: 10m # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} file descriptors open on {{ $labels.instance }}"
+          description: "More than the connection limit explains: likely a descriptor leak. Compare with ufj_ws_connections and ufj_db_pool_acquired_conns, list them with ls -l /proc/<pid>/fd or ss -tanp in the container, and restart with a goroutine dump (docker kill -s QUIT <server container>, save docker logs, docker compose up -d server). Raising the ulimit does not help: the limit is already the hard limit."
+
+      # Queries failing while the ping still works (DatabaseDown stays
+      # silent): a missing table or privilege after a deploy, a full disk, a
+      # read-only replica, too many connections. Account requests fail and
+      # catches back up. A single error does not fire: errors must keep
+      # coming for 5 minutes. A taken username is not counted
+      # (store.isUsernameTaken).
+      - alert: DBQueryErrors
+        expr: rate(ufj_db_query_errors_total{job="ufj"}[2m]) > 0 # assumed (any error, in every 2-minute window)
         for: 5m # assumed
         labels:
           severity: warning
         annotations:
-          summary: "{{ $value | humanizePercentage }} of file descriptors in use on {{ $labels.instance }}"
-          description: "Raise the ulimit (nofile) of the server, or find what holds sockets open."
+          summary: "Database queries keep failing on {{ $labels.instance }} ({{ $value | printf \"%.2f\" }}/s)"
+          description: "Read the ERROR lines \"account endpoint\", \"journal\", \"recent catches\" and the WARN lines \"catch record write failed; retrying\" for the SQLSTATE, and the PostgreSQL log: missing migration or privilege, disk full, read-only, too many connections."
+
+      # The catch writer keeps retrying: transient errors (connection lost,
+      # read-only 25006, disk full or too many connections 53xxx) are retried
+      # until shutdown, the ping still works so DatabaseDown is silent, and
+      # at low traffic CatchQueueBacklog (> 100) can take hours. Retries come
+      # at least every 30 s (catchBackoffMax) while a record is stuck.
+      - alert: CatchWritesRetrying
+        expr: rate(ufj_catch_writer_retries_total{job="ufj"}[2m]) > 0 # assumed
+        for: 5m # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "Catch writes have been failing and retrying for 5 minutes on {{ $labels.instance }}"
+          description: "Landed fish wait in memory (ufj_catch_writer_queue_depth) and are lost if the server stops before the database recovers. Read the WARN lines \"catch record write failed; retrying\" for the SQLSTATE; check disk space, read-only mode and connection count of PostgreSQL. Do not restart the server until the queue is empty."
+
+      # Sockets closed for sending too fast or sending garbage: a modified
+      # client or an attack. The game client never does either.
+      - alert: AbuseCloses
+        expr: |
+          sum by (job, instance) (
+            increase(ufj_ws_closed_total{job="ufj", reason=~"rate_limited|malformed_message"}[10m])
+          ) > 5 # assumed
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} sockets closed as rate_limited or malformed_message in 10 minutes"
+          description: "A modified client or an attack. The \"websocket closed\" log lines with that reason carry user_id and the remote address; consider banning the account or the address at nginx."
+
+      # Always firing while Prometheus evaluates rules and can reach
+      # Alertmanager. It must be routed to an external dead man's switch that
+      # alerts when it STOPS arriving (Prometheus, Alertmanager or the
+      # machine is dead). The service is not chosen yet (PLAN.md 16.1, row
+      # "Monitoring: Prometheus, Alertmanager và bất biến 8"); until then its
+      # route in alertmanager.yml.example goes to an empty receiver.
+      - alert: Watchdog
+        expr: vector(1)
+        labels:
+          severity: none
+        annotations:
+          summary: "Alerting pipeline is alive"
+          description: "Always firing. Route it to an external dead man's switch; never to people."

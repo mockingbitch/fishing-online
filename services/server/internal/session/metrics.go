@@ -46,7 +46,7 @@ func newRoomMetrics(reg *metrics.Registry, zoneID string, capacity int) *roomMet
 		ticks: reg.Counter("ufj_room_ticks_total",
 			"Ticks the room ran. Below 30 per second the game clock runs slow: the ticker drops ticks when the room is late.", zone),
 		tick: reg.Histogram("ufj_room_tick_seconds",
-			"Busy time of one tick: applying the queued commands plus room.step. Above the 33.3 ms period ticks are late.",
+			"Busy time of the room goroutine per tick: every command it handled since the previous tick (between ticks or queued at the tick) plus room.step. Above the 33.3 ms period ticks are late.",
 			tickBuckets, zone),
 	}
 	reg.GaugeFunc("ufj_room_players",
@@ -58,7 +58,7 @@ func newRoomMetrics(reg *metrics.Registry, zoneID string, capacity int) *roomMet
 		"Casts reset because the angler state was not finite: the player lost the cast without a result. A bug; see the log.",
 		m.resets.Load, zone)
 	reg.CounterFunc("ufj_room_catches_lost_total",
-		"Landed fish that never reached the write queue: lost for good.",
+		"Landed fish that never reached the write queue: lost for good. Includes the records CatchWriter.Submit refused, which ufj_catch_writer_dropped_total also counts (cause queue_full or closed): do not add the two.",
 		m.lost.Load, zone)
 	return m
 }

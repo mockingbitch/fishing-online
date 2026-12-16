@@ -3,11 +3,13 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/ufj/server/internal/metrics"
 )
@@ -99,6 +101,30 @@ func TestQueryErrorTracer(t *testing.T) {
 	}
 }
 
+// TestTakenUsernameIsNotAQueryError: registering a taken name, on a real
+// database, leaves ufj_db_query_errors_total alone; a real constraint
+// violation still counts.
+func TestTakenUsernameIsNotAQueryError(t *testing.T) {
+	s, ctx := migrated(t)
+	if _, err := s.CreateUser(ctx, "taken_name", "Taken", testHash); err != nil {
+		t.Fatal(err)
+	}
+	before := s.QueryErrors()
+	if _, err := s.CreateUser(ctx, "taken_name", "Again", testHash); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("second CreateUser: %v, want ErrUsernameTaken", err)
+	}
+	if got := s.QueryErrors(); got != before {
+		t.Fatalf("taken username counted as a query error: %d -> %d", before, got)
+	}
+	// A CHECK violation on the same table is a real error.
+	if _, err := s.pool.Exec(ctx, `INSERT INTO users (username, display_name, password_hash) VALUES ('', '', '')`); err == nil {
+		t.Fatal("insert of an empty user succeeded")
+	}
+	if got := s.QueryErrors(); got != before+1 {
+		t.Fatalf("constraint violation: %d errors, want %d", got, before+1)
+	}
+}
+
 func TestCountsAsQueryError(t *testing.T) {
 	for _, c := range []struct {
 		err  error
@@ -110,6 +136,9 @@ func TestCountsAsQueryError(t *testing.T) {
 		{context.DeadlineExceeded, true}, // the database was too slow
 		{errors.New("boom"), true},
 		{pgErr("23505"), true},
+		// A taken username is an answer to the player, not a fault.
+		{fmt.Errorf("insert user: %w", &pgconn.PgError{Code: "23505", ConstraintName: usernameUniqueName}), false},
+		{&pgconn.PgError{Code: "23505", ConstraintName: "catch_records_pkey"}, true},
 	} {
 		if got := countsAsQueryError(c.err); got != c.want {
 			t.Errorf("%v: %v, want %v", c.err, got, c.want)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"log/slog"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -75,6 +76,71 @@ func TestRoomMetrics(t *testing.T) {
 	wantLine(t, out, "ufj_room_catches_lost_total"+z+" 2")
 	wantLine(t, out, "ufj_room_players"+z+" 0")
 	wantLine(t, out, "ufj_room_ticks_total"+z+" "+itoa(n+1))
+}
+
+// TestCommandBetweenTicksCountsAsBusy: a command the session handles while
+// it waits for the next tick (not in the drain at tick time) is part of
+// that tick's busy time, in the histogram and in the room summary.
+func TestCommandBetweenTicksCountsAsBusy(t *testing.T) {
+	reg := metrics.NewRegistry()
+	logs := &syncBuf{}
+	// Every tick after the first closes a summary window, so the busy time
+	// of each tick shows up as busy_max_ms of the next line.
+	h := newHarnessLogging(t, func(c *Config) {
+		c.Metrics = reg
+		c.SummaryInterval = time.Nanosecond
+	}, slog.New(slog.NewTextHandler(logs, nil)))
+	zone := lakeZone(t)
+	z := `{zone="` + zone.ID + `"}`
+	h.join("An")
+	s := h.mgr.session(zone.ID)
+	h.tick()
+	afterTick(t, s)
+
+	// The session is idle: no tick is pending, so this command goes
+	// through the between-ticks case and runOnRoom returns after it.
+	const slow = 50 * time.Millisecond
+	if err := s.runOnRoom(context.Background(), func(*room) { time.Sleep(slow) }); err != nil {
+		t.Fatal(err)
+	}
+	h.tick() // carries the slow command
+	afterTick(t, s)
+	h.tick() // closes the summary window of the previous tick
+	afterTick(t, s)
+
+	out := scrape(t, reg)
+	wantLine(t, out, "ufj_room_tick_seconds_count"+z+" 3")
+	// The slow tick is above the 33.3 ms bucket (the two others normally
+	// are under it; not asserted, a loaded machine may stretch them).
+	within := regexp.MustCompile(`\nufj_room_tick_seconds_bucket\{zone="` + regexp.QuoteMeta(zone.ID) + `",le="0.033333"\} (\d+)\n`).FindStringSubmatch(out)
+	if within == nil || within[1] == "3" {
+		t.Fatalf("no tick above 33.3 ms: %v\n%s", within, out)
+	}
+	m := regexp.MustCompile(`\nufj_room_tick_seconds_sum` + regexp.QuoteMeta(z) + ` (\S+)\n`).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no _sum in\n%s", out)
+	}
+	if sum, err := strconv.ParseFloat(m[1], 64); err != nil || sum < slow.Seconds() {
+		t.Fatalf("tick _sum %q, want >= %v", m[1], slow.Seconds())
+	}
+
+	busyMax := regexp.MustCompile(`busy_max_ms=(\S+)`)
+	found := false
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if !strings.Contains(l, `msg="room summary"`) {
+			continue
+		}
+		bm := busyMax.FindStringSubmatch(l)
+		if bm == nil {
+			t.Fatalf("no busy_max_ms in %s", l)
+		}
+		if ms, err := strconv.ParseFloat(bm[1], 64); err == nil && ms >= 50 && !strings.Contains(l, "overruns=0") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no room summary line with busy_max_ms >= 50 and an overrun:\n%s", logs.String())
+	}
 }
 
 // afterTick returns once the session has finished the tick the test just

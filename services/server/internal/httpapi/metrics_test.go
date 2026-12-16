@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,10 +70,45 @@ func TestHTTPMetricsLabels(t *testing.T) {
 	// Every route label is a registered pattern.
 	for _, m := range regexp.MustCompile(`route="([^"]*)"`).FindAllStringSubmatch(out, -1) {
 		switch m[1] {
-		case "/", "/api/v1/version", "/ws", "/api/v1/auth/login":
+		case "/", "/api/v1/version", "/ws":
 		default:
-			t.Errorf("unexpected route label %q", m[1])
+			if !slices.Contains(accountRoutes, m[1]) {
+				t.Errorf("unexpected route label %q", m[1])
+			}
 		}
+	}
+}
+
+// TestPresetRequestSeries: the series the alerts read exist at 0 before any
+// request, and each preset route is a pattern the mux really registers (a
+// request to it is counted under that label, not the catch-all).
+func TestPresetRequestSeries(t *testing.T) {
+	h, reg, _ := metricsHandler(t, slog.LevelInfo, nil)
+	out := scrape(t, reg)
+	for _, rc := range presetRequestSeries() {
+		want := `ufj_http_requests_total{route="` + rc[0] + `",code="` + rc[1] + `"} 0`
+		if !strings.Contains(out, "\n"+want+"\n") {
+			t.Errorf("missing %q in\n%s", want, out)
+		}
+	}
+	for _, want := range []string{`route="/api/v1/auth/login",code="429"`, `route="/api/v1/auth/register",code="429"`,
+		`route="/api/v1/me/journal",code="500"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing preset %s", want)
+		}
+	}
+	for _, route := range accountRoutes {
+		do(t, h, http.MethodGet, route)
+	}
+	out = scrape(t, reg)
+	for _, route := range accountRoutes {
+		counted := regexp.MustCompile(`\nufj_http_requests_total\{route="` + regexp.QuoteMeta(route) + `",code="[^"]+"\} [1-9]`)
+		if !counted.MatchString(out) {
+			t.Errorf("a request to %s was not counted under its own route:\n%s", route, out)
+		}
+	}
+	if strings.Contains(out, `ufj_http_requests_total{route="/",`) {
+		t.Errorf("an account route fell into the catch-all:\n%s", out)
 	}
 }
 

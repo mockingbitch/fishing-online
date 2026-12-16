@@ -127,6 +127,11 @@ func (s *Session) run(ctx context.Context) {
 	stats := newTickStats(period, s.cfg.StatsInterval)
 	summary := newRoomSummary(s.cfg.SummaryInterval, period, s.room.zone.MaxPlayers)
 	s.logger.Info("session started", "tick_rate_hz", s.cfg.TickRateHz, "max_players", s.room.zone.MaxPlayers)
+	// idleBusy is the time spent on commands taken between two ticks (the
+	// first case below). It is added to the next tick's busy time, so the
+	// metrics and the summary count every moment the goroutine worked in
+	// that period, not only the commands still queued when the tick came.
+	var idleBusy time.Duration
 	for {
 		select {
 		case <-ctx.Done():
@@ -136,7 +141,9 @@ func (s *Session) run(ctx context.Context) {
 			s.logger.Info("session stopped", "server_tick", s.room.tick)
 			return
 		case cmd := <-s.cmds:
+			c0 := time.Now()
 			s.handle(cmd)
+			idleBusy += time.Since(c0)
 		case <-ticks:
 			// Apply everything that arrived before this tick first, so an
 			// input received before a tick is never left for the next one.
@@ -149,9 +156,12 @@ func (s *Session) run(ctx context.Context) {
 			start := time.Now()
 			s.room.step()
 			end := time.Now()
-			// Busy time for the metrics and the summary includes the
-			// commands; tick stats keep measuring room.step alone.
-			busy, players := end.Sub(t0), len(s.room.players)
+			// Busy time for the metrics and the summary: the commands
+			// handled since the previous tick (between ticks and in the
+			// drain above) plus room.step. Tick stats keep measuring
+			// room.step alone.
+			busy, players := idleBusy+end.Sub(t0), len(s.room.players)
+			idleBusy = 0
 			s.metrics.observeTick(busy, players, &s.room.counters)
 			if line, ok := summary.tick(t0, busy, players, &s.room.counters); ok {
 				line.log(s.logger)

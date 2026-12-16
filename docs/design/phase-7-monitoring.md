@@ -1,7 +1,7 @@
 # Thiết kế monitoring cho server Go (Phase 7)
 
 - **Ngày:** 2026-12-15. Agent `game-architect`, chỉ đọc.
-- **Trạng thái:** bước 1–4 (mục 9) đã implement (endpoint `/metrics`, dòng `room summary`, request id; tên metric thật ở `services/server/README.md`, mục "Monitoring"). Bước 5 đã viết ngày 2026-12-16: `infrastructure/monitoring/` (`prometheus.yml`, `alerts.yml` với 16 cảnh báo của mục 2.7 và mọi ngưỡng `# assumed`, `alerts.test.yml`, `alertmanager.yml.example` với receiver để trống), profile compose `monitoring` (image ghim digest, giao diện chỉ ở 127.0.0.1), xoay vòng log json-file 50m × 5 (giả định); cách chạy ở `docs/deployment/README.md`, mục "Monitoring". Bước 6 (kiểm chứng) đã chạy 2026-12-16, cả 12 dòng ĐẠT (mục 6.1). Bước 7–8 chưa làm. Các quyết định còn mở theo PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8": cách đọc bất biến 8, kênh nhận cảnh báo, uptime bên ngoài gọi `/healthz`, thời gian giữ số đo (đang để 15 ngày, giả định) và log.
+- **Trạng thái:** bước 1–4 (mục 9) đã implement (endpoint `/metrics`, dòng `room summary`, request id; tên metric thật ở `services/server/README.md`, mục "Monitoring"). Bước 5 đã viết ngày 2026-12-16: `infrastructure/monitoring/` (`prometheus.yml`, `alerts.yml` với 16 cảnh báo của mục 2.7 và mọi ngưỡng `# assumed`, `alerts.test.yml`, `alertmanager.yml.example` với receiver để trống), profile compose `monitoring` (image ghim digest, giao diện chỉ ở 127.0.0.1), xoay vòng log json-file 50m × 5 (giả định); cách chạy ở `docs/deployment/README.md`, mục "Monitoring". Bước 6 (kiểm chứng) đã chạy 2026-12-16, cả 12 dòng ĐẠT (mục 6.1). Bước 7 (review đối kháng) đã chạy; các phát hiện được xác nhận đã sửa ngày 2026-12-16: thời gian bận của tick gồm cả lệnh xử lý giữa hai tick (mục 2.2, 4); series counter có label các cảnh báo đọc được tạo sẵn bằng 0 lúc khởi động; `HTTP5xx` chỉ tính route tài khoản; `GameDataMismatch` không bắn vì một lần deploy; `FDsHigh` so với `WS_MAX_CONNECTIONS` thay vì `process_max_fds`; thêm `DBQueryErrors`, `CatchWritesRetrying`, `AbuseCloses`, `Watchdog` (20 cảnh báo); mô tả cảnh báo không còn bảo đặt `LOG_LEVEL=debug`; tên người dùng đã có không còn tính là lỗi truy vấn; số cá Submit từ chối được ghi rõ là nằm trong cả hai counter (mục 2.2). Bước 8 chưa làm. Các quyết định còn mở theo PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8": cách đọc bất biến 8, kênh nhận cảnh báo, uptime bên ngoài gọi `/healthz`, thời gian giữ số đo (đang để 15 ngày, giả định) và log.
 - **Đã xử lý sau khi viết:** mâu thuẫn `/readyz` ở mục 7 đã sửa trong `ufj-site.conf` (2026-12-15): `/readyz` mở cho trình duyệt, server tự giới hạn số lần hỏi database.
 
 ## 1. Phán quyết
@@ -30,26 +30,26 @@ Mọi tên có tiền tố `ufj_`, trừ các chỉ số process theo tên chu�
 
 | Metric | Kiểu | Label | Người chơi cảm thấy gì, hoặc người vận hành làm gì |
 |---|---|---|---|
-| `ufj_room_tick_seconds` | histogram; bucket 0.0005, 0.001, 0.002, 0.004, 0.008, 0.016, 0.033333, 0.066667 | `zone` | Thời gian bận của một tick: xả lệnh cộng với `room.step`. Khi vượt 33,3 ms, tick bị trễ và người chơi thấy giật, phao và cú cắn đến muộn |
+| `ufj_room_tick_seconds` | histogram; bucket 0.0005, 0.001, 0.002, 0.004, 0.008, 0.016, 0.033333, 0.066667 | `zone` | Thời gian bận của goroutine phòng trong một chu kỳ tick: mọi lệnh nó xử lý kể từ tick trước (lệnh nhận khi đang chờ tick, cộng dồn vào tick kế tiếp, và lệnh còn trong hàng lúc tick tới) cộng với `room.step`. Khi vượt 33,3 ms, tick bị trễ và người chơi thấy giật, phao và cú cắn đến muộn. `busy_max_ms` và `overruns` của `room summary` dùng cùng số này; `work_*` của `tick stats` chỉ đo `room.step` |
 | `ufj_room_ticks_total` | counter | `zone` | `time.Ticker` bỏ tick khi bên nhận chậm, nên khi rate < 30/s thì thời gian trong game chạy chậm lại. Đây là tín hiệu quá tải rõ nhất, gồm cả trường hợp argon2 hay GC tranh CPU |
 | `ufj_room_players` | gauge | `zone` | Số chỗ đang bị giữ, kể cả chỗ của người mất kết nối |
 | `ufj_room_capacity` | gauge (hằng) | `zone` | `maxPlayers` của khu vực. Khi `players == capacity` kéo dài và có từ chối `session_full`, đó là hồ đầy hoặc bị chiếm chỗ (S3, PLAN.md mục 16.1) |
 | `ufj_room_angler_resets_total` | counter | `zone` | Lượt câu bị đặt lại vì trạng thái không hữu hạn (`fishResets`). Người chơi mất lượt câu mà không có kết quả. Đây là bug, cần xem log |
-| `ufj_room_catches_lost_total` | counter | `zone` | Cá đã lên bờ mà không vào hàng ghi (`catchesLost`). Người chơi mất cá vĩnh viễn |
+| `ufj_room_catches_lost_total` | counter | `zone` | Cá đã lên bờ mà không vào hàng ghi (`catchesLost`). Người chơi mất cá vĩnh viễn. Gồm cả bản ghi `Submit` từ chối, mà `dropped{cause=queue_full\|closed}` cũng đếm: một con cá mất được đếm ở cả hai, không cộng hai metric. Giữ như vậy để dòng `room summary` vẫn đủ khi không có Prometheus; cảnh báo `CatchLost` là `or` của hai phép `> 0` nên đúng trong mọi trường hợp |
 | `ufj_catch_writer_queue_depth` | gauge | — | Số cá đang chờ ghi. Hàng tăng dần nghĩa là database chậm |
-| `ufj_catch_writer_retries_total` | counter | — | Database chập chờn, báo trước khi có mất mát |
+| `ufj_catch_writer_retries_total` | counter | — | Database chập chờn, báo trước khi có mất mát. Lỗi tạm thời (`08`, `25006` read-only, `53xxx` đĩa đầy hay quá nhiều kết nối) được thử lại mãi trong khi ping vẫn được, nên đây là tín hiệu duy nhất (`CatchWritesRetrying`) |
 | `ufj_catch_writer_dropped_total` | counter | `cause` = `queue_full`, `closed`, `rejected`, `retries_exhausted`, `shutdown` | Cá đã lên bờ nhưng không được ghi, sổ cá thiếu con đó |
 | `ufj_ws_connections` / `ufj_ws_max_connections` | gauge | — | Khi gần chạm `MaxConnections`, người mới nhận 503 |
-| `ufj_ws_join_rejected_total` | counter | `reason` = tên enum `JoinRejected.Reason` bỏ `REASON_` và viết thường (`game_data_mismatch`, `session_full`, `protocol_version`, `already_playing`…) | Tăng vọt `game_data_mismatch` sau một lần deploy nghĩa là client cũ còn trong cache hoặc client và server lệch phiên bản. `session_full` cho biết sức chứa không đủ hoặc có người chiếm chỗ |
-| `ufj_ws_closed_total` | counter | `reason` = `CloseReason.String()` (`gone`, `slow_consumer`, `idle_timeout`, `rate_limited`, `malformed_message`, `seat_released`, `replaced`…) | `slow_consumer` cho biết băng thông hoặc mạng có vấn đề. `rate_limited` hay `malformed_message` là client sửa đổi hoặc bị tấn công |
-| `ufj_http_requests_total` | counter | `route` = `r.Pattern` của mux (tập đăng ký cố định; không khớp thì `"/"`), `code` lấy từ danh sách cố định, ngoài danh sách thì `other` | Lượng 5xx. Số 429 trên `/api/v1/auth/login` và `/register` cho biết bị dò mật khẩu, **hoặc `TRUSTED_PROXIES` sai làm mọi người chung một IP** (tái phát S1). Handshake `/ws` bị từ chối hiện ra ở đây (403, 429, 503), chi tiết nằm trong log |
+| `ufj_ws_join_rejected_total` | counter | `reason` = tên enum `JoinRejected.Reason` bỏ `REASON_` và viết thường (`game_data_mismatch`, `session_full`, `protocol_version`, `already_playing`…). Mọi giá trị của enum có series bằng 0 từ lúc khởi động | Tăng vọt `game_data_mismatch` sau một lần deploy nghĩa là client cũ còn trong cache hoặc client và server lệch phiên bản. `session_full` cho biết sức chứa không đủ hoặc có người chiếm chỗ |
+| `ufj_ws_closed_total` | counter | `reason` = `CloseReason.String()` (`gone`, `slow_consumer`, `idle_timeout`, `rate_limited`, `malformed_message`, `seat_released`, `replaced`…). Mọi giá trị (`session.CloseReasons()`) có series bằng 0 từ lúc khởi động | `slow_consumer` cho biết băng thông hoặc mạng có vấn đề. `rate_limited` hay `malformed_message` là client sửa đổi hoặc bị tấn công |
+| `ufj_http_requests_total` | counter | `route` = `r.Pattern` của mux (tập đăng ký cố định; không khớp thì `"/"`), `code` lấy từ danh sách cố định, ngoài danh sách thì `other`. Tạo sẵn bằng 0: `500`, `503` trên sáu route tài khoản, `429` trên login và register | Lượng 5xx. Số 429 trên `/api/v1/auth/login` và `/register` cho biết bị dò mật khẩu, **hoặc `TRUSTED_PROXIES` sai làm mọi người chung một IP** (tái phát S1). Handshake `/ws` bị từ chối hiện ra ở đây (403, 429, 503), chi tiết nằm trong log |
 | `ufj_http_request_duration_seconds` | histogram; bucket 0.005, 0.025, 0.1, 0.25, 0.5, 1, 2.5, 5 | `route` (bỏ `/ws`, vì thời lượng của nó là cả đời kết nối) | Đăng nhập chậm vì argon2 hoặc database |
 | `ufj_db_up` | gauge, ping lúc scrape với timeout 2 s | — | Khi bằng 0, không đăng nhập được và cá dồn vào hàng ghi |
 | `ufj_db_pool_max_conns`, `ufj_db_pool_acquired_conns` | gauge (`pgxpool.Stat`) | — | Pool bão hòa (S5: pool mặc định max(4, NumCPU)) |
 | `ufj_db_pool_empty_acquire_total`, `ufj_db_pool_empty_acquire_wait_seconds_total` | counter | — | Số lần và tổng thời gian request phải chờ để có kết nối |
-| `ufj_db_query_errors_total` | counter (`pgx.QueryTracer`, không tính `context.Canceled`) | — | Lỗi truy vấn ở bất kỳ đâu, kể cả trong `auth`, mà không phải sửa `auth` |
+| `ufj_db_query_errors_total` | counter (`pgx.QueryTracer`, không tính `context.Canceled`, `ErrNoRows` và vi phạm unique `users_username_key` của tên đã có) | — | Lỗi truy vấn ở bất kỳ đâu, kể cả trong `auth`, mà không phải sửa `auth` |
 | `process_start_time_seconds` | gauge | — | Phát hiện server crash rồi khởi động lại. Panic trong goroutine phòng làm chết process (không có `recover`, và điều này đúng) |
-| `process_resident_memory_bytes`, `process_open_fds`, `process_max_fds`, `go_goroutines` | gauge | — | Có nguy cơ bị OOM, hết file descriptor, hoặc rò goroutine |
+| `process_resident_memory_bytes`, `process_open_fds`, `process_max_fds`, `go_goroutines` | gauge | — | Có nguy cơ bị OOM, rò file descriptor, hoặc rò goroutine. `process_max_fds` gần như vô dụng cho cảnh báo: Go ≥ 1.19 nâng giới hạn mềm `RLIMIT_NOFILE` lên giới hạn cứng lúc khởi động (cỡ 524288) |
 | `ufj_build_info` | gauge = 1 | `version`, `commit`, `game_data_sha256` (cố định trong một process) | Xác nhận bản nào đang chạy sau deploy |
 
 Những thứ đã bỏ vì không ai hành động theo chúng: input bị bỏ hay bị xả, trần của hồ cá, dấu hiệu bị cắt, `clockResyncs` (đã thể hiện qua tốc độ tick), số lần nạp sổ cá, thời lượng kết nối, loài cá, GC pause (đã thể hiện qua histogram tick). Các số này vẫn có trong dòng log `tick stats` ở mức debug.
@@ -135,28 +135,32 @@ Mỗi `*Vec` có `maxSeries`. Khi vượt thì observation dồn vào series có
 - Prometheus và Alertmanager chạy bằng `docker-compose.yml` profile `monitoring`. Ghim image theo digest (N5). UI chỉ bind `127.0.0.1`, xem qua SSH tunnel. Không dùng Grafana trong lần này; UI của Prometheus đủ để xem đồ thị.
 - **Về bất biến 8:** không mâu thuẫn. Bất biến 8 nói về backend của game: một service Go, không Redis, không physics engine. Prometheus và Alertmanager là công cụ vận hành ngoài đường đi của request, giống nginx và PostgreSQL đang có. Server không gọi chúng và không phụ thuộc chúng; tắt hai process này thì gameplay không đổi. PLAN.md mục 8.1 đã liệt kê "Monitoring" trong Infrastructure, mục 13 đã có `infrastructure/monitoring/`. Câu chữ "Không thêm service" đọc máy móc vẫn gây tranh cãi, nên đề nghị ghi một dòng ở mục 16 qua `/decision` (mục 5).
 
-Cảnh báo tối thiểu. Mọi ngưỡng là **giả định** (ghi `# assumed` trong `alerts.yml`), xét lại sau load test và buổi playtest có người thật:
+Cảnh báo tối thiểu (bảng gốc; sau review đối kháng 2026-12-16 đã sửa bốn dòng và thêm bốn dòng cuối, `alerts.yml` là bản đúng). Mọi ngưỡng là **giả định** (ghi `# assumed` trong `alerts.yml`), xét lại sau load test và buổi playtest có người thật:
 
 | Tên | Biểu thức (rút gọn) | Mức | Hành động |
 |---|---|---|---|
 | ServerDown | `up{job="ufj"} == 0` trong 1m | critical | Xem log, restart |
 | ServerRestarted | `changes(process_start_time_seconds[15m]) > 0` | warning | Tìm panic trong log |
 | DatabaseDown | `ufj_db_up == 0` trong 1m | critical | Kiểm tra PostgreSQL |
-| TicksDropped | `rate(ufj_room_ticks_total[1m]) < 29 and ufj_room_players > 0` trong 2m | critical | Server quá tải CPU: profile, giảm tải |
+| TicksDropped | `rate(ufj_room_ticks_total[1m]) < 29 and ufj_room_players > 0` trong 2m | critical | Đọc dòng `room summary` mức Info (`ticks_missed`, `busy_max_ms`): bận lâu là phòng làm chậm, bận ít mà vẫn mất tick là goroutine bị đói CPU. Tick gần 0 là phòng kẹt: `docker kill -s QUIT <container>` để có goroutine dump trong `docker logs`, rồi khởi động lại. Không đặt `LOG_LEVEL=debug` (chỉ đọc lúc khởi động, khởi động lại thì mất phòng và bằng chứng) |
 | TickSlow | p99 của `ufj_room_tick_seconds` > 0.016 (nửa ngân sách) và `players > 0`, trong 10m | warning | Báo trước khi bắt đầu mất tick |
 | CatchLost | `increase(ufj_catch_writer_dropped_total[10m]) > 0 or increase(ufj_room_catches_lost_total[10m]) > 0` | critical | Người chơi đã mất cá. Lấy record từ log ERROR |
 | CatchQueueBacklog | `ufj_catch_writer_queue_depth > 100` trong 2m | warning | Database chậm |
 | AnglerReset | `increase(ufj_room_angler_resets_total[1h]) > 0` | warning | Bug simulation, mở issue |
-| GameDataMismatch | `increase(ufj_ws_join_rejected_total{reason="game_data_mismatch"}[10m]) > 5` | warning | Kiểm hash client/server, cache `index.html` |
+| GameDataMismatch | `increase(…{reason="game_data_mismatch"}[10m]) > 20` và process đã chạy quá 15 phút | warning | Kiểm hash client/server, cache `index.html`. Một tab cũ bị từ chối mỗi 20 s trong 5 phút (tối đa 16 lần), nên ngưỡng 5 cũ bắn sau mọi lần deploy; 15 phút = cửa sổ 10m cộng 5 phút thử lại của client |
 | RoomFull | `ufj_room_players >= ufj_room_capacity` trong 30m `and increase(…{reason="session_full"}[30m]) > 0` | warning | Sức chứa, hoặc S3 chiếm chỗ |
 | WSNearLimit | `ufj_ws_connections / ufj_ws_max_connections > 0.8` trong 5m | warning | Nâng `WS_MAX_CONNECTIONS` hoặc tìm kẻ giữ socket (S2) |
 | AuthRateLimited | `increase(ufj_http_requests_total{route=~"/api/v1/auth/(login\|register)",code="429"}[10m]) > 50` | warning | Bị dò mật khẩu, hoặc `TRUSTED_PROXIES` sai |
-| HTTP5xx | tỉ lệ 5xx trên mọi route trừ `/ws` > 5 % trong 5m | warning | Xem log `account endpoint` |
+| HTTP5xx | tỉ lệ 5xx trên route tài khoản (`/api/v1/auth/*`, `/api/v1/me/*`) > 5 % và ít nhất 3 lỗi trong 5m, kéo dài 5m | warning | Xem log `account endpoint`. Không tính mọi route: mỗi client hỏi `/readyz` và `/api/v1/version` mỗi 5 s, lấp mất login hỏng hoàn toàn |
 | SlowConsumers | `increase(ufj_ws_closed_total{reason="slow_consumer"}[10m]) > 10` | warning | Băng thông hoặc mạng |
 | MemoryHigh | `process_resident_memory_bytes > 1.5e9` trong 10m (đổi theo RAM thật) | warning | Nguy cơ OOM |
-| FDsHigh | `process_open_fds / process_max_fds > 0.8` | warning | Nâng ulimit |
+| FDsHigh | `process_open_fds > 2 × ufj_ws_max_connections + 256` trong 10m | warning | Rò descriptor: so với `ufj_ws_connections`, xem `/proc/<pid>/fd`, goroutine dump. Không phải nâng ulimit (đã ở giới hạn cứng) |
+| DBQueryErrors | `rate(ufj_db_query_errors_total[2m]) > 0` trong 5m | warning | Truy vấn lỗi trong khi ping vẫn được: thiếu migration hay quyền, đĩa đầy, read-only, quá nhiều kết nối |
+| CatchWritesRetrying | `rate(ufj_catch_writer_retries_total[2m]) > 0` trong 5m | warning | Cá nằm trong bộ nhớ và mất nếu server dừng; đọc SQLSTATE ở WARN `catch record write failed; retrying`, kiểm đĩa và PostgreSQL |
+| AbuseCloses | `increase(ufj_ws_closed_total{reason=~"rate_limited\|malformed_message"}[10m]) > 5` | warning | Client sửa đổi hoặc tấn công; xem `websocket closed` |
+| Watchdog | `vector(1)`, luôn bắn | none | Phải route tới dead man's switch bên ngoài; dịch vụ chưa chọn (PLAN.md mục 16.1), hiện đi tới receiver `deadman` để trống |
 
-`alertmanager.yml.example` có một receiver để trống. **Cần người dùng chọn kênh nhận.**
+`alertmanager.yml.example` có receiver `default` và `deadman` để trống. **Cần người dùng chọn kênh nhận và dead man's switch.** `ServerRestarted` nhắc tìm `catch record dropped` trong log, vì `dropped{cause=shutdown\|closed}` tăng sau khi listener metrics đã đóng và không bao giờ được scrape.
 
 ## 3. Log
 
@@ -176,20 +180,25 @@ Log có `user_id` và IP. Thời gian giữ log cần ghi trong tài liệu depl
 Code hiện tại (`session.go`, nhánh `case <-ticks`) đã gọi `time.Now()` / `time.Since` và `tickStats.record` (không alloc, không khóa). Thay đổi đề xuất:
 
 ```go
+case cmd := <-s.cmds:              // giữa hai tick
+    c0 := time.Now()
+    s.handle(cmd)
+    idleBusy += time.Since(c0)     // biến cục bộ của goroutine phòng
 case <-ticks:
     t0 := time.Now()
     for n := len(s.cmds); n > 0; n-- { s.handle(<-s.cmds) }
     start := time.Now()
     s.room.step()
     end := time.Now()
-    s.metrics.observeTick(end.Sub(t0), len(s.room.players), &s.room.counters) // nil-safe
+    busy := idleBusy + end.Sub(t0); idleBusy = 0
+    s.metrics.observeTick(busy, len(s.room.players), &s.room.counters) // nil-safe
     if stats.record(start, end.Sub(start)) { … }   // log debug giữ nguyên ý nghĩa
-    s.summary.tick(end, end.Sub(t0), …)            // log Info 60 s
+    s.summary.tick(t0, busy, …)                    // log Info 60 s
 ```
 
 `observeTick` gồm: `ticks.Add(1)`; quét tuyến tính 8 cận `int64` để chọn ô; `counts[i].Add(1)`; `sumNs.Add`; `players.Store`; `resets.Store(c.fishResets)`; `lost.Store(c.catchesLost)`. Tổng khoảng 6 thao tác atomic không tranh chấp, vì goroutine scrape chỉ `Load` 15 s một lần. Không alloc, không khóa, không gọi qua interface. `room.go` không đổi: phòng vẫn thuần và counter vẫn là `uint64` thường, chỉ được *sao* sang atomic. Chi phí thêm mỗi tick là một `time.Now()` (vDSO, cỡ chục ns).
 
-`ufj_room_tick_seconds` bây giờ gồm cả thời gian xả lệnh, khác `work_*` của `tick stats` (chỉ `step`). Ghi rõ điều này trong README.
+`ufj_room_tick_seconds` gồm mọi lệnh goroutine phòng xử lý trong chu kỳ, kể cả lệnh nhận khi đang chờ tick (bản đầu chỉ đo lệnh còn trong hàng lúc tick tới, nên một lệnh chậm giữa hai tick không hiện ra; review đối kháng 2026-12-16). Lệnh giữa hai tick tốn thêm hai `time.Now()`. Khác `work_*` của `tick stats` (chỉ `step`). Ghi rõ điều này trong README.
 
 ## 5. Bất biến liên quan
 
@@ -212,16 +221,18 @@ case <-ticks:
 | Unit `httpapi` | `/api/v1/version` → `route="/api/v1/version",code="200"`; `/khong-co` → `route="/"`; `/ws` không có trong histogram | Label route có giới hạn |
 | Test `store` (cần `db-up`) | `SELECT` vào bảng không tồn tại → `ufj_db_query_errors_total` tăng; CatchWriter giả đầy → `dropped{cause="queue_full"}` | Tracer và các nhánh bị bỏ |
 | `config` | `METRICS_ADDR` rỗng thì tắt, sai định dạng thì lỗi | |
-| Định dạng thật | `curl -s 127.0.0.1:9464/metrics \| docker run --rm -i --entrypoint promtool prom/prometheus check metrics` | Prometheus đọc được |
+| Định dạng thật | `curl -s 127.0.0.1:9464/metrics \| docker run --rm -i --entrypoint promtool prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c check metrics` (image ghim như `docker-compose.yml`) | Prometheus đọc được |
 | Luật cảnh báo | `promtool check rules alerts.yml` và `promtool test rules alerts.test.yml` với series tổng hợp cho từng alert (bắn và không bắn) | Ngưỡng và biểu thức đúng |
 | End-to-end | `make db-up`; `METRICS_ADDR=127.0.0.1:9464 make server`; `go run ./cmd/wsprobe -url ws://<SERVER_ADDR>/ws -scenario load -duration 20s` (luôn ghi `-url`: mặc định của wsprobe là cổng 8080, có thể là một service khác trên máy): hai lần curl cách 10 s thì `ticks_total` chênh 300 ± 3; `players` = số bot trong lúc chạy, giữ nguyên khi bot ngắt (chỗ còn giữ) và về 0 khi chỗ hết hạn (`seat_released`). `-scenario full` → có `session_full`. `-game-data-sha256=000…0` → `game_data_mismatch`. `-scenario fish -plan land`: `catch_writer_queue_depth` về 0 | Số khớp hành vi thật |
-| Không lộ ra ngoài | Qua nginx (`ufj-local-test.conf`): `curl -i http://127.0.0.1:18180/metrics` → 404; `curl -i 127.0.0.1:8080/metrics` → 404 JSON | Cổng metrics không ra internet |
+| Không lộ ra ngoài | Qua nginx (`ufj-local-test.conf`): `curl -i http://127.0.0.1:18180/metrics` → 404; `curl -i <SERVER_ADDR>/metrics` → 404 JSON (cổng game của lần chạy, không mặc định 8080) | Cổng metrics không ra internet |
 | Tick không chậm đi | `BenchmarkObserveTick` và `BenchmarkTickClock` (`go test -run xxx -bench 'Observe\|TickClock' ./internal/metrics ./internal/session`), 0 alloc; thêm `LOG_LEVEL=debug`, `wsprobe -url … -scenario load -duration 60s` trước và sau thay đổi, so `tick stats` và `room summary` (`ticks_missed`, `overruns`, `busy_max_ms`). `work_*` của `tick stats` chỉ tính `room.step`, không gồm `observeTick` (`session.go`), nên một mình nó không bắt được hồi quy do monitoring | Không hồi quy (chênh trong mức nhiễu) |
 | Toàn bộ | `make check` | |
 
 ### 6.1. Kết quả kiểm chứng (bước 6, 2026-12-16)
 
 Chạy bởi `qa-engineer` trên máy dev (Xeon E5-2680 v4, 56 luồng, go1.27.1, load average khoảng 15 vì một bài đo SwiftShader chạy song song). Server chạy ở cổng riêng (18110, 18101, 18111), không ở 8080. Bản "trước" build từ `fc85a64`, commit ngay trước `1a07409` (bước 1). Cả 12 dòng ĐẠT; không tìm thấy lỗi trong code sản phẩm.
+
+**Giới hạn của các kết quả dưới đây** (ghi sau review đối kháng): chỉ `ServerDown` và `ServerRestarted` từng chạy với server thật (Prometheus và Alertmanager trong container mạng host). Mọi cảnh báo khác chỉ được kiểm bằng series tổng hợp của `alerts.test.yml`. Đường mạng của compose (`server:9464` qua mạng bridge) và quyền ghi volume cho user `nobody` chưa từng chạy. Review đối kháng sau đó tìm ra lỗi trong cảnh báo và trong cách đo tick (mục "Trạng thái" ở đầu file); các dòng dưới đây là kết quả của bản trước khi sửa.
 
 | Mức | Kết quả | Bằng chứng |
 |---|---|---|
@@ -235,8 +246,10 @@ Chạy bởi `qa-engineer` trên máy dev (Xeon E5-2680 v4, 56 luồng, go1.27.1
 | Luật cảnh báo | ĐẠT | `check config`, `check rules` (16 luật), `test rules`, `amtool check-config` đều SUCCESS. Mỗi cảnh báo có ca bắn và ca không bắn; đổi ngưỡng `TicksDropped` từ `< 29` thành `< 31` trên bản chép thì `test rules` fail |
 | End-to-end | ĐẠT | `ticks_total` chênh 301 trong 10,035 s; `players` 8 lúc chạy, 0 sau `seat_released` 12 s; `session_full` và `game_data_mismatch` đều 1; `fish` lên bờ 2 con, có trong `catch_records`; `queue_depth` 0 ở 2264 lần lấy mẫu mỗi 50 ms, nên giá trị khác 0 chỉ được chứng minh ở test store |
 | Không lộ ra ngoài | ĐẠT | nginx (`ufj-local-test.conf` trong container `nginx:alpine`, cổng 18180): `/metrics`, `HEAD`, `/metrics/`, `/metrics?x=1`, `/api/../metrics` đều 404; `/api/metrics` nhận 404 JSON của server; cổng game trả `404 {"error":"not_found"}` |
-| Tick không chậm đi | ĐẠT | Xen kẽ trước, sau, trước, sau, mỗi lượt 60 s với 8 người: `work_avg_ms` 0,070 / 0,049 / 0,047 / 0,056, chênh là nhiễu; 300 tick mỗi cửa sổ, 0 tick bị bỏ; `room summary` `ticks_missed=0 overruns=0`. Chi phí thêm theo benchmark khoảng 0,14 µs mỗi tick |
+| Tick không chậm đi | ĐẠT (bằng chứng là benchmark) | Bằng chứng là benchmark: chi phí thêm khoảng 0,14 µs mỗi tick, 0 alloc. Phép so trước/sau không chứng minh được gì về monitoring: `work_avg_ms` (0,070 / 0,049 / 0,047 / 0,056, xen kẽ trước, sau, trước, sau, 60 s với 8 người) không gồm `observeTick`, và bản "trước" chưa có `room summary`; nó chỉ cho thấy `room.step` không đổi. Bản sau có 300 tick mỗi cửa sổ, 0 tick bị bỏ, `ticks_missed=0 overruns=0` |
 | Toàn bộ | ĐẠT | `make check` exit 0: 22 gói Go ok (store với PostgreSQL), vitest 873 đạt và 1 bỏ qua, build server và client xong |
+
+**Kiểm lại sau bản sửa review đối kháng (2026-12-16, `server-engineer`):** `go test -race` toàn bộ với PostgreSQL ok; test mới `TestCommandBetweenTicksCountsAsBusy` (lệnh chậm 50 ms giữa hai tick hiện ra trong histogram và `busy_max_ms`; bỏ phần cộng dồn thì test fail), `TestPresetRequestSeries`, `TestTakenUsernameIsNotAQueryError`; `BenchmarkObserveTick` 80 ns/op, 0 alloc. `promtool check rules` (20 luật), `test rules`, `amtool check-config` SUCCESS; ba kịch bản của người review (polling 24 client, một tab cũ sau deploy, rò fd khi `process_max_fds` = 524288) cho kết quả đúng với luật mới; đổi ngưỡng từng cảnh báo mới trên bản chép thì `test rules` fail. Server thật ở cổng riêng: series tạo sẵn có trong `/metrics` ngay lúc khởi động, `promtool check metrics` exit 0 sau `wsprobe -scenario load` và một lần từ chối `game_data_mismatch`. `docker kill -s QUIT` với một process Go là PID 1 trong container ghi stack mọi goroutine ra `docker logs` và container **không** tự khởi động lại dù có `restart: unless-stopped` (đã thử), nên mô tả cảnh báo bảo chạy lại `docker compose up -d server`.
 
 Chưa kiểm: profile compose `monitoring` chạy cùng server trong compose (profile `full` publish cổng 8080 đang bị container khác chiếm trên máy này; `docker compose --profile full --profile monitoring config -q` exit 0); `ufj_db_up = 0` khi database chết trên server thật (chỉ có test `TestReadinessSharedWithMetrics`).
 

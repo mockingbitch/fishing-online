@@ -70,6 +70,17 @@ func (r CloseReason) String() string {
 	}
 }
 
+// CloseReasons returns every reason a closed peer can have: all but
+// ReasonNone, in order. The metrics create one series per reason at
+// startup.
+func CloseReasons() []CloseReason {
+	var out []CloseReason
+	for r := ReasonLeft; r.String() != "unknown"; r++ {
+		out = append(out, r)
+	}
+	return out
+}
+
 // Peer is the outbound side of one connection: a bounded queue of encoded
 // frames plus a close signal. The session goroutine and the connection's
 // reader put frames in; the connection's writer takes them out.

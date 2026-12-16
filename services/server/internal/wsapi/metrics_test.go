@@ -42,7 +42,21 @@ func eventuallyScrape(t *testing.T, reg *metrics.Registry, want ...string) strin
 func TestWSMetrics(t *testing.T) {
 	reg := metrics.NewRegistry()
 	s := newTestServer(t, nil, func(c *Config) { c.Metrics = reg })
-	eventuallyScrape(t, reg, "ufj_ws_connections 0", "ufj_ws_max_connections "+itoa(DefaultMaxConnections))
+	// Every reason exists at 0 before its first event, so increase() in
+	// the alerts sees that event.
+	initial := []string{"ufj_ws_connections 0", "ufj_ws_max_connections " + itoa(DefaultMaxConnections)}
+	for _, reason := range []string{"unspecified", "session_full", "protocol_version", "unknown_zone",
+		"invalid_name", "already_playing", "game_data_mismatch"} {
+		initial = append(initial, `ufj_ws_join_rejected_total{reason="`+reason+`"} 0`)
+	}
+	for _, reason := range []string{"left", "gone", "slow_consumer", "server_shutdown", "join_rejected", "join_timeout",
+		"idle_timeout", "rate_limited", "malformed_message", "replaced", "logged_out", "seat_released"} {
+		initial = append(initial, `ufj_ws_closed_total{reason="`+reason+`"} 0`)
+	}
+	out := eventuallyScrape(t, reg, initial...)
+	if strings.Contains(out, `reason="unknown"`) || strings.Contains(out, `reason="none"`) || strings.Contains(out, `reason="other"`) {
+		t.Errorf("unexpected preset reason:\n%s", out)
+	}
 
 	// Wrong game data: game_data_mismatch, then the socket closes as
 	// join_rejected.
@@ -67,7 +81,7 @@ func TestWSMetrics(t *testing.T) {
 		t.Fatalf("reason %v", r)
 	}
 	late.expectClose(CloseJoinRejected)
-	out := eventuallyScrape(t, reg,
+	out = eventuallyScrape(t, reg,
 		`ufj_ws_join_rejected_total{reason="session_full"} 1`,
 		`ufj_ws_join_rejected_total{reason="game_data_mismatch"} 1`,
 		`ufj_ws_closed_total{reason="join_rejected"} 2`,

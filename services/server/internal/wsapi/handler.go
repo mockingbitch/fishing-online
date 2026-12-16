@@ -79,6 +79,14 @@ func (h *Handler) registerMetrics(reg *metrics.Registry) {
 	h.closed = reg.CounterVec("ufj_ws_closed_total",
 		"Sockets closed after the upgrade, by close reason (slow_consumer: bandwidth; rate_limited, malformed_message: modified clients; a frame over the size limit, close 1009, counts as gone).",
 		[]string{"reason"}, maxReasonSeries)
+	// Every known reason starts at 0: a series that appears on its first
+	// event hides that event from increase() and rate() (the alerts).
+	for n := range ufjv1.JoinRejected_Reason_name {
+		h.joinRejected.With(joinRejectedLabel(ufjv1.JoinRejected_Reason(n)))
+	}
+	for _, r := range session.CloseReasons() {
+		h.closed.With(r.String())
+	}
 }
 
 // joinRejectedLabel is the enum name without REASON_, in lower case:
