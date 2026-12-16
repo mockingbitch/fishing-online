@@ -317,6 +317,8 @@ export class LakeScene {
       this.publish({ ...this.currentStatus, ready: true });
     }
     const clockSeconds = this.clockPaused ? 0 : frameSeconds;
+    // Before the sky: the dome reads where tone mapping is applied, and attaching the pipeline moves it.
+    this.attachWarmPipeline(frameSeconds);
     this.sky.update(frameSeconds);
     if (this.heavyDeferred) {
       this.heavyWaitS += Number.isFinite(frameSeconds) && frameSeconds > 0 ? frameSeconds : 0;
@@ -327,7 +329,6 @@ export class LakeScene {
         this.applyPostProcessing();
       }
     }
-    this.attachWarmPipeline(frameSeconds);
     const look = this.sky.look;
     const ripples = this.ripples;
     if (ripples) {
@@ -563,6 +564,15 @@ export class LakeScene {
     if (!warmup) return;
     warmup.waitedS += Number.isFinite(frameSeconds) && frameSeconds > 0 ? frameSeconds : 0;
     const warm = warmup.pipeline;
+    // A shader that failed to compile never becomes ready: attached, its pass would leave the canvas
+    // without a picture for good. The scene goes on without post-processing (materials tone map).
+    const broken = [warm.imageProcessing?.getEffect(), warm.fxaa?.getEffect()].find((effect) => effect?.getCompilationError());
+    if (broken) {
+      const error = broken.getCompilationError();
+      this.dropPipeline();
+      this.reportProblem('post-processing', error);
+      return;
+    }
     // `bloom` is private in the typings; its post-processes are created in the constructor.
     const bloom = (warm as unknown as { bloom?: { _isReady(): boolean } }).bloom;
     const ready = (bloom?._isReady() ?? true) && (warm.imageProcessing?.isReady() ?? true) && (warm.fxaa?.isReady() ?? true);
@@ -570,11 +580,15 @@ export class LakeScene {
     this.pipelineWarmup = null;
     const pipeline = warmup.attach();
     this.pipeline = pipeline;
-    // Released after the real pipeline exists, so the shaders they share stay compiled. Releasing
-    // an image-processing post-process hands tone mapping back to the materials; the attached
-    // pipeline does it, so it is given back to the post-process at once (no frame in between).
+    // Released after the real pipeline exists, so the shaders they share stay compiled. The real
+    // pipeline has just decided where tone mapping is applied (by its pass when it renders HDR, by
+    // the materials when the device cannot render to float textures) and whether the scene clears;
+    // releasing the warm-up resets both, so they are put back in the same frame.
+    const byPostProcess = this.scene.imageProcessingConfiguration.applyByPostProcess;
+    const autoClear = this.scene.autoClear;
     releaseWarmPipeline(warm);
-    if (pipeline.imageProcessing) this.scene.imageProcessingConfiguration.applyByPostProcess = true;
+    this.scene.imageProcessingConfiguration.applyByPostProcess = byPostProcess;
+    this.scene.autoClear = autoClear;
   }
 
   private applyPostProcessing(): void {

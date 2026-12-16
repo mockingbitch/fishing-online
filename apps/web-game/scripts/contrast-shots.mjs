@@ -475,7 +475,8 @@ try {
     // scene starts; measuring before it is on would measure a different picture.
     if (quality === 'high') {
       env.pipeline = await page
-        .waitForFunction(() => (window.__cs.scene.postProcessRenderPipelineManager?.supportedPipelines?.length ?? 0) > 0, { timeout: 60000, polling: 200 })
+        // The pipeline named 'look' is the attached one; 'look-warmup' only compiles shaders (lakeScene.ts).
+        .waitForFunction(() => (window.__cs.scene.postProcessRenderPipelineManager?.supportedPipelines ?? []).some((p) => p.name === 'look'), { timeout: 60000, polling: 200 })
         .then(() => page.evaluate(() => window.__cs.scene.postProcessRenderPipelineManager.supportedPipelines.map((p) => p.name)))
         .catch(() => null);
       if (!env.pipeline) throw new Error('high: the rendering pipeline never came on');
