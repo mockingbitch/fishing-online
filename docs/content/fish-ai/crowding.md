@@ -240,9 +240,9 @@ ZZ_BALANCE=1 go test -count=1 ../session -run TestFloatGoldenRoom   # FAIL, như
 
 | Mã | Bài đo | Mục tiêu | Đo được | Biên |
 |---|---|---|---|---|
-| C1 | Hồ 6 m và 12 m, cách 2,9 m, 2/4/8 người, để mồi yên: trung vị chờ so với một mình | ≤ 1,9 | 1,16–1,71 | đủ |
-| C1t | Như C1, ghế trong: tỉ lệ chờ > 180 s | ≤ 15 % | 0,1–13,3 % (đêm 12 m 8 người 13,3 %; ngày 12,5 %) | **mỏng** |
-| C1r | Như C1, mọi người ném lại sau X = 15/30/45/60 s không cắn | Không chết chỗ: trung vị ≤ 2,6 | 1,05–2,52 (luật cũ tới 34,8) | mỏng; đuôi > 180 s ở 12 m còn 21–27 % khi X = 45–60 (backlog: "hồ thật, đám đông ném lại sau 45–60 s", chờ người dùng chốt) |
+| C1 | Hồ 6 m và 12 m, cách 2,9 m, 2/4/8 người, để mồi yên: trung vị chờ so với một mình | ≤ 1,9 | 1,16–1,71; **1,21–1,72 sau bản sửa P4 (đo 2026-12-16)** | đủ |
+| C1t | Như C1, ghế trong: tỉ lệ chờ > 180 s | ≤ 15 % | 0,1–13,3 % (đêm 12 m 8 người 13,3 %; ngày 12,5 %); **0,1–14,0 % sau bản sửa P4 (ngày 12 m 8 người 14,0 %, đêm 13,8 %)** | **mỏng** |
+| C1r | Như C1, mọi người ném lại sau X = 15/30/45/60 s không cắn | Không chết chỗ: trung vị ≤ 2,6 | 1,05–2,52 (luật cũ tới 34,8); **1,02–2,54 sau bản sửa P4** | mỏng; đuôi > 180 s ở 12 m còn 21–27 % khi X = 45–60, **sau bản sửa P4 13,7–34,1 % (đêm 8 người X = 45 nặng nhất)** (backlog: "hồ thật, đám đông ném lại sau 45–60 s", chờ người dùng chốt) |
 | C1k | Kênh fixture, 24 người cách 4,5 m, 4/14/24 m | Trung vị ≤ 2,2 | 1,42–1,94 | đủ; đuôi > 180 s ở 14 m khoảng 22 % (người dùng chấp nhận cho fixture, phải đạt trước sông Bước 1 và ao) |
 | Bến | 8 điểm spawn, ném 15 m, nghỉ 5 s, 4/8 người | Trung vị ≤ 1,7 | 1,37–1,51 | đủ |
 | C2 | Tỉ lệ loài so với một mình cùng ghế | Lệch ≤ 10 điểm; loài đông nhất vẫn đông nhất | lệch tối đa 7 điểm (chép đêm 12 m 8 người) | đủ |
