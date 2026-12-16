@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -46,10 +47,25 @@ import (
 //
 //	go test ./internal/session -run TestJourneyMeasure -v -count=1
 //	go test ./internal/session -run TestJourneyMeasure -v -count=1 -journey.seeds=400 -journey.seed=7
+//	go test ./internal/session -run TestJourneyMeasure -v -count=1 -journey.start=night
+//
+// -journey.start picks the time of day the runs start at (docs/content/
+// backlog.md, "Bài đo người mới vào ban đêm"): a newcomer arriving at dawn,
+// dusk or night. Without it the runs start at noon and the output is the
+// Phase 5 table unchanged; with it (noon included) the output adds the start
+// phase and a block on the time to the first fish landed.
 var (
 	journeySeeds   = flag.Int("journey.seeds", 200, "runs per spot of TestJourneyMeasure")
 	journeySeedOff = flag.Uint("journey.seed", 0, "seed offset of TestJourneyMeasure (0: the reported run)")
+	journeyStart   = flag.String("journey.start", "", "start time of TestJourneyMeasure: noon (the default start, ClockTicks.Midday), a period id such as dawn, day, dusk, night (the settled middle of the period: the middle of its part after the density blend, as -fish.crowd.periods), or a fraction of the day in [0, 1); when set, the first-fish block is printed too")
 )
+
+// journeyFirstFishMin is the newcomer target the first-fish block counts
+// against: PLAN.md section 2.6, "Người chơi mới phải câu được con cá đầu
+// tiên trong vòng 3 phút" (also day-night-weather.md section 11 for a
+// newcomer at night). The bot strikes perfectly, so reaching it here is
+// necessary, not sufficient.
+const journeyFirstFishMin = 3.0
 
 const (
 	// journeyHandlingS is the human handling time added before every cast,
@@ -131,6 +147,12 @@ type journeyRun struct {
 	other     int // results other than a hooked fish (should be 0)
 	firstTrop map[string]float64
 	firstAny  float64
+	// firstFish is the time of the first fish landed, of any species and
+	// class; firstFishSp its species. firstOwn is the first fish landed of
+	// each species. Recorded only: they never change what the bot does.
+	firstFish   float64
+	firstFishSp string
+	firstOwn    map[string]float64
 }
 
 func journeySpots(t *testing.T, data *gamedata.Data) []journeySpot {
@@ -209,7 +231,7 @@ func playJourneyFor(t *testing.T, data *gamedata.Data, fishCfg *fishing.Config, 
 	rateTicks := uint64(rateMin * 60 * hz)
 	capTicks := uint64(capMin * 60 * hz)
 
-	run := journeyRun{firstTrop: map[string]float64{}, firstAny: math.Inf(1)}
+	run := journeyRun{firstTrop: map[string]float64{}, firstAny: math.Inf(1), firstFish: math.Inf(1), firstOwn: map[string]float64{}}
 	readyAt := uint64(0) // tick at which the handling of the next cast is over
 	castable := false
 	reeling := false
@@ -272,6 +294,12 @@ func playJourneyFor(t *testing.T, data *gamedata.Data, fishCfg *fishing.Config, 
 				if res.WeightG != sa.weightG || res.SpeciesID != sa.species {
 					panic(fmt.Sprintf("landed %s %d g, bot saw %s %d g", res.SpeciesID, res.WeightG, sa.species, sa.weightG))
 				}
+				if math.IsInf(run.firstFish, 1) {
+					run.firstFish, run.firstFishSp = atS, c.species
+				}
+				if _, seen := run.firstOwn[c.species]; !seen {
+					run.firstOwn[c.species] = atS
+				}
 				if got := rules.ClassID(res.SpeciesID, res.WeightG); got != c.class {
 					panic(fmt.Sprintf("progress.Rules class %q, gamedata class %q", got, c.class))
 				}
@@ -317,9 +345,10 @@ func TestJourneyMeasure(t *testing.T) {
 		t.Fatal("-journey.seeds must be >= 1")
 	}
 
-	// Every run starts at midday (Phase 6: before, 00:00 UTC, which is now
-	// dawn); the day then turns while the bot fishes.
-	start := testStart(t, data)
+	// Every run starts at midday unless -journey.start says otherwise (Phase
+	// 6: before, 00:00 UTC, which is now dawn); the day then turns while the
+	// bot fishes.
+	start, startPhaseS := journeyStartAt(t, data)
 	began := time.Now()
 	runs := make([][]journeyRun, len(spots))
 	type job struct{ si, i int }
@@ -348,6 +377,9 @@ func TestJourneyMeasure(t *testing.T) {
 	fmt.Fprintf(&b, "\nFull loop, %d runs per spot, seed offset %d, handling %.0f s per cast (assumed), perfect strike, policy reel-unless-slipping. Wall time %s.\n",
 		n, *journeySeedOff, journeyHandlingS, time.Since(began).Round(time.Second))
 	fmt.Fprintf(&b, "Rates and shares: first %.0f min of every run. First trophy: runs go on to %.0f min at most; '>cap' = not reached.\n", journeyRateMin, journeyCapMin)
+	if *journeyStart != "" {
+		b.WriteString(journeyStartNote(data, *journeyStart, startPhaseS))
+	}
 
 	quant := func(xs []float64, q float64) string {
 		s := append([]float64(nil), xs...)
@@ -446,6 +478,9 @@ func TestJourneyMeasure(t *testing.T) {
 			}
 		}
 		fmt.Fprintf(&b, "  %-12s %6s m %6s m %5d/%d\n", "any species", quant(anyT, 0.5), quant(anyT, 0.9), reachedAny, n)
+		if *journeyStart != "" {
+			b.WriteString(journeyFirstFishBlock(rs, spot, n, quant))
+		}
 
 		fmt.Fprintf(&b, "%-12s %7s %7s %9s %9s %9s %9s %8s %8s %10s %10s\n", "species", "hooked", "landed", "good+ hk", "trophy hk", "good+ ld", "trophy ld", "breaks", "hk lost", "lost n/g/t", "fight med")
 		for _, id := range order {
@@ -934,4 +969,134 @@ func fmtMin(v float64) string {
 		return ">cap"
 	}
 	return fmt.Sprintf("%.1f", v)
+}
+
+// journeyStartAt returns the wall time TestJourneyMeasure's runs start at,
+// and its phase within the day in seconds: testStart (noon) unless
+// -journey.start names another time.
+func journeyStartAt(t *testing.T, data *gamedata.Data) (time.Time, float64) {
+	t.Helper()
+	clock := data.Fishing.WorldClock
+	day0 := dayStart(data, testDay)
+	arg := strings.TrimSpace(*journeyStart)
+	if arg == "" || arg == "noon" {
+		start := testStart(t, data)
+		return start, start.Sub(day0).Seconds()
+	}
+	for i, p := range clock.Periods {
+		if p.ID != arg {
+			continue
+		}
+		// The settled middle, as settledMiddle of internal/fish: the
+		// middle of the part of the period after the density blend.
+		end := float64(clock.DayLengthS)
+		if i+1 < len(clock.Periods) {
+			end = clock.Periods[i+1].StartS
+		}
+		phase := (p.StartS + clock.BlendS + end) / 2
+		return day0.Add(time.Duration(phase * float64(time.Second))), phase
+	}
+	frac, err := strconv.ParseFloat(arg, 64)
+	if err != nil || !(frac >= 0 && frac < 1) {
+		t.Fatalf("-journey.start=%q: want noon, a period id or a day fraction in [0, 1)", arg)
+	}
+	// A whole number of ticks, as every clock time of the game data.
+	ticks := math.Round(frac * float64(clock.DayLengthS) * float64(TickRateHz))
+	return day0.Add(time.Duration(ticks) * time.Second / TickRateHz), ticks / float64(TickRateHz)
+}
+
+// journeyStartNote describes the start phase and how the rate window at the
+// beginning of every run falls on the periods of the day.
+func journeyStartNote(data *gamedata.Data, arg string, phaseS float64) string {
+	clock := data.Fishing.WorldClock
+	dayS := float64(clock.DayLengthS)
+	periodAt := func(ph float64) int {
+		ph = math.Mod(ph, dayS)
+		i := 0
+		for j, p := range clock.Periods {
+			if p.StartS <= ph {
+				i = j
+			}
+		}
+		return i
+	}
+	pi := periodAt(phaseS)
+	p := clock.Periods[pi]
+	end := dayS
+	if pi+1 < len(clock.Periods) {
+		end = clock.Periods[pi+1].StartS
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Start -journey.start=%s: phase %.0f s of the %d s day (%.3f), in %s (%.0f-%.0f s, blend %.0f s): %.0f s into it, %.0f s to its end.\n",
+		arg, phaseS, clock.DayLengthS, phaseS/dayS, p.ID, p.StartS, end, clock.BlendS, phaseS-p.StartS, end-phaseS)
+	secs := make([]float64, len(clock.Periods))
+	for s := 0.0; s < journeyRateMin*60; s++ {
+		secs[periodAt(phaseS+s)]++
+	}
+	fmt.Fprintf(&b, "First %.0f min of a run by period:", journeyRateMin)
+	for i, per := range clock.Periods {
+		fmt.Fprintf(&b, " %s %.1f min;", per.ID, secs[i]/60)
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// journeyFirstFishBlock reports, for one spot, the time to the first fish
+// landed (of any species, and of the spot's species) next to the first
+// trophies, with their spread, and the share of runs that land a fish
+// within the newcomer target. A run lands its spot's trophy before it
+// stops, so neither first-fish time is censored by the stop rule.
+func journeyFirstFishBlock(rs []journeyRun, spot journeySpot, n int, quant func([]float64, float64) string) string {
+	var first, own, trop, anyT []float64
+	firstSp := map[string]int{}
+	within := 0
+	for _, r := range rs {
+		first = append(first, r.firstFish)
+		if !math.IsInf(r.firstFish, 1) {
+			firstSp[r.firstFishSp]++
+			if r.firstFish <= journeyFirstFishMin*60 {
+				within++
+			}
+		}
+		if v, ok := r.firstOwn[spot.target]; ok {
+			own = append(own, v)
+		} else {
+			own = append(own, math.Inf(1))
+		}
+		if v, ok := r.firstTrop[spot.target]; ok {
+			trop = append(trop, v)
+		} else {
+			trop = append(trop, math.Inf(1))
+		}
+		anyT = append(anyT, r.firstAny)
+	}
+	reached := func(xs []float64) int {
+		k := 0
+		for _, v := range xs {
+			if !math.IsInf(v, 1) {
+				k++
+			}
+		}
+		return k
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%-26s %6s %6s %6s %6s %6s %9s\n", "spread (min)", "p10", "p25", "median", "p75", "p90", "reached")
+	row := func(name string, xs []float64) {
+		fmt.Fprintf(&b, "  %-24s %6s %6s %6s %6s %6s %5d/%d\n", name, quant(xs, 0.1), quant(xs, 0.25), quant(xs, 0.5), quant(xs, 0.75), quant(xs, 0.9), reached(xs), n)
+	}
+	row("first fish, any", first)
+	row("first "+spot.target, own)
+	row("first trophy "+spot.target, trop)
+	row("first trophy, any", anyT)
+	ids := make([]string, 0, len(firstSp))
+	for id := range firstSp {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	fmt.Fprintf(&b, "  first fish within %.0f min: %d/%d (%.1f %%); first fish by species:", journeyFirstFishMin, within, n, 100*float64(within)/float64(n))
+	for _, id := range ids {
+		fmt.Fprintf(&b, " %s %d;", id, firstSp[id])
+	}
+	b.WriteString("\n")
+	return b.String()
 }

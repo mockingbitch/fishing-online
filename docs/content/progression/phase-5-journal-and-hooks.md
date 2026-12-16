@@ -54,6 +54,67 @@ Các số trên nằm trong sai số thống kê quanh 27 % và 7 % (với kho�
 
 Bậc của con số chỉ đổi khi fight được cân bằng lại tới mức người chơi có thể thua. Khi đó phải chạy lại test này.
 
+### 2.1. Vào hồ lúc khác giờ trưa (Phase 6, đo 2026-12-16)
+
+Từ Phase 6 đồng hồ hồ quay thật (ngày 40 phút: bình minh 0–6, ban ngày 6–22, chạng vạng 22–28, đêm 28–40 phút; mật độ chuyển buổi trong 2 phút, `fishing.json` `worldClock`). `TestJourneyMeasure` mặc định vẫn bắt đầu lúc trưa (giây 840 của ngày). Cờ `-journey.start` cho bắt đầu lúc khác. Với `dawn`, `dusk`, `night`, mốc là **giữa phần đã ổn định của buổi** (sau 2 phút chuyển), cùng quy ước với `-fish.crowd.periods`:
+
+| Vào hồ lúc | Giây của ngày | Còn lại của buổi đó | 30 phút đầu chia theo buổi |
+|---|---|---|---|
+| Trưa (`noon`, mặc định) | 840 | 8 phút ban ngày | bình minh 4, ngày 8, chạng vạng 6, đêm 12 |
+| Bình minh (`dawn`) | 240 | 2 phút | bình minh 2, ngày 16, chạng vạng 6, đêm 6 |
+| Chạng vạng (`dusk`) | 1 560 | 2 phút | bình minh 6, ngày 10, chạng vạng 2, đêm 12 |
+| Đêm (`night`) | 2 100 | 5 phút | bình minh 6, ngày 16, chạng vạng 3, đêm 5 |
+
+Vì ngày chỉ dài 40 phút, "vào lúc đêm" chỉ quyết định **con cá đầu tiên** (nó đến trong vài phút, khi đêm chưa hết). Con Cúp đầu tiên và tỉ lệ hạng trải qua gần hết các buổi, nên chủ yếu đo việc vào giữa chu kỳ ngày, không đo riêng ban đêm.
+
+Cách đo: cùng bot, cùng ba chỗ đứng như bảng trên, **1 000 lượt chạy mỗi vùng mỗi giờ vào**, hai bộ seed độc lập (`-journey.seed=0` và `-journey.seed=1`). Các giờ vào dùng cùng seed, nên so giữa các giờ là so cặp. Mọi thời gian vẫn là **cận dưới** (bot giật hoàn hảo, 3 s thao tác mỗi lần ném). Lệnh:
+
+```bash
+cd services/server && go test -count=1 -timeout 30m ./internal/session -run TestJourneyMeasure -v -journey.start=night -journey.seeds=1000 [-journey.seed=1]
+```
+
+Không có cờ thì kết quả giữ nguyên từng byte (đã so: bảng 200 lượt lúc trưa trước và sau khi thêm cờ trùng nhau, chỉ khác số dòng của `t.Log` và thời gian chạy). Có cờ thì thêm bảng "spread" (p10, p25, median, p75, p90) cho con cá đầu tiên và con Cúp đầu tiên, và số lượt có cá đầu tiên trong 3 phút.
+
+**Con cá đầu tiên lên bờ** (loài bất kỳ, hạng bất kỳ), median / p90 tính bằng phút, kèm tỉ lệ lượt có cá trong 3 phút. Mỗi ô ghi "bộ seed 0 ; bộ seed 1":
+
+| Vào hồ lúc | Bến (chỗ người mới xuất hiện) | Thềm dốc | Mép sậy |
+|---|---|---|---|
+| Trưa | 0,5 / 1,1 (100 %) ; 0,5 / 1,3 (99,9 %) | 1,9 / 2,9 (91,0 %) ; 1,8 / 3,0 (90,4 %) | 2,0 / 3,1 (87,1 %) ; 2,1 / 3,1 (88,1 %) |
+| Bình minh | 0,5 / 1,1 (100 %) ; 0,5 / 1,3 (99,9 %) | 1,8 / 2,6 (95,6 %) ; 1,7 / 2,6 (95,7 %) | 2,2 / 3,1 (85,1 %) ; 2,2 / 3,1 (86,8 %) |
+| Chạng vạng | 0,5 / 1,1 (100 %) ; 0,5 / 1,3 (99,9 %) | 1,8 / 2,6 (95,7 %) ; 1,7 / 2,6 (95,9 %) | 2,2 / 3,1 (85,3 %) ; 2,2 / 3,1 (86,7 %) |
+| Đêm | 0,6 / 1,8 (99,7 %) ; 0,6 / 1,8 (99,9 %) | 1,9 / 2,8 (93,4 %) ; 1,9 / 2,7 (94,1 %) | 2,1 / 3,2 (85,3 %) ; 2,1 / 3,1 (84,9 %) |
+
+- Ở bến, bình minh và chạng vạng cho đúng số của trưa vì bến không có mật độ riêng cho hai buổi đó (`zones.json`, `landing_bay.densityAt` chỉ có `night`); cùng seed nên cùng con cá đầu tiên.
+- Ban đêm ở bến, con cá đầu tiên là rô phi ở 785 và 783 trên 1 000 lượt (trưa: 900 và 886), còn lại phần lớn là chép (207 và 214; trưa 99 và 112). Rô phi đầu tiên ban đêm có p90 2,6 và 2,7 phút (trưa 1,5 và 1,8).
+- Ở thềm dốc và mép sậy, cả bot giật hoàn hảo cũng chỉ có cá trong 3 phút ở 85–96 % lượt chạy, ở mọi giờ. Hai chỗ này không phải chỗ của người mới.
+
+**Con Cúp đầu tiên của loài mục tiêu**, median / p90 (phút), "bộ seed 0 ; bộ seed 1":
+
+| Vào hồ lúc | Bến, rô phi | Thềm dốc, chép | Mép sậy, trắm cỏ |
+|---|---|---|---|
+| Trưa | 7,4 / 26,9 ; 7,6 / 29,1 | 23,8 / 75,2 ; 24,2 / 76,0 | 31,7 / 96,5 ; 32,6 / 105,2 |
+| Bình minh | 7,0 / 24,4 ; 7,7 / 27,1 | 24,6 / 76,1 ; 21,9 / 72,2 | 30,5 / 93,7 ; 31,0 / 92,2 |
+| Chạng vạng | 9,1 / 29,9 ; 9,0 / 29,0 | 23,3 / 73,9 ; 21,2 / 68,4 | 29,2 / 100,2 ; 32,0 / 98,3 |
+| Đêm | 9,8 / 27,5 ; 9,8 / 27,3 | 22,9 / 71,5 ; 24,2 / 75,7 | 31,2 / 99,8 ; 32,0 / 95,9 |
+
+- Lượt chạy chưa có Cúp loài mục tiêu sau 240 phút: 0–4 trên 1 000 ở thềm và sậy, 0 ở bến.
+- Độ lệch giữa hai bộ seed của cùng giờ vào: tới 0,7 phút ở bến, 2,7 phút ở thềm, 2,8 phút ở sậy (tới khoảng 12 %). Chênh giữa các giờ vào ở thềm và sậy nằm trong độ lệch đó, nên **chưa thấy khác biệt** ở hai chỗ này.
+- Ở bến, vào lúc chạng vạng hoặc đêm thì Cúp rô phi đến muộn hơn trưa 1,4–2,4 phút (chạng vạng khoảng +20 %, đêm khoảng +30 %), lặp lại ở cả hai bộ seed. Độ trải p25–p75 lúc đêm 4,6–17,6 và 4,7–17,0 phút (trưa 2,8–14,3 và 3,2–15,9).
+- Số lúc trưa với 1 000 lượt (median 7,4–7,6 / 23,8–24,2 / 31,7–32,6 phút) cao hơn số 200 lượt mặc định (7,0 / 22,8 / 27,7 phút, chạy cùng ngày). Số mép sậy 200 lượt nằm ở phía thấp của độ lệch mẫu.
+
+**Tỉ lệ hạng trên cá lên bờ** của loài mục tiêu (30 phút đầu, gộp hai bộ seed, tính lại từ các dòng đã làm tròn 0,1 %):
+
+| Vào hồ lúc | Rô phi ở bến: Đẹp trở lên / Cúp | Chép ở thềm | Trắm ở sậy | Mọi loài, mọi vùng |
+|---|---|---|---|---|
+| Trưa | 27,0 / 7,1 % (67 366 con) | 26,6 / 6,7 % (25 335) | 26,3 / 6,7 % (18 204) | 26,8 / 7,0 % (137 682) |
+| Bình minh | 27,0 / 7,0 % (72 454) | 26,8 / 7,0 % (24 718) | 26,4 / 6,8 % (18 343) | 26,8 / 7,0 % (141 540) |
+| Chạng vạng | 27,2 / 7,2 % (67 162) | 26,7 / 7,1 % (25 429) | 26,5 / 7,0 % (18 218) | 27,0 / 7,1 % (137 527) |
+| Đêm | 26,9 / 6,9 % (71 904) | 26,4 / 6,8 % (24 751) | 26,1 / 6,8 % (18 127) | 26,6 / 6,8 % (141 075) |
+
+Giờ vào không đổi tỉ lệ hạng: cân nặng rút đều và hạng không theo buổi. Cá mất trong fight vẫn gần như không có: 6 rô phi tuột lưỡi ở bến trên 278 892 rô phi cắn câu ở bến (cả bốn giờ vào) (bình minh 1, chạng vạng 2, đêm 3; trưa 0), không lần nào đứt dây.
+
+**So với mục tiêu:** PLAN.md mục 2.6 và 3.3 đòi người mới câu được con cá đầu tiên trong 3 phút; `docs/content/world/day-night-weather.md` mục 11 đòi điều đó cả khi vào lúc đêm. Ở bến, bot đạt ở 99,7–99,9 % lượt chạy khi vào lúc đêm (trưa 99,9–100 %), median 0,6 phút. Mô phỏng vì vậy **không chặn** tiêu chí này. Nhưng bot giật hoàn hảo, nên đây chỉ là điều kiện cần. Tiêu chí vẫn chỉ playtest trả lời được: nó còn tùy người mới giật trúng rô phi ban đêm thế nào, và ban đêm một phần năm con cá đầu tiên là chép (fight median khoảng 63 s thay cho 9 s). Thời gian tới Cúp vẫn chưa có mục tiêu (mục 7).
+
 Nó không phải "động lực lâu dài" theo mục tiêu Phase 5 của PLAN. Động lực lâu dài cần ít nhất một trong ba thứ, đều nằm ngoài Phase 5:
 - thêm nội dung (ngoài phạm vi MVP);
 - economy (cần chống bot trước);
@@ -170,6 +231,7 @@ Nó không phải "động lực lâu dài" theo mục tiêu Phase 5 của PLAN.
   - **Đã làm, 2026-12-03.** Số đo ở mục 2. Bot giật hoàn hảo nên đây là cận dưới.
   - Lệnh chạy: `cd services/server && go test -count=1 ./internal/session -run TestJourneyMeasure -v`. Khoảng 40 s, đã nằm trong `make test`, tự bỏ qua dưới `-race`.
   - Chưa có tiêu chí đạt/không cho thời gian tới Cúp, vì v2 đã bỏ mục tiêu "30–90 phút".
+  - Vào hồ lúc bình minh, chạng vạng, đêm (cờ `-journey.start`, 1 000 lượt × hai bộ seed): **đã đo 2026-12-16**, số ở mục 2.1. Không có `-journey.seeds` thì mặc định 200 lượt; một lần chạy 1 000 lượt mất khoảng 70 s trên máy 56 luồng đang tải.
 
 **Quan sát người thật:**
 - ≥ 50 % người chưa bắt được trắm cỏ ra mép sậy trong 10 phút sau khi đọc gợi ý trong sổ.

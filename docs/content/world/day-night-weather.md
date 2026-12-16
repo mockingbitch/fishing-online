@@ -395,6 +395,7 @@ Các đối tượng:
 - Tỉ lệ giật trúng ban đêm và khi mưa chênh ≤ 10 điểm so với ban ngày.
 - Không ai nói "tối quá" hay "mưa không thấy gì".
 - Người mới vào lúc ban đêm có con cá đầu tiên trong 3 phút.
+  - Mô phỏng (2026-12-16, `TestJourneyMeasure -journey.start=night`, bot giật hoàn hảo nên là cận dưới): ở bến, 99,7–99,9 % lượt chạy có cá trong 3 phút, median 0,6 phút, p90 1,8 phút; khoảng một phần năm con cá đầu tiên là chép. Mô phỏng không chặn tiêu chí; người thật vẫn phải thử (`docs/content/progression/phase-5-journal-and-hooks.md` mục 2.1).
 - Phân biệt được gợn mưa với lăn tăn của rô phi.
 
 ## 12. Còn mở
