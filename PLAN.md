@@ -1,6 +1,6 @@
 # ULTIMATE FISHING JOURNEY
 ## Product Vision, Game Design & Technical Architecture
-**Version:** 1.20  
+**Version:** 1.21  
 **Platform:** Browser-based 3D Game  
 **Status:** Project Blueprint
 
