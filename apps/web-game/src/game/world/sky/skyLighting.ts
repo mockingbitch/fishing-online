@@ -13,7 +13,7 @@ import type { Scene } from '@babylonjs/core/scene';
 import type { HdrFilterHold } from './hdrFilterHold';
 import fishingFile from '@ufj/game-data/fishing';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
-import { adaptationTarget, adaptStep, horizontalIlluminance, luminance, meanIrradiance, type SceneLights } from './adaptation';
+import { adaptationTarget, adaptStep, environmentIntensityBetweenProbes, horizontalIlluminance, luminance, meanIrradiance, type SceneLights } from './adaptation';
 import { ProbeSchedule } from './probeSchedule';
 import { createSkyState, PROBE_LAYER, type SkyDome, type SkyState } from './skyDome';
 import { nightWeight, periodWeights, sampleColor, sampleNumber, skyConfig, type PeriodLook, type WeatherLook } from './skyConfig';
@@ -103,7 +103,9 @@ function smooth(t: number): number {
  *
  * The probe is rendered with the sky's expected brightness divided out (SkyState.probeSkyGain
  * and probeOverlayGain: skyConfig scale / skyRadiance) and environmentIntensity multiplies it back every frame, so the
- * light follows the sun smoothly between two probes instead of stepping every 30 s.
+ * light follows the sun smoothly between two probes instead of stepping every 30 s. The cloud deck's
+ * radiance follows its own curve, so environmentIntensity also makes up the difference between the deck
+ * the probe holds and the deck now (adaptation.ts environmentIntensityBetweenProbes).
  */
 export class SkyLighting {
   readonly state: SkyState = createSkyState();
@@ -138,6 +140,12 @@ export class SkyLighting {
   /** Environments made so far, probes and flat fallbacks alike (a failing probe still ends the snap). */
   private environmentsMade = 0;
   private readonly keyScratch = new Color3();
+  /** This frame's sky brightness (skyConfig.skyRadiance) and the radiance of the cloud deck the probe draws: what a probe rendered now holds. */
+  private frameRadiance = Number.NaN;
+  private frameDeck = Number.NaN;
+  /** The same for the probe that is the environment (NaN for none or the flat fallback, which has no deck). */
+  private envRadiance = Number.NaN;
+  private envDeck = Number.NaN;
 
   private dayFrac = NOON_FRAC;
   private weather: WeatherMix = createWeatherMix();
@@ -332,15 +340,22 @@ export class SkyLighting {
     look.illuminanceClear = Math.max(illuminanceClear, floorClear);
     look.illuminanceWeather = direct + fillPart + cloudRadiance * cover;
     // The deck in the probe: its colour curve (also what the display sky shows) scaled to that radiance.
-    const deckLum = luminance(cloud[0], cloud[1], cloud[2]) * 0.94 * Math.max(cover, 0.05) * skyConfig.probeOverlayScale * skyConfig.environmentIntensity;
+    const deckLum = luminance(cloud[0], cloud[1], cloud[2]) * 0.94 * Math.max(cover, skyConfig.probe.deckMinCover) * skyConfig.probeOverlayScale * skyConfig.environmentIntensity;
     state.probeCloudGain = deckLum > 1e-6 ? cloudRadiance / deckLum : 0;
     this.dome.apply(state);
+    // What a probe rendered this frame holds: the deck at this radiance (fading below deckMinCover).
+    this.frameRadiance = radiance;
+    this.frameDeck = deckLum > 1e-6 ? cloudRadiance * Math.min(1, cover / skyConfig.probe.deckMinCover) : 0;
     // The probe holds sky × scale / radiance(when rendered); multiplying by radiance(now) gives the
     // sky's real brightness, and between two probes it follows the sun smoothly instead of in steps.
-    this.scene.environmentIntensity = skyConfig.environmentIntensity * radiance * (this.usingFallback ? sampleNumber(skyConfig.fallbackLevel, elevation) : 1);
+    // The cloud deck follows its own radiance, not the sky's (environmentIntensityBetweenProbes).
+    this.readEnvironmentLight();
+    const base = skyConfig.environmentIntensity * radiance * (this.usingFallback ? sampleNumber(skyConfig.fallbackLevel, elevation) : 1);
+    this.scene.environmentIntensity = this.usingFallback
+      ? base
+      : environmentIntensityBetweenProbes(base, radiance, this.envRadiance, this.envDeck, this.frameDeck, luminance(lights.envUp[0], lights.envUp[1], lights.envUp[2]), skyConfig.probe.deckUpShare);
 
     // The light as numbers: what a line mirrors, and what the eye adapts to.
-    this.readEnvironmentLight();
     this.key.diffuse.toArray(lights.keyColor);
     lights.keyIntensity = this.key.intensity;
     this.fill.diffuse.toArray(lights.fillSky);
@@ -386,6 +401,9 @@ export class SkyLighting {
       lastProbeMs: Math.round(this.lastProbeMs),
       probeSize: this.probeSize,
       environmentIntensity: this.scene.environmentIntensity,
+      /** Radiance of the cloud deck in the probe that is the environment, and now (environmentIntensityBetweenProbes). */
+      probeDeck: this.envDeck,
+      deckNow: this.frameDeck,
       exposure: this.scene.imageProcessingConfiguration.exposure,
       keyIntensity: this.key.intensity,
       fillIntensity: this.fill.intensity,
@@ -501,8 +519,9 @@ export class SkyLighting {
       probe.renderList?.push(...this.dome.probeMeshes);
       const texture = probe.cubeTexture;
       texture.activeCamera = this.probeCamera(FreeCamera);
+      let rendered: { radiance: number; deck: number };
       try {
-        await this.renderedOnce(texture);
+        rendered = await this.renderedOnce(texture);
       } finally {
         const index = scene.customRenderTargets.indexOf(texture);
         if (index !== -1) scene.customRenderTargets.splice(index, 1);
@@ -537,6 +556,8 @@ export class SkyLighting {
       this.probe = probe;
       probe = null;
       scene.environmentTexture = this.probe.cubeTexture;
+      this.envRadiance = rendered.radiance;
+      this.envDeck = rendered.deck;
       previous?.dispose();
       if (this.schedule.failing) {
         this.schedule.success();
@@ -577,7 +598,7 @@ export class SkyLighting {
    * only its clear colour. So the target joins the frame only once it reports ready, and
    * "done" is the sixth face's onAfterRender, not an unbind. Rejects after ~10 s of frames.
    */
-  private renderedOnce(texture: RenderTargetTexture): Promise<void> {
+  private renderedOnce(texture: RenderTargetTexture): Promise<{ radiance: number; deck: number }> {
     const { scene } = this;
     return new Promise((resolve, reject) => {
       let frames = 0;
@@ -585,8 +606,9 @@ export class SkyLighting {
       const finish = (error?: Error) => {
         scene.onBeforeRenderObservable.remove(watchdog);
         texture.onAfterRenderObservable.remove(faces);
+        // The faces are drawn in one frame, after update(): its sky brightness and deck are what the probe holds.
         if (error) reject(error);
-        else resolve();
+        else resolve({ radiance: this.frameRadiance, deck: this.frameDeck });
       };
       const faces = texture.onAfterRenderObservable.add((face) => {
         if (face === 5) finish();
@@ -618,6 +640,7 @@ export class SkyLighting {
     }
     const env: BaseTexture = this.fallback;
     this.scene.environmentTexture = env;
+    this.envRadiance = this.envDeck = Number.NaN;
     this.environmentsMade++;
     this.probe?.dispose();
     this.probe = null;

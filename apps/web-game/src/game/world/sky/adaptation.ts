@@ -76,3 +76,29 @@ export function adaptStep(current: number, target: number, frameSeconds: number,
   const k = 1 - Math.exp(-frameSeconds / Math.max(1e-3, timeConstantS));
   return Math.exp(Math.log(current) + (Math.log(target) - Math.log(current)) * k);
 }
+
+/**
+ * scene.environmentIntensity between two sky probes, with the cloud deck kept at its radiance now.
+ *
+ * The probe holds the sky divided by the sky's brightness when it was rendered, and the cloud deck at
+ * the radiance it had then (also divided by that brightness). `base` (∝ the sky's brightness now) makes
+ * the sky part right between probes, but scales the deck by the SKY's curve: around sunrise and sunset
+ * under cloud the deck takes over from the night fill (or gives it back) much faster than the sky
+ * brightens, so a probe from 24 s before left the lake far too dark or too bright and the next probe
+ * changed it at once (measured 2026-12-16: ×0.5 to ×2.3 in view brightness when a probe landed). The
+ * difference between the deck now and the deck as drawn is added to the probe's up irradiance.
+ *
+ * @param base environmentIntensity that keeps the probe's sky part right now
+ * @param radianceNow the sky's brightness now (skyConfig.skyRadiance), the same curve `base` follows
+ * @param radianceThen the sky's brightness when the probe was rendered
+ * @param deckThen radiance of the cloud deck in the probe when it was rendered
+ * @param deckNow radiance of the cloud deck now
+ * @param probeUp luminance of the probe's up irradiance (its spherical polynomial), before environmentIntensity
+ * @param deckUpShare up irradiance of the probe per unit of deck radiance (skyConfig.probe.deckUpShare)
+ */
+export function environmentIntensityBetweenProbes(base: number, radianceNow: number, radianceThen: number, deckThen: number, deckNow: number, probeUp: number, deckUpShare: number): number {
+  if (!(probeUp > 0) || !(radianceThen > 0) || !Number.isFinite(deckThen) || !Number.isFinite(deckNow) || !Number.isFinite(radianceNow)) return base;
+  const deckAsDrawn = (deckThen * radianceNow) / radianceThen;
+  const corrected = base + (deckUpShare * (deckNow - deckAsDrawn)) / probeUp;
+  return Number.isFinite(corrected) ? Math.max(0, corrected) : base;
+}

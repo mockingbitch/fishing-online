@@ -101,6 +101,17 @@ export const skyConfig = {
     firstFilterQuality: 32,
     /** After a failed probe the flat fallback lights the lake; a new probe is tried after this many refreshes (2 min). */
     retryAfterRefreshes: 4,
+    /**
+     * Up irradiance of the probe (luminance of its spherical polynomial) per unit of cloud-deck radiance:
+     * how much of the probe's light the deck brings, so the deck can be kept at its radiance now between
+     * two probes (adaptation.ts environmentIntensityBetweenProbes). Measured on SwiftShader 2026-12-16 as
+     * the probe's up irradiance over the deck radiance with a fresh probe under full cover at sunrise and
+     * sunset (0.50–0.56, the sky's share included); `assumed` on other GPUs. Below the theoretical 0.83
+     * of a uniform upper hemisphere in Babylon's order-2 harmonics; not yet explained.
+     */
+    deckUpShare: 0.5,
+    /** Below this cover the deck in the probe fades with the cover (its gain is divided by at least this). */
+    deckMinCover: 0.05,
   },
   /**
    * The flat fallback cube (probe failed) is one grey; its brightness is matched to what a

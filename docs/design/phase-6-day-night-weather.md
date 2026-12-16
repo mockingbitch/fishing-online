@@ -165,7 +165,7 @@ Thêm `@babylonjs/materials` `^9.38.0`, khớp với core 9.38.1. Có test kiể
   - Ánh sáng định hướng theo mặt trời, chuyển sang trăng khi mặt trời dưới −4°.
   - `HemisphericLight` màu trăng làm sàn sáng.
   - Exposure theo độ cao mặt trời, cộng thích nghi theo độ rọi khi thời tiết làm tối cảnh (`phase-6-readability.md` mục 2.3); fog mũ theo tầm nhìn của buổi và thời tiết (bình minh ≥ 1 km, mưa nhẹ 4–10 km; `phase-6-readability.md` mục 2.6).
-  - `environmentIntensity` liên tục, để tránh ánh sáng nhảy bậc mỗi lần probe làm mới.
+  - `environmentIntensity` liên tục, để tránh ánh sáng nhảy bậc mỗi lần probe làm mới. Tầng mây trong probe có độ chói theo đường riêng (lúc bình minh và hoàng hôn dưới mây nó thay fill đêm nhanh hơn nhiều so với độ sáng trời), nên giữa hai probe `environmentIntensity` còn bù phần chênh giữa tầng mây probe giữ và tầng mây lúc này (`adaptation.ts` `environmentIntensityBetweenProbes`, 2026-12-16; xem `docs/content/backlog.md`).
 
 ### Thay đổi trong cảnh
 
