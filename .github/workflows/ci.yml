@@ -1,0 +1,69 @@
+# Lint, test and build on every push and pull request (PLAN.md section 8.1,
+# "CI (lint, test, build)"). Runs the same make targets as a developer:
+# make lint, make test (Go with -race against PostgreSQL, the Fish AI and
+# journey measurements, vitest, node --test) and make build.
+#
+# Not here: the browser smoke and the Phase 6 balance measurements of
+# `make measure` (about 15 minutes, docs/content/backlog.md row
+# "Bộ đo hồi quy cân bằng chạy định kỳ").
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        # Same major version as docker-compose.yml.
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: ufj
+          POSTGRES_PASSWORD: ufj_ci_password
+          POSTGRES_DB: ufj
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U ufj -d ufj"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      # Without DATABASE_URL the store tests are skipped yet report ok.
+      DATABASE_URL: postgres://ufj:ufj_ci_password@127.0.0.1:5433/ufj?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: services/server/go.mod
+          cache-dependency-path: services/server/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: make lint
+
+      - name: Test
+        run: make test
+
+      - name: Build
+        run: make build
+        env:
+          COMMIT: ${{ github.sha }}
