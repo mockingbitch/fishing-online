@@ -245,6 +245,41 @@ describe('startServerStatusPolling', () => {
     expect(requests).toBe(1);
   });
 
+  it('stays online when /readyz and the version answer within their own timeouts but not within one', async () => {
+    // A page busy drawing: each answer takes 2 s, 4 s in all, more than one 3 s timeout.
+    const slow = (response: () => Response) => () => new Promise<Response>((resolve) => setTimeout(() => resolve(response()), 2000));
+    const { fetchImpl } = fakeFetch({
+      '/readyz': slow(() => json(200, { status: 'ok', db: 'ok' })),
+      '/api/v1/version': slow(() => json(200, VERSION)),
+    });
+    const seen: ServerStatus[] = [];
+    const stop = startServerStatusPolling((s) => seen.push(s), { ...options, fetchImpl });
+    await vi.advanceTimersByTimeAsync(4000);
+    stop();
+    expect(seen).toEqual([{ kind: 'online', version: VERSION }]);
+  });
+
+  it('keeps the last version when a later version request times out', async () => {
+    let versionHangs = false;
+    const fetchImpl: FetchLike = (input, init) => {
+      if (input === '/readyz') return Promise.resolve(json(200, { status: 'ok', db: 'ok' }));
+      if (!versionHangs) return Promise.resolve(json(200, VERSION));
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason));
+      });
+    };
+    const seen: ServerStatus[] = [];
+    const stop = startServerStatusPolling((s) => seen.push(s), { ...options, fetchImpl });
+    await vi.advanceTimersByTimeAsync(0);
+    versionHangs = true;
+    await vi.advanceTimersByTimeAsync(5000 + 3000);
+    stop();
+    expect(seen).toEqual([
+      { kind: 'online', version: VERSION },
+      { kind: 'online', version: VERSION },
+    ]);
+  });
+
   it('aborts a request that exceeds the timeout', async () => {
     let signal: AbortSignal | undefined;
     const fetchImpl: FetchLike = (_input, init) => {

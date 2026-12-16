@@ -59,10 +59,17 @@ async function fetchVersion(fetchImpl: FetchLike, signal?: AbortSignal): Promise
   }
 }
 
-/** Asks the server once. Never rejects: every failure becomes a status. */
+/**
+ * Asks the server once. Never rejects: every failure becomes a status.
+ *
+ * `versionSignal`, when given, is called once /readyz has said ok and supplies the signal of
+ * the version request: the poller gives that request its own timeout, so a slow version answer
+ * (a page busy drawing) cannot turn a server that answered into "offline".
+ */
 export async function fetchServerStatus(
   fetchImpl: FetchLike,
   signal?: AbortSignal,
+  versionSignal?: () => AbortSignal,
 ): Promise<ServerStatus> {
   let response: Response;
   try {
@@ -75,7 +82,7 @@ export async function fetchServerStatus(
   const body = await readJson(response);
   if (signal?.aborted) return { kind: 'offline', reason: 'cancelled' };
   if (response.status === 200 && isRecord(body) && body.status === 'ok') {
-    return { kind: 'online', version: await fetchVersion(fetchImpl, signal) };
+    return { kind: 'online', version: await fetchVersion(fetchImpl, versionSignal ? versionSignal() : signal) };
   }
   if (response.status === 503 && isRecord(body) && body.status === 'unavailable') {
     return {
@@ -132,20 +139,37 @@ export function startServerStatusPolling(
   let current: AbortController | undefined;
   let nextCheck: ReturnType<typeof setTimeout> | undefined;
 
+  let last: ServerStatus | undefined;
+  const timeoutAfter = (controller: AbortController) =>
+    setTimeout(() => controller.abort(new DOMException('server status check timed out', 'TimeoutError')), options.timeoutMs);
+
+  // Only /readyz decides online or offline, within timeoutMs. The version request that follows
+  // gets a timeout of its own; when it fails or is late, the last version seen is kept.
   const check = async (): Promise<void> => {
-    const controller = new AbortController();
-    current = controller;
-    const timeout = setTimeout(
-      () => controller.abort(new DOMException('server status check timed out', 'TimeoutError')),
-      options.timeoutMs,
-    );
-    const status = await fetchServerStatus(fetchImpl, controller.signal);
-    clearTimeout(timeout);
+    const ready = new AbortController();
+    current = ready;
+    const readyTimeout = timeoutAfter(ready);
+    let readyAnswered = false;
+    let versionTimeout: ReturnType<typeof setTimeout> | undefined;
+    const status = await fetchServerStatus(fetchImpl, ready.signal, () => {
+      readyAnswered = true;
+      clearTimeout(readyTimeout);
+      const version = new AbortController();
+      current = version;
+      versionTimeout = timeoutAfter(version);
+      return version.signal;
+    });
+    clearTimeout(readyTimeout);
+    clearTimeout(versionTimeout);
     if (stopped) return;
-    onStatus(
+    let out: ServerStatus =
       // A fetch that ignores the abort reason still counts as a timeout.
-      controller.signal.aborted ? { kind: 'offline', reason: 'timed out' } : status,
-    );
+      !readyAnswered && ready.signal.aborted ? { kind: 'offline', reason: 'timed out' } : status;
+    if (out.kind === 'online' && out.version === null && last?.kind === 'online' && last.version !== null) {
+      out = { kind: 'online', version: last.version };
+    }
+    last = out;
+    onStatus(out);
     nextCheck = setTimeout(() => void check(), options.intervalMs);
   };
   void check();
