@@ -25,6 +25,7 @@ import (
 	"github.com/ufj/server/internal/logging"
 	"github.com/ufj/server/internal/metrics"
 	"github.com/ufj/server/internal/origin"
+	"github.com/ufj/server/internal/playtest"
 	"github.com/ufj/server/internal/progress"
 	"github.com/ufj/server/internal/session"
 	"github.com/ufj/server/internal/store"
@@ -94,7 +95,14 @@ type teardown struct {
 
 	stopGame func()
 	sessions interface{ Wait() }
-	writer   interface {
+	// recorder is the playtest recorder (PLAYTEST_RECORD_DIR); closed once
+	// the rooms have stopped and the catch writer has drained (the order of
+	// .claude/rules/server.md), so it gets the rooms' last events and is
+	// never what holds up the catches.
+	recorder interface {
+		Close(ctx context.Context) error
+	}
+	writer interface {
 		Close(ctx context.Context) error
 	}
 	db interface{ Close() }
@@ -111,6 +119,13 @@ func (t *teardown) run() {
 		ctx, cancel := context.WithTimeout(context.Background(), t.drainTimeout)
 		if err := t.writer.Close(ctx); err != nil {
 			t.logger.Error("catch writer did not drain", "err", err)
+		}
+		cancel()
+	}
+	if t.recorder != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), t.drainTimeout)
+		if err := t.recorder.Close(ctx); err != nil {
+			t.logger.Error("playtest recorder did not finish", "err", err)
 		}
 		cancel()
 	}
@@ -247,6 +262,18 @@ func run(ctx context.Context, getenv func(string) string, logOut io.Writer) erro
 	sessionCfg.Catches = catches
 	sessionCfg.WeatherSalt = cfg.WeatherSalt
 	sessionCfg.Metrics = reg
+	if cfg.PlaytestRecordDir != "" {
+		header := playtest.NewHeader(data, cfg.GameDataDir, sessionCfg.TickRateHz)
+		header.Version, header.Commit = version, commit
+		rec, err := playtest.Open(cfg.PlaytestRecordDir, header, logger)
+		if err != nil {
+			return fmt.Errorf("PLAYTEST_RECORD_DIR: %w", err)
+		}
+		td.recorder = rec
+		sessionCfg.Playtest = rec
+		logger.Warn("PLAYTEST_RECORD_DIR is set: every room records account ids, positions and fishing actions to a local file. "+
+			"Playtest only (cmd/ptreport reads it)", "path", rec.Path())
+	}
 	// The fish journal reads the database plus the records still queued.
 	// Without a verified database there is no journal (and no CatchNews).
 	var journal *httpapi.Journal

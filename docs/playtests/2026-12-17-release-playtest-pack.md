@@ -292,7 +292,7 @@ Chạy đúng 3S mục 4, lượt 1 và lượt 2, với cấu hình K1 → K2 �
 
 - **Phần I chuyển sang cuối B2.** Lý do: B1 đã khoảng 100 phút; I là phần ưu tiên thấp nhất của 3S (mục 0) và không phải cổng; K6 là dữ liệu thật, không lộ gì cho phần đoán mù.
 - **Phần C: mỗi loài ít nhất hai cú.** 3S C chỉ đòi "ít nhất 6 lượt". Gói thêm điều kiện của FEEL C: chơi tới khi có ≥ 6 lượt **và** mỗi loài ≥ 2 cú cắn, trần 10 phút như 3S C bước 4.
-  - Người điều phối theo dõi loài trên màn hình của mình, bằng `__ptlog.summary()` hoặc bộ ghi phía server khi có.
+  - Người điều phối theo dõi loài trên màn hình của mình, bằng `__ptlog.summary()`.
   - Hết 10 phút mà vẫn thiếu thì ghi số thật.
 - **Đặt nhãn LOG** theo dạng `__ptlog.player = 'N1'; __ptlog.part = 'B1-A/K1';`, để log của mọi buổi đọc chung được.
 - **Ghi** người đó có phải người ngoài đội không (cột hồ sơ ở mục 5.2), và lúc nào họ tự mở sổ cá J (dùng cho Q1, mục 0).
@@ -409,22 +409,24 @@ Số lần đổi cấu hình trong mỗi buổi: B1 có 5, B3 có 2 hoặc 3, B
 ## 5. Số liệu
 
 Nhãn nguồn của mỗi cột:
-- **[server]**: server có dữ liệu này (cast, kỹ thuật, mồi, cắn, loài, kết quả, thời điểm, buổi, thời tiết, vị trí người chơi, lúc mở cửa sổ giật, dấu hiệu nó gửi). Bộ ghi phía server có ghi cột đó hay không tuỳ thiết kế đang làm.
+- **[server]**: server có dữ liệu này (cast, kỹ thuật, mồi, cắn, loài, kết quả, thời điểm, buổi, thời tiết, vị trí người chơi, lúc mở cửa sổ giật, dấu hiệu nó gửi). `ptreport` dựng các cột này từ bản ghi server (mục 5.0).
 - **[client]**: chỉ trình duyệt biết (camera, góc nhìn, inset, ngọn cần trong khung, tiếng chuông đã kêu, tắt tiếng, chất lượng, FPS, mở sổ cá). Đến từ LOG.
 - **[quan sát]**: người điều phối ghi (đoán loài, câu trả lời, cảm nhận, hành vi).
 
 ### 5.0. Ghi số liệu tự động
 
-Một bộ ghi phía server đang được thiết kế song song để tự điền các cột [server]. Lệnh bật và lệnh xuất sẽ được bổ sung vào mục này khi bộ ghi xong.
+Server tự ghi các cột [server]; người điều phối đánh dấu phần và câu đoán bằng `ptmark`; `ptreport` dựng bảng sau buổi. Chi tiết lệnh: `services/server/README.md`, mục "Ghi số liệu playtest".
 
-Trong lúc đó các công cụ cũ vẫn dùng được, và đủ cho mọi buổi:
-- LOG (dán vào DevTools theo CK mục 5) điền gần hết các cột [server] và mọi cột [client].
-- Log server của K6 có `bait_id` và loài của mọi cú cắn (CK mục 5b).
-- `catch_records` xuất theo CK mục 6.
+1. **Mỗi trạm một thư mục ghi**, ví dụ `$PT/record`, dùng cho mọi buổi của trạm đó. Server của trạm chạy với `PLAYTEST_RECORD_DIR="$PT/record"` (CK mục 3, bước 4). Dòng log WARN đầu tiên in tên file ghi.
+2. **Terminal của `ptmark`**, mở suốt buổi, trên máy của người điều phối, chạy qua SSH vào máy server (cùng đồng hồ với sự kiện): `ssh -t <máy server> 'cd <repo>/services/server && go run ./cmd/ptmark -dir=<$PT của máy server>/record'`. Không SSH được thì chạy trên máy thứ hai sau khi kiểm NTP ở cả hai máy (CK mục 5.1). **Không gõ `ptmark` trên máy người chơi** trong các phần thử mù (3S C, D, G, CL phần 1): dòng in lại có tên loài.
+3. **Gõ `p` trước khi người chơi đăng nhập**, mỗi lần đổi phần: `p N1 n1 B1-A K1` (người, tài khoản, phần, cấu hình). Tên phần: B1-A, B1-B, B1-E, B1-C, B1-D, B1-F, B1-H1, B1-H2, B1-G; B3-A, B3-C, B3-B, B3-D; B2-1, B2-2, B2-3, B2-I; B4-G1, B4-G2. Hết phần mà không sang phần khác thì gõ `e`. Ở B4 gõ `p` cho từng người, rồi dùng `@N3 …` cho người không phải người hiện tại.
+4. **Đoán loài:** `g <loài>` ngay sau tín hiệu, `G <loài>` sau fight; `?` là không biết. Gõ `G` trước khi người chơi ném lại. Báo cáo báo một dấu đoán không gán được thì gõ lại với phần và số lượt: `G <loài> B1-C#2` (cột # của bảng từng lượt), gõ được cả sau khi phần đã hết; `#2` không kèm phần là lượt của phần đang chạy.
+5. **Ghi chú:** `o <câu người chơi nói>`, `h <gợi ý đã nói>`, `n <ghi chú>`. B3 C: `f` mỗi lần người chơi nói "cá", nhưng nguồn chính của Q5 vẫn là phím Insert của bộ đánh dấu DN 4.5.
+6. **Sau buổi**, mỗi trạm chạy riêng với database của trạm đó: `cd services/server && go run ./cmd/ptreport -dir="$PT/record" -db="$PT_DB" -out=<thư mục kết quả>/report.md`. Đọc mục "Cảnh báo chất lượng dữ liệu" trước mọi bảng; ô cá đầu tiên có nhãn "⚠ dấu p trễ" không dùng làm bằng chứng. Lọc một buổi bằng `-parts=B1-A,B1-B` hoặc `-configs=K2`. Chỉ `report.md` vào repo; bản ghi thô (id tài khoản, vị trí theo thời gian, nguyên văn lời người chơi) ở lại `$PT/record` trên máy trạm, quyền 0700, và xóa khi phân tích các phần dùng nó đã được chấp nhận (CK mục 6).
 
-Khi đã có bộ ghi phía server, **vẫn phải dán LOG**: các cột [client] chỉ LOG có.
+**Vẫn phải dán LOG** (CK mục 5): các cột [client] (inset, ngọn cần trong khung, keng → giật `heavyToStrikeMs`, FPS, tắt tiếng, góc nhìn, mở sổ cá) chỉ LOG có. Các cột [quan sát] vẫn ghi tay. `catch_records` vẫn xuất theo CK mục 6.
 
-Giới hạn của LOG mà bộ ghi phía server sẽ gỡ được:
+Bộ ghi phía server gỡ được các giới hạn này của LOG:
 - LOG không có loài của cú cắn bị mất mồi (`BAIT_STOLEN`).
 - LOG mất dữ liệu nếu quên dán lại sau F5.
 - Ở B4, người điều phối phải dán LOG trên từng máy.
@@ -499,7 +501,7 @@ Dùng cho:
 - J5: ra mép sậy sau khi đọc gợi ý;
 - CROWD: toạ độ chỗ ngồi, ai ở giữa.
 
-Bảng này thay cho `__ptlog.track` và bảng phút của CL phần nhóm. Người điều phối vẫn ghi tay mỗi phút ở G2, như CL bước 4, cho tới khi bộ ghi server xong.
+Bảng này thay cho `__ptlog.track` và bảng phút của CL phần nhóm. `ptreport` dựng nó theo phút (bảng "Vị trí theo phút"); người điều phối vẫn ghi tay chỗ đứng theo tên (bến, mép sậy…) mỗi phút ở G2, như CL bước 4.
 
 ### 5.5. Quan sát và câu trả lời (nguyên văn)
 
@@ -597,7 +599,7 @@ Lưu theo thư mục của kịch bản gốc, để `/playtest phân tích` ch�
 | B2 phần 1–3; B4 G2 (`group-N-<người>.json`) | `docs/playtests/2026-12-09-results/snakehead/` (CK mục 7) |
 | B3 | `docs/playtests/2026-12-16-day-night-results/<người>/` (DN 6.5), thư mục theo mã N1–N5 |
 | B4 G1; B0 (LAN, FPS, lỗi âm thanh) | `docs/playtests/2026-12-17-results/group/`, `docs/playtests/2026-12-17-results/setup/` |
-| Log của bộ ghi phía server, khi có | Cùng thư mục với phần tương ứng; lệnh bổ sung ở mục 5.0 |
+| `report.md` của `ptreport` (bản ghi thô `$PT/record` không vào repo) | `docs/playtests/2026-12-17-results/record/<trạm>/` (mục 5.0, CK mục 6, 7) |
 
 Phân tích theo thứ tự:
 1. `/playtest phân tích` cho `three-species/`. Kết quả quyết định cá lóc có vào hồ thật không (nhánh a), C+, bóng cá, cá đứng ở mép nước, và cổng Phase −1, Phase 2–3, Phase 6 (3S mục 9).

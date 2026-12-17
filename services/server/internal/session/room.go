@@ -160,6 +160,12 @@ type player struct {
 	// movedLastTick is true when the most recent tick changed the player's
 	// position. Unlike the cosmetic moving flag it has no hold.
 	movedLastTick bool
+
+	// Playtest recording (playtest.go), used only while room.pt is set:
+	// ptCast numbers the accepted casts of the seat (kept by a resume like
+	// the angler); ptUID is userID as text, made once.
+	ptCast uint32
+	ptUID  string
 }
 
 // roomCounters count events that are worth seeing in logs and tests.
@@ -265,6 +271,12 @@ type room struct {
 	// Both take the Manager's lock for a moment and never wait.
 	onSeatTaken func(user uuid.UUID, token uint64)
 	onSeatFreed func(user uuid.UUID, token uint64)
+
+	// Playtest recording (playtest.go); nil pt is off. ptNowMs is the wall
+	// time of the events being recorded, ptSess the game session id as text.
+	pt      PlaytestSink
+	ptNowMs int64
+	ptSess  string
 }
 
 // newRoom builds the room of one zone. fishCfg is the zone's fishing setup
@@ -321,6 +333,12 @@ func newRoom(zone *gamedata.Zone, fishCfg *fishing.Config, pondCfg *fish.Config,
 	// anglers': unpredictable in a live session. It never reads the clock;
 	// the room hands it the phase of the day.
 	r.pond = fish.NewPond(pondCfg, newRand(), r.clock.phaseS(r.tick))
+	if cfg.Playtest != nil {
+		r.pt = cfg.Playtest
+		r.ptSess = sessionID.String()
+		r.ptStamp()
+		r.ptRoomStart()
+	}
 	return r
 }
 
@@ -403,6 +421,9 @@ func (r *room) join(req JoinRequest, peer *Peer) (uint32, uint64, ufjv1.JoinReje
 	r.players = append(r.players, p)
 	r.seatTaken(p)
 	r.wantJournal(p)
+	if r.pt != nil {
+		r.ptJoin(p, false)
+	}
 	r.flushSlow()
 	r.logger.Info("player joined", "player_id", p.id, "user_id", p.userID.String(), "name", p.name, "players", len(r.players))
 	return p.id, p.gen, ufjv1.JoinRejected_REASON_UNSPECIFIED, true
@@ -496,6 +517,9 @@ func (r *room) resume(p *player, req JoinRequest, peer *Peer) (uint32, uint64, u
 	}
 	r.counters.resumes++
 	r.seatTaken(p)
+	if r.pt != nil {
+		r.ptJoin(p, true)
+	}
 	r.flushSlow()
 	r.logger.Info("player resumed", "player_id", p.id, "user_id", p.userID.String(), "gen", p.gen)
 	return p.id, p.gen, ufjv1.JoinRejected_REASON_UNSPECIFIED, true
@@ -520,6 +544,9 @@ func (r *room) leave(id uint32, reason CloseReason) {
 	p := r.find(id)
 	if p == nil {
 		return
+	}
+	if r.pt != nil {
+		r.ptStamp()
 	}
 	r.applyClose(p, reason)
 	r.flushSlow()
@@ -555,6 +582,9 @@ func (r *room) evict(user uuid.UUID, noTakeover bool) (refused bool) {
 	if noTakeover && r.activelyPlayed(p) {
 		return true
 	}
+	if r.pt != nil {
+		r.ptStamp()
+	}
 	r.remove(p.id, ReasonReplaced)
 	r.flushSlow()
 	return false
@@ -569,6 +599,9 @@ func (r *room) detach(p *player, reason CloseReason) {
 	p.peer = nil
 	if !p.lost {
 		p.lost, p.lostSince = true, r.tick
+	}
+	if r.pt != nil {
+		r.ptLeave(p, reason, false)
 	}
 	r.logger.Info("player detached; seat held", "player_id", p.id, "reason", reason.String(), "grace_ticks", r.seat.ReconnectGrace)
 }
@@ -631,6 +664,9 @@ func (r *room) ping(id uint32, clientTimeMs uint64) {
 // has therefore already received the event that explains any change in it.
 func (r *room) step() {
 	r.tick++
+	if r.pt != nil {
+		r.ptStamp()
+	}
 	// The clock and the weather move on in an empty room too, so a player
 	// who joins later gets the right time and a weather slot that never
 	// went back. Their frames go out before every other message of the tick.
@@ -688,7 +724,7 @@ func (r *room) step() {
 		// player's bait: it is in the water from the tick the float lands
 		// until the tick the cast ends or a fish is hooked.
 		viewBefore := p.angler.View()
-		if out := r.tickAngler(p); out.all != nil || out.own != nil {
+		if out := r.tickAngler(p, viewBefore.Phase); out.all != nil || out.own != nil {
 			events = append(events, out)
 		}
 		viewAfter := p.angler.View()
@@ -721,6 +757,9 @@ func (r *room) step() {
 		}
 	}
 
+	if r.pt != nil {
+		r.ptTrack()
+	}
 	for _, p := range r.players {
 		if fs := r.fishingState(p); fs != nil {
 			fishStates = append(fishStates, fs)
@@ -806,7 +845,13 @@ func (r *room) updatePresence() {
 // closeAll removes every player, for shutdown. Detached players have no
 // connection to close.
 func (r *room) closeAll(reason CloseReason) {
+	if r.pt != nil {
+		r.ptStamp()
+	}
 	for _, p := range r.players {
+		if r.pt != nil {
+			r.ptLeave(p, reason, true)
+		}
 		if p.peer != nil {
 			p.peer.Close(reason)
 		}
@@ -833,6 +878,9 @@ func (r *room) remove(id uint32, reason CloseReason) bool {
 	before := p.angler.View().Phase
 	if ev := p.angler.Abandon(); ev.Kind == fishing.EventResult {
 		r.broadcastOut(r.resultOut(p, ev.Result))
+		if r.pt != nil {
+			r.ptResult(p, ev.Result, before)
+		}
 	}
 	r.syncBait(p, before, p.angler.View())
 	r.pond.RemoveBait(p.id)
@@ -850,6 +898,9 @@ func (r *room) remove(id uint32, reason CloseReason) bool {
 	}
 	if p.peer != nil {
 		p.peer.Close(reason)
+	}
+	if r.pt != nil {
+		r.ptLeave(p, reason, true)
 	}
 	r.broadcast(r.encode(&ufjv1.ServerMessage{Payload: &ufjv1.ServerMessage_PlayerLeft{PlayerLeft: &ufjv1.PlayerLeft{PlayerId: id}}}))
 	r.logger.Info("player left", "player_id", id, "reason", reason.String(), "players", len(r.players))

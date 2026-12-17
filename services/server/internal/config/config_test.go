@@ -397,3 +397,37 @@ func TestGameDataExpectedSHA256(t *testing.T) {
 		}
 	}
 }
+
+func TestPlaytestRecordDir(t *testing.T) {
+	base := map[string]string{"DATABASE_URL": "postgres://u:p@localhost:5433/db", "AUTH_COOKIE_SECURE": "0"}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	cfg, err := Load(env(base))
+	if err != nil || cfg.PlaytestRecordDir != "" {
+		t.Fatalf("default: %q %v", cfg.PlaytestRecordDir, err)
+	}
+	cfg, err = Load(env(with(map[string]string{"PLAYTEST_RECORD_DIR": " /tmp/pt/record/ "})))
+	if err != nil || cfg.PlaytestRecordDir != "/tmp/pt/record" {
+		t.Fatalf("absolute dir: %q %v", cfg.PlaytestRecordDir, err)
+	}
+	for _, secure := range []string{"", "1", "true"} {
+		_, err := Load(env(with(map[string]string{"PLAYTEST_RECORD_DIR": "/tmp/pt", "AUTH_COOKIE_SECURE": secure})))
+		if err == nil || !strings.Contains(err.Error(), "PLAYTEST_RECORD_DIR") || !strings.Contains(err.Error(), "AUTH_COOKIE_SECURE") {
+			t.Errorf("recorder with AUTH_COOKIE_SECURE=%q: %v, want a refusal", secure, err)
+		}
+	}
+	for _, rel := range []string{"record", "./record", "../pt/record"} {
+		_, err := Load(env(with(map[string]string{"PLAYTEST_RECORD_DIR": rel})))
+		if err == nil || !strings.Contains(err.Error(), "absolute") {
+			t.Errorf("relative dir %q: %v, want a refusal", rel, err)
+		}
+	}
+}

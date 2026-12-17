@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -113,6 +114,12 @@ type Config struct {
 	// auth.LimiterConfig).
 	AuthAccountRatePerSecond float64 // AUTH_ACCOUNT_RATE_PER_SECOND
 	AuthAccountBurst         int     // AUTH_ACCOUNT_BURST
+
+	// PlaytestRecordDir turns on the playtest recorder (internal/playtest,
+	// PLAYTEST_RECORD_DIR): every room writes its fishing events as JSON
+	// lines under this absolute directory. Empty (the default) is off. A
+	// playtest tool, never a deployment's: refused with AUTH_COOKIE_SECURE.
+	PlaytestRecordDir string
 }
 
 // DevAuthTokenKey is the public development key of the Makefile and
@@ -286,6 +293,19 @@ func Load(getenv func(string) string) (Config, error) {
 				"(development over plain HTTP sets AUTH_COOKIE_SECURE=0 and gets the Vite dev server by default)")
 		}
 		cfg.WSAllowedOrigins = defaultWSAllowedOrigins
+	}
+	// The recorder writes account ids and positions to local files for a
+	// playtest; a deployment (Secure cookies) must not run it, like the
+	// public development key.
+	if dir := strings.TrimSpace(getenv("PLAYTEST_RECORD_DIR")); dir != "" {
+		if cfg.AuthCookieSecure {
+			return Config{}, errors.New("PLAYTEST_RECORD_DIR is set while AUTH_COOKIE_SECURE is on: the playtest recorder is a " +
+				"development and playtest tool, never a deployment's (development over plain HTTP sets AUTH_COOKIE_SECURE=0)")
+		}
+		if !filepath.IsAbs(dir) {
+			return Config{}, fmt.Errorf("PLAYTEST_RECORD_DIR %q is not an absolute path", dir)
+		}
+		cfg.PlaytestRecordDir = filepath.Clean(dir)
 	}
 	for _, lim := range []struct {
 		env string

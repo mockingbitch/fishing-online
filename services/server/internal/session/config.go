@@ -141,6 +141,12 @@ type Config struct {
 	// wall time and re-anchors it when they have drifted apart.
 	ClockCheckEvery time.Duration
 
+	// Playtest receives the playtest events of every room (playtest.go,
+	// internal/playtest). Nil (the default) turns recording off: the rooms
+	// then build no event at all. The server sets it only with
+	// PLAYTEST_RECORD_DIR.
+	Playtest PlaytestSink
+
 	// NewTicker creates the tick source. Nil means a real time.Ticker; tests
 	// inject a channel they step by hand.
 	NewTicker func(period time.Duration) (ticks <-chan time.Time, stop func())

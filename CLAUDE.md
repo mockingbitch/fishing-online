@@ -133,6 +133,8 @@ cd apps/web-game && node scripts/fps.mjs <thư mục> [--mode=headed|headless-gp
 cd apps/web-game && node scripts/two-players.mjs <thư mục ảnh> [--offline-s=8] [--hidden-s=30] [--skip=offline,hidden] [--fps-min=N]   # hai người chơi cùng hồ (cần db-up, server Phase 4, web); exit 1 = có KHÔNG ĐẠT, 2 = còn CHƯA KIỂM CHỨNG
 # Tài khoản thử của script tự tạo lần đầu; mật khẩu dev ở apps/web-game/scripts/lib/account.mjs. Chờ ≥ 25 s sau two-players rồi mới chạy smoke (chỗ của tài khoản cũ còn được giữ).
 cd services/server && env -u DATABASE_URL go test -race -count=1 ./...   # test Go khi không có PostgreSQL (test của store sẽ bỏ qua)
+PLAYTEST_RECORD_DIR=$PT/record make server   # Phase 7: server ghi số liệu playtest (đường dẫn tuyệt đối, chỉ khi cookie không Secure); người điều phối ghi dấu bằng `cd services/server && go run ./cmd/ptmark -dir=$PT/record` (p <người> <tài khoản> <phần> [cấu hình] trước khi người chơi đăng nhập, g/G <loài> [[<phần>]#<lượt>], f, o/h/n <chữ>, e); mỗi trạm một thư mục ghi
+cd services/server && go run ./cmd/ptreport -dir=$PT/record -db="$DATABASE_URL" [-tables=summary,casts,guess,3s,bottom,cl,snakehead,t12d,period,crowd,bait,partc,notes,positions] [-parts=…] [-configs=…] [-crowd-gap-s=30] [-t12d-arc=200,219] [-out=report.md]   # các bảng [server] của gói playtest (mục 5) theo từng phần, từ bản ghi server và dấu; database của trạm đó, chỉ đọc, để đổi tên đăng nhập sang id; cột [client] vẫn cần bộ ghi DevTools
 ```
 
 Kiến trúc hiện có: `docs/ARCHITECTURE.md`.

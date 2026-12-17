@@ -53,6 +53,8 @@ Hàng đợi input là bộ đệm chống jitter: độ sâu mục tiêu 2, tr�
 | `internal/wsapi` | Endpoint `/ws`: origin, kích thước frame, tần suất, số kết nối theo địa chỉ, timeout |
 | `internal/protocol` | Code Go sinh từ `.proto`; không sửa tay |
 | `cmd/wsprobe` | Công cụ dev lái server thật qua WebSocket |
+| `internal/playtest` | Bộ ghi số liệu playtest (JSON lines), chỉ bật bằng `PLAYTEST_RECORD_DIR` |
+| `cmd/ptmark`, `cmd/ptreport` | Công cụ của người điều phối playtest: ghi dấu, dựng bảng số liệu từ bản ghi của server |
 
 API hiện có:
 
@@ -63,6 +65,8 @@ API hiện có:
 | `GET /api/v1/version` | 200 `{"version","phase","commit","gameDataSha256","gameDataFixtures"}`; `version` và `commit` gắn lúc build bằng `-ldflags -X`; không có phiên bản Go |
 | `GET /ws` | WebSocket, frame nhị phân, mỗi frame một message Protobuf. Mã đóng liệt kê ở đầu file `.proto` |
 | Khác | 404 hoặc 405 dạng JSON |
+
+**Ghi số liệu playtest (Phase 7, công cụ playtest):** `PLAYTEST_RECORD_DIR` (mặc định tắt; bị từ chối khi `AUTH_COOKIE_SECURE` bật) cho mọi phòng ghi sự kiện câu cá (ném, phao chạm nước, cắn kèm cửa sổ giật, giật kèm thời điểm server chấm, kết quả, vị trí mỗi 5 s, dấu hiệu và người nhận, thời tiết) vào một file JSON lines mỗi lần khởi động. Phòng chỉ đẩy sự kiện vào hàng đợi không chặn của `internal/playtest`; một goroutine ghi file, đóng sau khi phòng dừng và hàng đợi ghi cá đã xả, trước database. Bộ ghi chỉ đọc trạng thái phòng: không rút số ngẫu nhiên, không đổi frame nào gửi client (golden câu phao giữ nguyên khi bật; câu đáy và fixture cá lóc so từng byte frame khi bật và tắt). Chỉ ghi id tài khoản, id người chơi, id phiên chơi, vị trí và thao tác câu; không tên, IP, cookie. `cmd/ptmark` ghi dấu của người điều phối, `cmd/ptreport` ghép hai nguồn thành bảng markdown theo từng phần của gói playtest, với định nghĩa của từng kịch bản. Các cột chỉ trình duyệt biết vẫn lấy từ bộ ghi lượt câu trên DevTools. Đây không phải mục "Analytics" của Phase 7. Chi tiết: `services/server/README.md`, mục "Ghi số liệu playtest".
 
 **Monitoring (Phase 7):** `METRICS_ADDR` (mặc định rỗng, tức là tắt) mở một listener thứ hai trong cùng process, với `http.Server` riêng chỉ phục vụ `GET /metrics`; cổng game không có `/metrics` và nginx không proxy tới listener này. Goroutine phòng, kết nối và handler HTTP chỉ ghi atomic; goroutine scrape chỉ đọc atomic, `pgxpool.Stat()`, độ dài hàng ghi cá, số socket (dưới khóa của `wsapi`), `/proc/self`, và kiểm tra database của `/readyz` cho `ufj_db_up` (cùng một bộ đệm 1 s, tối đa một ping mỗi giây); không có gì đi ngược vào phòng. Mỗi phòng còn ghi dòng log Info `room summary` mỗi 60 s khi có người hoặc có tick trễ. Danh sách metric, quy tắc label: `services/server/README.md` mục "Monitoring"; thiết kế: `docs/design/phase-7-monitoring.md`. Cấu hình Prometheus/Alertmanager nằm ở `infrastructure/monitoring/` (`prometheus.yml`, `alerts.yml` với test `alerts.test.yml`, `alertmanager.yml.example` chưa có kênh nhận), chạy bằng profile compose `monitoring`; cách chạy và những gì chưa chạy thật ở `docs/deployment/README.md`, mục "Monitoring".
 

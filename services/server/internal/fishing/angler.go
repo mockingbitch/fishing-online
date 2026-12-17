@@ -644,6 +644,35 @@ func (a *Angler) OfferBite(speciesID string, weightKg float64) bool {
 	return true
 }
 
+// BiteWindow returns the strike window and the length of the bite in
+// progress, in seconds of bite time (View().PhaseTicks divided by the tick
+// rate, the time judgeStrike reads): a strike judged at bite time t hooks
+// when startS <= t <= endS + bite.strikeGraceS, and the bite ends as
+// OutcomeBaitStolen once t passes durationS. ok is false outside
+// PhaseBiting. It reads the angler and changes nothing; it draws nothing
+// from the random stream. For the playtest recorder only: the window is
+// server knowledge and never goes to a client.
+func (a *Angler) BiteWindow() (startS, endS, durationS float64, ok bool) {
+	if a.phase != PhaseBiting {
+		return 0, 0, 0, false
+	}
+	return a.script.WindowStart, a.script.WindowEnd, a.script.Duration, true
+}
+
+// BiteSignalStart returns the bite time, in seconds, at which the float (or
+// the rod tip) of the bite in progress first leaves rest: the end of the
+// quiet lead-in. For a snakehead's plunge it is the moment the float starts
+// going under, so a strike before it was made before the plunge and one
+// between it and the window start while the float was under. ok is false
+// outside PhaseBiting. Like BiteWindow it reads the script, changes nothing
+// and draws nothing; for the playtest recorder only.
+func (a *Angler) BiteSignalStart() (float64, bool) {
+	if a.phase != PhaseBiting {
+		return 0, false
+	}
+	return a.script.signalStart(), true
+}
+
 // judgeStrike decides a strike at the current bite time. The grace extends
 // the end of the window only: it forgives a strike that left the client in
 // time and arrived late, and gives nothing to a strike that came too early.

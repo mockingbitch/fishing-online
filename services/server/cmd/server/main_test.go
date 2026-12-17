@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -328,11 +330,12 @@ func TestTeardownOrder(t *testing.T) {
 		drainTimeout: time.Second,
 		stopGame:     fakePart{"stopGame", &calls}.stop,
 		sessions:     fakePart{"sessions.Wait", &calls},
+		recorder:     fakeWriter{"recorder.Close", &calls, nil},
 		writer:       fakeWriter{"writer.Close", &calls, errors.New("2 records were not written")},
 		db:           fakePart{"db.Close", &calls},
 	}
 	td.run()
-	want := []string{"stopGame", "sessions.Wait", "writer.Close", "db.Close"}
+	want := []string{"stopGame", "sessions.Wait", "writer.Close", "recorder.Close", "db.Close"}
 	if strings.Join(calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("order %v, want %v", calls, want)
 	}
@@ -626,5 +629,54 @@ func TestRunRefusesATakenMetricsPort(t *testing.T) {
 	}), &safeBuffer{})
 	if err == nil || !strings.Contains(err.Error(), "METRICS_ADDR") {
 		t.Fatalf("run = %v, want an error naming METRICS_ADDR", err)
+	}
+}
+
+// TestRunWritesThePlaytestRecord: with PLAYTEST_RECORD_DIR (and plain-HTTP
+// cookies) the server creates its record file, private to its user, with
+// the header first, says so at WARN, and closes it on shutdown. With
+// Secure cookies it does not start.
+func TestRunWritesThePlaytestRecord(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "record")
+	if err := run(context.Background(), testEnv(t, map[string]string{"PLAYTEST_RECORD_DIR": dir}), io.Discard); err == nil ||
+		!strings.Contains(err.Error(), "PLAYTEST_RECORD_DIR") {
+		t.Fatalf("recorder with Secure cookies: %v, want a refusal", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	logs := &safeBuffer{}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, testEnv(t, map[string]string{"DATABASE_OPTIONAL": "1", "AUTH_COOKIE_SECURE": "0", "PLAYTEST_RECORD_DIR": dir}), logs)
+	}()
+	deadline := time.Now().Add(30 * time.Second)
+	for !strings.Contains(logs.String(), "server listening") {
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not start:\n%s", logs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "server-*.jsonl"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("record files %v %v", files, err)
+	}
+	if !strings.Contains(logs.String(), "level=WARN") || !strings.Contains(logs.String(), files[0]) {
+		t.Fatalf("no WARN line with the record path:\n%s", logs)
+	}
+	for path, want := range map[string]os.FileMode{dir: 0o700, files[0]: 0o600} {
+		st, err := os.Stat(path)
+		if err != nil || st.Mode().Perm() != want {
+			t.Fatalf("%s: mode %v (%v), want %v", path, st.Mode().Perm(), err, want)
+		}
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(raw), `{"ev":"header"`) || !strings.Contains(string(raw), `"tick_hz":30`) {
+		t.Fatalf("record file starts %.200s", raw)
 	}
 }

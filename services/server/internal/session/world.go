@@ -109,6 +109,9 @@ func (r *room) stepWorld() [][]byte {
 		return frames
 	}
 	r.wstate = r.weatherWire(s, prev, unixNs)
+	if r.pt != nil {
+		r.ptWeatherChanged()
+	}
 	return append(frames, r.encode(&ufjv1.ServerMessage{Payload: &ufjv1.ServerMessage_WeatherChanged{
 		WeatherChanged: &ufjv1.WeatherChanged{State: r.wstate},
 	}}))

@@ -50,6 +50,7 @@ Chạy cả server trong container: `docker compose --profile full up -d` (build
 | `AUTH_ALLOW_DEV_KEY` | tắt | **Chỉ dùng khi phát triển.** Cho phép khóa dev công khai. Chỉ các target server của `Makefile` đặt cờ này, trên dòng lệnh của chúng; không bao giờ đặt ở deployment |
 | `AUTH_LOGIN_PAIR_MAX`, `AUTH_LOGIN_IP_MAX`, `AUTH_LOGIN_ACCOUNT_SLOW_AFTER`, `AUTH_REGISTER_PER_HOUR`, `AUTH_REGISTER_ATTEMPTS_PER_HOUR` | `5`, `50`, `10`, `5`, `20` | Giới hạn đăng nhập và đăng ký (`docs/design/phase-4-multiplayer.md` mục 2.4) |
 | `AUTH_IP_RATE_PER_SECOND`, `AUTH_IP_BURST` | `2`, `20` | Bucket theo khối địa chỉ trước `/api/v1/auth/register` và `/login` |
+| `PLAYTEST_RECORD_DIR` | rỗng (tắt) | **Chỉ dùng cho buổi playtest.** Đường dẫn tuyệt đối; đặt thì mọi phòng ghi sự kiện câu cá vào `<dir>/server-<UTC yyyymmdd-hhmmss>-<pid>.jsonl` (thư mục 0700, file 0600) và server ghi một dòng WARN kèm đường dẫn. Đặt cùng `AUTH_COOKIE_SECURE` bật, hoặc đường dẫn tương đối, thì server không khởi động. Xem mục "Ghi số liệu playtest" |
 | `AUTH_ACCOUNT_RATE_PER_SECOND`, `AUTH_ACCOUNT_BURST` | `1`, `30` | Bucket theo cookie phiên (tài khoản và epoch của cookie) trước `/auth/me`, `/me/catches`, `/me/journal` (dùng chung một bucket) và một bucket riêng như vậy trước `/auth/logout`; kiểm sau chữ ký cookie và trước database, hết thì 429 kèm `Retry-After`. Cookie đã đăng xuất không tiêu được token của phiên đang sống: server từ chối ngay (401, không chạm database) khi biết epoch đã bị thu hồi, và nếu không biết (sau khi khởi động lại) thì lần tra database đầu tiên của một cookie cũ dạy cho process epoch hiện tại của tài khoản (nâng epoch tối thiểu trong bộ nhớ, không đóng kết nối nào), nên mọi cookie cũ hơn của tài khoản đó sau đó bị từ chối trong bộ nhớ: tối đa khoảng một lần tra cho mỗi tài khoản. **Giả định, chưa đo** |
 
 `Makefile` nâng mọi giới hạn chống lạm dụng lên khoảng 1000 lần, đặt khóa dev kèm `AUTH_ALLOW_DEV_KEY=1` và mặc định `SERVER_ADDR=127.0.0.1:8080`, nhưng chỉ trên dòng lệnh của `make server`, `make server-short-day`, `make server-fixture`; không target nào khác và không bản triển khai nào thừa hưởng. Khi khởi động, server ghi một dòng WARN liệt kê mọi giới hạn lỏng hơn mặc định production, và một dòng WARN khi đang dùng khóa dev.
@@ -347,6 +348,50 @@ level=INFO msg="room summary" zone=freshwater_lake_01 players=8 capacity=8 ticks
 - Sức chứa, hình dạng hồ, dải bờ đi được, điểm spawn và tốc độ đi, chạy đều đọc từ `zones.json`. Không có con số nào trong đó nằm trong code Go.
 - Lúc khởi động server kiểm tra lại `zones.json` ở những chỗ an toàn phụ thuộc vào nó: bán kính, dải bờ, tốc độ phải dương; `runSpeedMs` không nhỏ hơn `walkSpeedMs` và không quá 12; đủ điểm spawn, không trùng, nằm trên vùng đi được; và quãng đường một tick ở tốc độ chạy không quá một phần mười bề rộng dải bờ lẫn đường kính nhỏ của hồ (để một bước không bao giờ nhảy qua mặt nước). Sai thì process thoát kèm thông báo.
 - Với `LOG_LEVEL=debug`, mỗi session ghi một dòng `tick stats` mỗi 10 giây: khoảng cách giữa các tick và thời gian xử lý một tick (nhỏ nhất, trung bình, lớn nhất), số input bị bỏ, và các bộ đếm của hồ cá (cá bị trần từ chối, dấu hiệu bị cắt).
+
+## Ghi số liệu playtest
+
+Bộ ghi (`internal/playtest`) là công cụ cho buổi playtest, không phải analytics của bản phát hành. Nó điền các cột [server] của gói playtest (`docs/playtests/2026-12-17-release-playtest-pack.md` mục 5) bằng lệnh. Cách chạy trong buổi thử: gói mục 5.0 và checklist mục 3, 6.
+
+- **Bật:** `PLAYTEST_RECORD_DIR=/đường/dẫn/tuyệt/đối` cùng `AUTH_COOKIE_SECURE=0` (ví dụ `PLAYTEST_RECORD_DIR=$PT/record make server`). Mỗi lần khởi động là một file mới; dòng đầu là header (revision và commit, hash và thư mục `game-data`, fixture, tick rate, đồng hồ ngày với `originUnixS` và các buổi, khu vực với loài, mồi, vùng, kỹ thuật), nên xóa thư mục dữ liệu fixture giữa các cấu hình không làm mất gì báo cáo cần. `make server`, `make server-short-day`, `make server-fixture` chạy `go run -buildvcs=true` với `-ldflags` của `make build`, nên header có revision và commit.
+- **Ghi gì:** `room_start`, `join`, `leave`, `cast` (chỗ đứng, kỹ thuật, mồi), `cast_rejected`, `float_landed` (điểm rơi, vùng, khoảng cách tới bờ), `bite` (loài, cân, cửa sổ giật, lúc phao bắt đầu động, với cá lóc là lúc bắt đầu chìm), `strike` (pha, thời điểm trong cú cắn đúng như lúc server chấm), `result` (kết quả, loài, cân, thời gian kéo), `track` (5 s một lần mỗi người), `sign` (ai nhận được), `weather`, `dropped`. Mỗi sự kiện có giờ server, tick, khu vực, id phiên chơi (`game_sessions`), id người chơi trong phòng, id tài khoản và số thứ tự lượt ném. **Không** ghi tên hiển thị, tên đăng nhập, địa chỉ IP, cookie, mật khẩu, user agent.
+- **Không ảnh hưởng game:** phòng gửi sự kiện vào hàng đợi 8192 không chặn; hàng đầy thì bỏ và đếm (file có dòng `dropped` ở chỗ thiếu, log WARN tối đa 10 s một lần); đĩa lỗi thì ghi ERROR một lần và bỏ phần còn lại. Bộ ghi không rút số ngẫu nhiên, không tạo id, không đổi frame nào gửi cho client: `TestPlaytestRecorderGolden` (golden câu phao giữ nguyên hash) và `TestPlaytestRecorderLeavesFramesAlone` (câu đáy; fixture cá lóc, kể cả loài giật trượt chỉ gửi cho chủ phao) so từng byte mọi frame khi bật và tắt. Tắt thì phòng không dựng sự kiện nào. Khi tắt server, file được đóng sau khi các phòng dừng và hàng đợi ghi cá đã xả, trước khi database đóng.
+
+Người điều phối đánh dấu bằng `cmd/ptmark`. Giờ của dấu lấy từ máy chạy `ptmark`, nên chạy nó qua SSH vào máy chạy server (cùng đồng hồ), hoặc trên máy thứ hai đã kiểm NTP (`timedatectl` báo `System clock synchronized: yes` trên cả hai máy). **Không gõ `ptmark` trên máy của người chơi trong các phần thử mù** (3S C, D, G, CL phần 1): người chơi thấy dòng in lại, có tên loài.
+
+```bash
+go run ./cmd/ptmark -dir=$PT/record   # mỗi dòng một lệnh, ghi vào $PT/record/marks.jsonl
+p N1 n1 B1-A K1  # phần B1-A, cấu hình K1, người N1 đăng nhập bằng tài khoản n1; N1 thành người hiện tại
+g ti             # đoán loài ngay sau tín hiệu (id hoặc phần đầu duy nhất của id, ? = không biết)
+G grass          # đoán loài sau fight
+G grass B1-C#4   # như trên, nói rõ là lượt #4 của phần B1-C (cột # của bảng từng lượt), kể cả khi phần đó đã hết
+G grass #4       # lượt #4 của phần đang chạy của người đó
+f                # người chơi nói "cá" (B3 C)
+o <câu nói>      # người chơi nói; h <gợi ý> người điều phối gợi ý; n <ghi chú>
+@N2 f            # lệnh cho N2, người hiện tại vẫn là N1
+e                # hết phần của người hiện tại
+```
+
+- **Gõ `p` trước khi người chơi đăng nhập**, và gõ lại `p` ở mỗi phần (tên phần như gói: B1-A, B1-B, B1-E, B1-C, B1-D, B1-F, B1-H1, B1-H2, B1-G, B3-A, B3-C, B3-B, B3-D, B2-1, B2-2, B2-3, B2-I, B4-G1, B4-G2). Sự kiện trước dấu `p` không thuộc phần nào; báo cáo cảnh báo kèm số lần và giờ.
+- **Gõ `G` trước khi người chơi ném lại** khi có thể. Báo cáo gán `G` cho lượt có cú cắn bắt đầu trước dấu và kết thúc trong 60 s trước dấu (`-guess-fight-s`); khớp nhiều lượt thì bỏ qua lượt đã có `G`, rồi chọn lượt duy nhất có fight (lên bờ, đứt dây, sổng); không có hoặc có hơn một lượt fight thì không gán và cảnh báo. `g` gán cho cú cắn bắt đầu trong 20 s trước dấu (`-guess-signal-s`); hơn một cú thì không gán. Dấu không gán được thì gõ lại với `<phần>#<số lượt>`, gõ lúc nào cũng được, kể cả cuối ngày.
+- Chỉ người đã có dấu `p` mới được nhắc tới (`@N9 …` của mã chưa có phần bị từ chối). Khởi động lại `ptmark` thì nó đọc lại người hiện tại (dấu `p` cuối) từ `marks.jsonl`.
+- Loài lấy từ header của file server mới nhất trong thư mục. `ptmark` không nói chuyện với server hay database.
+- Mỗi trạm một thư mục ghi (một server, một database); chạy `ptreport` riêng cho từng trạm với database của trạm đó.
+
+Sau buổi chơi, `cmd/ptreport` dựng báo cáo markdown:
+
+```bash
+go run ./cmd/ptreport -dir=$PT/record -db="$PT_DB" [-parts=B1-C,B2-1] [-configs=K2] [-tables=summary,casts,guess,3s,bottom,cl,snakehead,t12d,period,crowd,bait,partc,notes,positions] [-mark-lag-s=1] [-utc] [-out=report.md]
+```
+
+- Ô "cá đầu tiên" của phần có dấu `p` trễ (người chơi đã vào hồ hoặc đã ném trước dấu) mang nhãn "⚠ dấu p trễ": thời gian có thể ngắn hơn thực tế.
+- Database chỉ được đọc một lần, trong giao dịch chỉ đọc: `SELECT id::text, username FROM users WHERE username = ANY($1)` để đổi tên đăng nhập ở dấu `p` sang id tài khoản. Báo cáo chỉ in mã người chơi, không in id tài khoản hay tên đăng nhập.
+- Mỗi sự kiện thuộc dấu `p` gần nhất trước nó của cùng tài khoản, qua nhiều file server. **Mọi bảng tính theo từng phần**; dòng "Tất cả" chỉ gộp những phần bảng đó nêu (ví dụ Q2 chỉ gộp B3-A, B3-B, B3-D). `-parts`, `-configs` lọc phần. Tên phần của các bảng theo kịch bản đổi được bằng `-names` (ví dụ `-names=cl-2=L,dn-q2=A+B`).
+- Đầu báo cáo có định nghĩa (trúng, hụt, hai cách tính tỉ lệ trúng: TL-DN của DN 6.2 không tính mồi bị rỉa, TL-3S của 3S F, P5, P6 tính mồi bị rỉa là hụt; chờ; chuỗi chờ; gán dấu đoán) và cảnh báo chất lượng dữ liệu: sự kiện trước dấu `p` đầu tiên hay sau dấu `e`, người chơi đã ở trong hồ khi gõ `p`, dấu đoán không gán được hoặc khớp nhiều lượt, sự kiện bị bỏ, phần bị cắt bởi khởi động lại, tài khoản không có trong database, lượt không có kết quả, file bị cắt ở dòng cuối.
+- Các bảng: bản build và cấu hình (gói 5.1: fixture, sha256 `game-data`, revision, `originUnixS`), các phần (ngày giờ, để tính khoảng cách B1 C → B2 phần 1), tổng hợp theo phần, từng lượt (chỗ đứng, điểm phao rơi, khoảng cách tới bờ, chờ, thu không cắn, dấu hiệu server gửi trước cắn, cân, số lượt # để gõ `#`), đoán loài theo phần, 3S A/B, câu đáy P1, P2, P4, P5 (kể cả giật khi không có cắn mỗi 10 phút), P6, cá lóc P-L1/P-L2/P-L3, cá lóc giật lúc nào (chỉ câu phao: trước khi chìm, lúc chìm, sau khi nổi lại, muộn; cú cá lóc ở câu đáy đếm riêng), T12d (lọc theo vùng phao rơi, có số lượt bị bỏ vì phao ngoài vùng; `-t12d-arc=200,219` lọc thêm theo chỗ đứng như CL phần 3), theo buổi × thời tiết với dòng Q2, đông người (chuỗi chờ theo người, phần trăm chuỗi quá 180 s, như `internal/fish/crowd_measure_test.go`; thêm thời gian không có phao trong chuỗi và số chuỗi có khoảng không phao quá 30 s, `-crowd-gap-s`, giả định), theo mồi, phần C (nguồn phụ), ghi chú, vị trí theo phút.
+- **Phần C (DN Q5): nguồn chính là bộ đánh dấu DN 4.5 (`__dnmarks`, phím Insert, cùng đồng hồ với trang).** Dấu `f` gõ ở terminal chậm hơn lời người chơi so với vòng nhỏ chỉ hiện 1,25 s, nên bảng phần C của `ptreport` chỉ là nguồn phụ; `-mark-lag-s` lùi mọi dấu `f` một khoảng.
+- **Bộ ghi lượt câu trên DevTools (`docs/playtests/2026-12-09-bite-logger.js`) vẫn phải dán** cho các cột [client]: inset và ngọn cần trong khung lúc giật, `heavyToStrikeMs` (keng → giật), FPS, tắt tiếng, góc nhìn. Server không biết những thứ đó.
+- Cột chỉ người quan sát mới biết (người chơi có thấy dấu hiệu không, vì sao giật nhầm, câu trả lời mở, ai ngồi giữa ở G1) vẫn ghi tay.
 
 ## Công cụ thử `/ws`
 

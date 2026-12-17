@@ -158,6 +158,9 @@ func (r *room) applyFishIntent(p *player) {
 	}
 	applyReel()
 	if in.strike {
+		if r.pt != nil {
+			r.ptStrike(p)
+		}
 		p.angler.Strike()
 	}
 	if in.retrieve {
@@ -165,6 +168,9 @@ func (r *room) applyFishIntent(p *player) {
 	}
 	if in.castSet {
 		if reason, rejected := r.cast(p, in.yaw, in.power, in.method, in.baitID); rejected {
+			if r.pt != nil {
+				r.ptCastRejected(p, reason, in.method, in.baitID)
+			}
 			r.send(p, r.encode(&ufjv1.ServerMessage{Payload: &ufjv1.ServerMessage_CastRejected{
 				CastRejected: &ufjv1.CastRejected{Reason: reason},
 			}}))
@@ -209,6 +215,9 @@ func (r *room) cast(p *player, yaw, power float64, wireMethod ufjv1.FishingMetho
 	switch p.angler.Cast(p.state.X, p.state.Z, yaw, power, method) {
 	case fishing.CastAccepted:
 		p.castBait, p.castBaitID = kind, r.pondCfg.BaitID(kind)
+		if r.pt != nil {
+			r.ptCastAccepted(p, yaw, power, string(method))
+		}
 		if r.logsBaits() {
 			r.logger.Info("cast accepted", "player_id", p.id, "user_id", p.userID.String(), "method", string(method), "bait_id", p.castBaitID, "server_tick", r.tick)
 		}
@@ -277,11 +286,15 @@ func (r *room) isMoving(p *player) bool {
 }
 
 // tickAngler runs the player's angler for this tick and returns the frames
-// for its event, or a zero outFrame.
-func (r *room) tickAngler(p *player) outFrame {
+// for its event, or a zero outFrame. before is the angler's phase before
+// this Tick.
+func (r *room) tickAngler(p *player, before fishing.Phase) outFrame {
 	ev := p.angler.Tick()
 	if ev.Kind != fishing.EventResult {
 		return outFrame{}
+	}
+	if r.pt != nil {
+		r.ptResult(p, ev.Result, before)
 	}
 	if ev.Result.Outcome != fishing.OutcomeLanded {
 		return r.resultOut(p, ev.Result)
@@ -546,6 +559,9 @@ func (r *room) syncBait(p *player, before fishing.Phase, view fishing.View) {
 	switch {
 	case before == fishing.PhaseCasting && view.Phase == fishing.PhaseWaiting:
 		// The float has landed.
+		if r.pt != nil {
+			r.ptFloatLanded(p, view)
+		}
 		r.addSigns(r.pond.AddBaitKind(p.id, view.FloatX, view.FloatZ, p.castBait))
 	case before == fishing.PhaseBiting && view.Phase != fishing.PhaseBiting:
 		// The bite is over: hooked, missed, stolen or retrieved (S2).
@@ -573,6 +589,9 @@ func (r *room) offerBite(bite fish.Bite) []byte {
 		r.counters.bitesRefused++
 		r.logger.Warn("bite refused by the angler", "player_id", bite.Owner, "server_tick", r.tick)
 		return nil
+	}
+	if r.pt != nil {
+		r.ptBite(p, bite)
 	}
 	if r.logsBaits() {
 		// Which species took which bait, for the bait playtest (P-B1):
@@ -625,6 +644,7 @@ func (r *room) sendSigns() {
 			continue
 		}
 		var frame []byte
+		var to []uint32 // recipients, kept only for the playtest recorder
 		for _, p := range r.players {
 			inSight := math.Hypot(p.state.X-s.X, p.state.Z-s.Z) < r.viewM
 			byOwnFloat := p.floatOut && p.baitMethod == gamedata.MethodFloat && math.Hypot(p.floatX-s.X, p.floatZ-s.Z) < r.floatViewM
@@ -637,6 +657,12 @@ func (r *room) sendSigns() {
 				}}})
 			}
 			r.send(p, frame)
+			if r.pt != nil {
+				to = append(to, p.id)
+			}
+		}
+		if r.pt != nil && len(to) > 0 {
+			r.ptSign(s, kind, to)
 		}
 	}
 	r.signs = r.signs[:0]

@@ -79,9 +79,11 @@ Bảng cấu hình nằm ở từng kịch bản: K1–K6 cho buổi ba loài, D
    ```bash
    mkdir -p "$PT/logs"
    DATABASE_URL="$PT_DB" GAME_DATA_DIR="$PT/data" GAME_DATA_ALLOW_FIXTURE=1 SERVER_ADDR=127.0.0.1:18097 \
-   WS_ALLOWED_ORIGINS=http://localhost:5215,http://127.0.0.1:5215 \
+   WS_ALLOWED_ORIGINS=http://localhost:5215,http://127.0.0.1:5215 PLAYTEST_RECORD_DIR="$PT/record" \
      make server 2>&1 | tee "$PT/logs/server-$(date +%H%M%S).log"
    ```
+
+   - `PLAYTEST_RECORD_DIR` bật bộ ghi số liệu của server (gói playtest mục 5.0). Phải có dòng WARN `PLAYTEST_RECORD_DIR is set` kèm `path=$PT/record/server-….jsonl`. Mỗi trạm một thư mục `$PT/record`, giữ nguyên qua mọi cấu hình; không xóa giữa các buổi.
 
    - Dòng log đầu phải là `msg="game data loaded" dir=<$PT/data>`, kèm `sha256=…` và `fixtures=[…]` đúng tên fixture của cấu hình.
    - Từ 2026-12-15 server từ chối khởi động trên dữ liệu fixture nếu thiếu `GAME_DATA_ALLOW_FIXTURE=1` ("fixture data (…): refused"). Thư mục `$PT/data` phải là đường dẫn tuyệt đối.
@@ -104,7 +106,7 @@ Bảng cấu hình nằm ở từng kịch bản: K1–K6 cho buổi ba loài, D
 
    Từ 2026-12-15: `gameDataSha256` của server phải trùng hash của trang. Mở `http://localhost:5215`, trong console gõ `__ufjDebug.gameDataSha256` (bản dev in cả dòng cảnh báo có hash lúc tải). Lệch thì người chơi sẽ bị từ chối với biểu ngữ "The game was updated…": kiểm lại `UFJ_GAME_DATA_DIR` của Vite.
 
-7. [ ] Người chơi bấm F5 ở `http://localhost:5215`, rồi dán lại bộ ghi lượt câu (bước 5).
+7. [ ] Ở terminal `ptmark` (mục 5.1), gõ `p <người> <tài khoản> <phần> <cấu hình>` của phần sắp chơi, **trước khi** người chơi bấm F5 hay đăng nhập. Rồi người chơi bấm F5 ở `http://localhost:5215`, và dán lại bộ ghi lượt câu (mục 5.2).
 8. [ ] Mở bảng Status, xem "Quality" và "Sound" đúng như phần yêu cầu.
 
 Giờ trong ngày và thời tiết lúc đó đọc ở DevTools: `__ufjDebug.sky()`, các trường `period`, `dayFrac`, `serverWeather`. Bộ ghi lượt câu cũng ghi chúng.
@@ -125,7 +127,29 @@ Giờ trong ngày và thời tiết lúc đó đọc ở DevTools: `__ufjDebug.s
 - [ ] Dán giấy che dòng kết quả. Chụp màn hình để chắc giấy che đúng chỗ.
 - [ ] Với buổi cá lóc: dựng D, đi tới mép sậy tây nam, mở sổ cá (J). Phải có 4 ô: rô phi, chép, trắm, cá lóc.
 
-## 5. Bộ ghi lượt câu (`window.__ufjDebug`)
+## 5. Bộ ghi số liệu
+
+Hai bộ ghi chạy song song, cả hai đều cần:
+- **Bộ ghi của server** (`PLAYTEST_RECORD_DIR`, mục 3 bước 4) ghi mọi cột [server] của gói playtest mục 5: lượt ném, chỗ đứng, điểm phao rơi, cắn, loài (cả lượt mất mồi), cú giật so với cửa sổ, kết quả, cân, vị trí 5 s một lần, dấu hiệu gửi cho người chơi.
+- **Bộ ghi lượt câu trên DevTools** (mục 5.2) cho các cột [client]: inset, ngọn cần trong khung, keng → giật (`heavyToStrikeMs`), FPS, tắt tiếng, góc nhìn.
+
+### 5.1. Dấu của người điều phối (`ptmark`)
+
+Một terminal riêng, mở suốt buổi, trên máy của người điều phối, **không phải máy của người chơi** (dòng in lại có tên loài; ở 3S C, D, G và CL phần 1 người chơi không được thấy). Chạy qua SSH vào máy chạy server để dấu và sự kiện cùng một đồng hồ:
+
+```bash
+ssh -t <máy server> 'cd <repo>/services/server && go run ./cmd/ptmark -dir=<$PT của máy server>/record'   # đường tuyệt đối trên máy server
+```
+
+Không SSH được thì chạy `ptmark` trên máy thứ hai, ghi vào thư mục của trạm, sau khi kiểm `timedatectl` trên cả hai máy báo `System clock synchronized: yes` (NTP).
+
+- [ ] **`p N1 n1 B1-A K1`** trước khi người chơi đăng nhập, ở mỗi phần (tên phần ở gói playtest mục 5.0). Hết phần mà không sang phần khác: `e`.
+- [ ] **Đoán loài:** `g <loài>` ngay sau tín hiệu, `G <loài>` sau fight, `?` là không biết. Gõ được phần đầu tên (`g ti`). Gõ `G` trước khi người chơi ném lại. Báo cáo nói một dấu không gán được thì gõ lại `G <loài> <phần>#<số lượt>`, ví dụ `G gr B1-C#2` (cột # của bảng từng lượt); gõ lúc nào cũng được, kể cả cuối ngày sau `e`. `#2` không kèm phần là lượt 2 của phần đang chạy.
+- [ ] **Ghi chú:** `o <nguyên văn người chơi>`, `h <gợi ý đã nói>`, `n <ghi chú>`. B3 C: `f` mỗi lần người chơi nói "cá" (nguồn phụ; nguồn chính là phím Insert của bộ đánh dấu DN 4.5).
+- [ ] B4: `p` cho từng người, rồi `@N3 G tilapia` cho người không phải người hiện tại.
+- Mỗi dòng gõ xong được in lại kèm giờ; dòng bắt đầu bằng `!` là bị từ chối, gõ lại.
+
+### 5.2. Bộ ghi lượt câu (`window.__ufjDebug`)
 
 - File: `docs/playtests/2026-12-09-bite-logger.js`. Chỉ đọc `window.__ufjDebug`, không gửi gì lên server.
 - `__ufjDebug` chỉ có ở bản dev (Vite). Bản build production không có.
@@ -168,7 +192,7 @@ Kịch bản: `docs/playtests/2026-12-09-three-species-script.md`, phần I. Hai
 3. [ ] Lượt đầu, mở đúng URL (toàn màn hình bằng F11 của trình duyệt, không che dòng kết quả):
    - người lẻ (N1, N3, N5), mồi cám: `http://localhost:5215/`
    - người chẵn (N2, N4), ngô: `http://localhost:5215/?bait=corn`
-4. [ ] Dán bộ ghi lượt câu (mục 5). Ở Console, `__ptlog.bait` phải là `null` (cám) hoặc `"corn"`.
+4. [ ] Dán bộ ghi lượt câu (mục 5.2). Ở Console, `__ptlog.bait` phải là `null` (cám) hoặc `"corn"`.
 5. [ ] **Sau lượt ném đầu tiên của lượt**, kiểm server nhận đúng mồi:
 
    ```bash
@@ -204,6 +228,8 @@ Kịch bản: `docs/playtests/2026-12-09-three-species-script.md`, phần I. Hai
      | awk '{print $4, $2, $3}' | LC_ALL=C sort | uniq -c | tee "$PT/bait-bites-$(date +%F).txt"
    ```
 
+   Bảng "Theo mồi" của `ptreport` (mục 6) cho cùng số theo mã người, phần và mồi; lệnh dưới vẫn dùng được để đối chiếu.
+
    Mỗi dòng in ra có dạng `<số cú cắn> <tài khoản> <mồi> <loài>`. Ví dụ `7 n1 basic_bait tilapia` là bảy cú cắn rô phi ở lượt cám của tài khoản `n1`. Đây là số "rô phi, chép" của mỗi lượt trong bảng thăm dò mồi của kịch bản. Bỏ qua dòng của tài khoản thử của người điều phối.
    - Lệnh đếm mọi cú cắn trong mọi file log ở `$PT/logs/`. Một tài khoản chỉ câu K6 ở phần I, nên mồi tách được hai lượt. Nếu một người chơi phần I hai lần, tách theo file log hoặc theo `server_tick`.
 9. [ ] Xuất `catch_records` có cột `bait_id` (mục 6), đối chiếu: cá lên bờ ở lượt ngô phải có `bait_id = corn`.
@@ -228,6 +254,17 @@ docker compose exec -T db psql -U ufj -d ufj_fixture -c \
     WHERE c.caught_at > now() - interval '1 day' ORDER BY c.caught_at" > "$PT/catches-$(date +%F).txt"
 ```
 
+Cuối mỗi ngày (hoặc cuối buổi), dựng báo cáo từ bản ghi server, với database của trạm đó:
+
+```bash
+mkdir -p docs/playtests/2026-12-17-results/record/tram1
+cd services/server && go run ./cmd/ptreport -dir="$PT/record" -db="$PT_DB" -out=../../docs/playtests/2026-12-17-results/record/tram1/report.md
+```
+
+Chỉ `report.md` vào repo. **Không chép `server-*.jsonl` hay `marks.jsonl` vào repo**: chúng có id tài khoản, vị trí người chơi theo thời gian và nguyên văn lời người chơi. Bản ghi thô ở lại `$PT/record` trên máy của trạm, thư mục quyền 0700 (`chmod 700 "$PT/record"`), để dựng lại báo cáo khi cần. Xóa `$PT/record` khi các báo cáo `/playtest phân tích` của mọi phần dùng nó đã viết xong và người dùng đã chấp nhận.
+
+Đọc mục "Cảnh báo chất lượng dữ liệu" của báo cáo ngay: dấu `p` gõ trễ, dấu đoán không gán được, server khởi động lại giữa phần. Sửa dấu đoán còn kịp khi người chơi vẫn nhớ: gõ lại `G <loài> <phần>#<số lượt>` (mục 5.1), rồi chạy lại `ptreport`.
+
 ## 7. Nơi lưu kết quả
 
 Dùng mã người chơi (N1…), không tên thật.
@@ -243,6 +280,14 @@ docs/playtests/2026-12-09-results/
     bait-bites.txt            # cú cắn theo người, mồi, loài từ log server (mục 5b, bước 8)
   snakehead/
     …                         # cùng cấu trúc; nhóm P-L5/P-L6: group-N-<người>.json
+```
+
+Báo cáo `ptreport` của mọi buổi nằm chung một chỗ, mỗi trạm một thư mục (mục 6). Bản ghi thô (`server-*.jsonl`, `marks.jsonl`) không vào repo; nó ở `$PT/record` trên máy của trạm, quyền 0700, tới khi phân tích xong (mục 6):
+
+```
+docs/playtests/2026-12-17-results/record/
+  tram1/
+    report.md                 # ptreport, chỉ mã người chơi
 ```
 
 Sau đó chạy `/playtest phân tích docs/playtests/2026-12-09-results/three-species/`, và tương tự cho `snakehead/`.

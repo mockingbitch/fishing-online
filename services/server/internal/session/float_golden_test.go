@@ -79,6 +79,9 @@ type roomGoldenSeed struct {
 	Lines    int            `json:"lines"`
 	SHA256   string         `json:"sha256"`
 	Outcomes map[string]int `json:"outcomes"`
+	// rawSHA256 hashes every frame every peer received, in order, byte
+	// for byte (not in the file: playtest_test compares two runs with it).
+	rawSHA256 string
 }
 
 type roomGoldenFile struct {
@@ -502,6 +505,11 @@ type roomGoldenSpec struct {
 	haulKeep   int
 	comment    string
 	regenerate string
+	// onRoom, when set, runs once per seed after the players joined and
+	// before the first tick; afterSeed after the last tick
+	// (playtest_test.go turns the recorder on and checks its events).
+	onRoom    func(seed uint32, g *rig)
+	afterSeed func(seed uint32, g *rig)
 }
 
 // floatGoldenSpec is TestFloatGoldenRoom's: the game data of the tests
@@ -559,6 +567,9 @@ func runRoomGolden(t *testing.T, spec roomGoldenSpec) roomGoldenFile {
 		for i := range rec.seen {
 			rec.seen[i] = len(g.got[i])
 		}
+		if spec.onRoom != nil {
+			spec.onRoom(seed, g)
+		}
 		for n := 0; n < roomGoldenTicks; n++ {
 			for _, b := range bots {
 				rec.act(b)
@@ -567,9 +578,21 @@ func runRoomGolden(t *testing.T, spec roomGoldenSpec) roomGoldenFile {
 			g.collect()
 			rec.record()
 		}
+		if spec.afterSeed != nil {
+			spec.afterSeed(seed, g)
+		}
+		raw := sha256.New()
+		for i := range g.got {
+			fmt.Fprintf(raw, "peer %d\n", i)
+			for _, m := range g.got[i] {
+				fmt.Fprintf(raw, "%d %d\n", m.tick, len(m.raw))
+				raw.Write(m.raw)
+			}
+		}
 		sum := hex.EncodeToString(rec.h.Sum(nil))
 		total.Write([]byte(sum))
-		out.PerSeed = append(out.PerSeed, roomGoldenSeed{Seed: seed, Lines: rec.lines, SHA256: sum, Outcomes: rec.outcomes})
+		out.PerSeed = append(out.PerSeed, roomGoldenSeed{Seed: seed, Lines: rec.lines, SHA256: sum, Outcomes: rec.outcomes,
+			rawSHA256: hex.EncodeToString(raw.Sum(nil))})
 		if rec.keep {
 			out.Samples = rec.samples
 		}

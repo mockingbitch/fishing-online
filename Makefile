@@ -52,6 +52,11 @@ DEV_SERVER_ENV = SERVER_ADDR='$(SERVER_ADDR)' AUTH_TOKEN_KEY='$(AUTH_TOKEN_KEY)'
 VERSION ?= 0.0.0-dev
 COMMIT ?= $(shell git describe --always --dirty --abbrev=12 --exclude='*' 2>/dev/null || echo unknown)
 SERVER_LDFLAGS = -X main.version=$(VERSION) -X main.commit=$(COMMIT)
+# The dev targets (server, server-short-day, server-fixture) stamp the same
+# build info, and the VCS revision Go reads at run time (go run leaves it out
+# unless asked), so /api/v1/version and the playtest record
+# (PLAYTEST_RECORD_DIR) name the code that ran.
+SERVER_RUN_FLAGS = -buildvcs=true -ldflags '$(SERVER_LDFLAGS)'
 
 .PHONY: help install db-up db-down server server-short-day server-fixture web test lint build check smoke measure
 
@@ -80,7 +85,7 @@ db-down:
 	docker compose down
 
 server:
-	cd $(SERVER_DIR) && $(DEV_SERVER_ENV) go run ./cmd/server
+	cd $(SERVER_DIR) && $(DEV_SERVER_ENV) go run $(SERVER_RUN_FLAGS) ./cmd/server
 
 # Fixture data is written to a fixed directory under .cache/ (git-ignored),
 # so a client can be built with the very same bytes: the server refuses a
@@ -99,7 +104,7 @@ FIXTURE_DATA_ROOT := $(CURDIR)/.cache/game-data
 server-short-day:
 	@dir='$(FIXTURE_DATA_ROOT)/short-day' && node packages/game-data/make-fixture.mjs short-day "$$dir" \
 		&& echo "client for this server: UFJ_GAME_DATA_DIR=$$dir" \
-		&& cd $(SERVER_DIR) && $(DEV_SERVER_ENV) GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run ./cmd/server
+		&& cd $(SERVER_DIR) && $(DEV_SERVER_ENV) GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run $(SERVER_RUN_FLAGS) ./cmd/server
 
 # The server on any fixtures of packages/game-data/fixtures, applied in order:
 #   make server-fixture FIXTURE=snakehead-lake
@@ -118,7 +123,7 @@ server-fixture:
 		|| docker compose exec -T db createdb -U ufj $(FIXTURE_DB_NAME)
 	@dir='$(FIXTURE_DATA_ROOT)/$(FIXTURE)' && node packages/game-data/make-fixture.mjs '$(FIXTURE)' "$$dir" \
 		&& echo "client for this server: UFJ_GAME_DATA_DIR=$$dir" \
-		&& cd $(SERVER_DIR) && $(DEV_SERVER_ENV) DATABASE_URL='$(FIXTURE_DATABASE)' GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run ./cmd/server
+		&& cd $(SERVER_DIR) && $(DEV_SERVER_ENV) DATABASE_URL='$(FIXTURE_DATABASE)' GAME_DATA_ALLOW_FIXTURE=1 GAME_DATA_DIR="$$dir" go run $(SERVER_RUN_FLAGS) ./cmd/server
 
 web:
 	npm run dev:web

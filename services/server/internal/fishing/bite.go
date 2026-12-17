@@ -35,6 +35,20 @@ type BiteScript struct {
 	Duration    float64
 }
 
+// signalStart is the time of the last keyframe at rest before the first
+// one that moves: when the signal starts. A script that never moves (none
+// is built) gives its last keyframe's time.
+func (s BiteScript) signalStart() float64 {
+	start := 0.0
+	for _, k := range s.Keys {
+		if k.Dy != 0 || k.Dx != 0 || k.Tilt != 0 {
+			return start
+		}
+		start = k.T
+	}
+	return start
+}
+
 // FloatPose is the float's offset from rest at one moment.
 type FloatPose struct {
 	Dy, Dx, Tilt float64
