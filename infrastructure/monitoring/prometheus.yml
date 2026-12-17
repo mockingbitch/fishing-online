@@ -3,7 +3,7 @@
 # docs/deployment/README.md, "Monitoring".
 #
 # Retention is a command-line flag, not part of this file: docker-compose.yml
-# sets --storage.tsdb.retention.time (15 days, assumed).
+# sets --storage.tsdb.retention.time (15 days, PLAN.md 16 row "Monitoring").
 #
 # Check:
 #   docker run --rm --entrypoint promtool \

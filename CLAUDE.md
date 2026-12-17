@@ -8,7 +8,7 @@ Game mô phỏng câu cá 3D chạy trên trình duyệt. Client là React + Typ
 
 Phase hiện tại: **Phase 7 – Optimization & Release** (người dùng xác nhận qua cổng Phase 6 ngày 2026-12-15). Thứ tự: hạ tầng trước (FPS trên GPU thật, tương thích trình duyệt, security review, build Docker, monitoring, deploy, hash `game-data`); chống bot, load test và tối ưu mạng sau buổi playtest fight và buổi playtest ba loài (PLAN.md mục 15 Phase 7, mục 16 dòng "Thứ tự Phase 7").
 
-Nợ từ Phase 6: chưa có playtest nào (ngày/đêm, câu đáy P1–P6, góc nhìn thứ nhất, cá lóc, mồi theo loài P-B1), âm thanh chuông và mưa chưa ai nghe, chưa đo FPS trên GPU thật (mới chạy SwiftShader). Sông Bước 1 chưa làm, ra khỏi cổng, làm sau buổi playtest ba loài. Cá lóc và mồi ngô chỉ có qua fixture; T12d (84,9–89,2 %) và D5 của cá lóc còn KNOWN GAP (cổng 95 %). Cá vẽ ra đứng im ở bờ được tạm chấp nhận tới playtest ba loài (PLAN.md mục 16.1). C1/C1t/C1r của tranh cá đã đo lại sau bản sửa P4 (2026-12-16, đạt mục tiêu, cổng `-fish.crowd.gate`); đuôi chờ khi cả nhóm ném lại sau 45–60 s (13,7–34,1 % ở 12 m) chờ người dùng quyết. Danh sách nợ chuẩn bị phát hành ở `docs/content/backlog.md`, mục "Nợ đưa sang chuẩn bị phát hành".
+Nợ từ Phase 6: chưa có playtest nào (ngày/đêm, câu đáy P1–P6, góc nhìn thứ nhất, cá lóc, mồi theo loài P-B1), âm thanh chuông và mưa chưa ai nghe, chưa đo FPS trên GPU thật (mới chạy SwiftShader). Sông Bước 1 chưa làm, ra khỏi cổng, làm sau buổi playtest ba loài. Cá lóc và mồi ngô chỉ có qua fixture; T12d (84,9–89,2 %) và D5 của cá lóc còn KNOWN GAP (cổng 95 %). Cá vẽ ra đứng im ở bờ được tạm chấp nhận tới playtest ba loài (PLAN.md mục 16.1). C1/C1t/C1r của tranh cá đã đo lại sau bản sửa P4 (2026-12-16, đạt mục tiêu, cổng `-fish.crowd.gate`); đuôi chờ khi cả nhóm ném lại sau 45–60 s (13,7–34,1 % ở 12 m) người dùng chấp nhận tạm 2026-12-17, kiểm lại ở playtest đông người. Danh sách nợ chuẩn bị phát hành ở `docs/content/backlog.md`, mục "Nợ đưa sang chuẩn bị phát hành".
 
 Nợ từ Phase 5: sổ cá đã được thấy cập nhật trên trình duyệt với server thật ngày 2026-12-17 (`fishing-real.mjs --plan=journal,land×5,journal`: rô phi 0,51 kg lên bờ, sổ đổi 15 → 16 con, 14,3 → 14,8 kg, dòng mới đầu danh sách gần đây; chưa thấy ô loài mới hay dấu mới vì tài khoản đã có loài đó), âm thanh chưa ai nghe, chưa playtest. Tiến trình chỉ giữ chân khoảng 1–1,5 giờ (mô phỏng); economy, nâng cấp thiết bị, hộp lưỡi, bảng xếp hạng đã dời.
 
@@ -31,7 +31,7 @@ Vi phạm một trong các điều sau là lỗi chặn, không phải góp ý:
 5. Client không gửi trường kết quả như `fish_weight`, `catch_success`, loài cá, phần thưởng.
 6. Simulation dùng fixed timestep và tách khỏi rendering.
 7. Dữ liệu cá, thiết bị, môi trường nằm trong `packages/game-data`, không hardcode trong logic.
-8. Backend là một service Go duy nhất. Không thêm service, Redis, physics engine đa dụng hay WebGPU trước phase mà PLAN.md quy định.
+8. Backend là một service Go duy nhất. Không thêm service, Redis, physics engine đa dụng hay WebGPU trước phase mà PLAN.md quy định. Công cụ vận hành ngoài đường đi của request (Prometheus, Alertmanager trong profile compose `monitoring`) không tính là service của backend (PLAN.md mục 16, dòng "Monitoring").
 9. React không quản lý từng frame. HUD thay đổi mỗi frame cập nhật qua DOM ref hoặc Babylon GUI.
 
 Ngoại lệ duy nhất: Phase −1 là prototype bỏ đi, nằm trong `prototypes/feel/`, được phép chạy mô hình fight bằng TypeScript trên client và không có server.

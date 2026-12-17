@@ -99,11 +99,11 @@ Thiết kế: `docs/design/phase-7-monitoring.md`. Danh sách số đo, label v�
 - nginx không proxy cổng này. `/metrics` trên cổng game trả 404, và qua nginx cũng 404 (`location /` chỉ phục vụ file có thật).
 - Không có xác thực: nội dung chỉ là số đếm, hash `game-data` và commit, không có định danh người chơi hay IP.
 - nginx gửi `X-Request-ID` (`$request_id`) sang server ở `/api/` và `/ws`; server ghi `request_id` vào log của request đó. Để nối với access log của nginx, thêm `$request_id` vào `log_format` ở khối `http`.
-- Log có `user_id` và IP. Thời gian giữ log và giữ số đo: chưa chốt.
+- Log có `user_id` và IP. Giữ số đo 15 ngày (PLAN.md mục 16, dòng "Monitoring", chốt 2026-12-17); thời gian giữ log: chưa chốt, chốt lúc deploy.
 
 ### Prometheus và Alertmanager
 
-Cấu hình ở `infrastructure/monitoring/`: `prometheus.yml` (job `ufj`, scrape 15 s vào `server:9464`), `alerts.yml` (20 cảnh báo: 16 của thiết kế mục 2.7, thêm `DBQueryErrors`, `CatchWritesRetrying`, `AbuseCloses` và `Watchdog` sau review đối kháng; **mọi ngưỡng là giả định**, ghi `# assumed`), `alerts.test.yml` (test của từng cảnh báo), `alertmanager.yml.example`. Hai process này là công cụ vận hành, không nằm trên đường đi của request: server không gọi chúng, tắt chúng thì game vẫn chạy như cũ. Cách đọc bất biến 8 này chưa được người dùng chốt (PLAN.md mục 16.1, dòng "Monitoring: Prometheus, Alertmanager và bất biến 8").
+Cấu hình ở `infrastructure/monitoring/`: `prometheus.yml` (job `ufj`, scrape 15 s vào `server:9464`), `alerts.yml` (20 cảnh báo: 16 của thiết kế mục 2.7, thêm `DBQueryErrors`, `CatchWritesRetrying`, `AbuseCloses` và `Watchdog` sau review đối kháng; **mọi ngưỡng là giả định**, ghi `# assumed`), `alerts.test.yml` (test của từng cảnh báo), `alertmanager.yml.example`. Hai process này là công cụ vận hành, không nằm trên đường đi của request: server không gọi chúng, tắt chúng thì game vẫn chạy như cũ. Theo cách đọc bất biến 8 người dùng chốt 2026-12-17 (PLAN.md mục 16, dòng "Monitoring"), chúng không phải service của backend.
 
 Chạy cùng server trong compose (profile `full`, server đã đặt `METRICS_ADDR=:9464` và không publish cổng đó):
 
@@ -111,7 +111,7 @@ Chạy cùng server trong compose (profile `full`, server đã đặt `METRICS_A
 docker compose --profile full --profile monitoring up -d
 ```
 
-Image ghim theo digest trong `docker-compose.yml` (`prom/prometheus:v3.17.0`, `prom/alertmanager:v0.35.1`). Số đo giữ 15 ngày (giả định, đổi bằng `PROMETHEUS_RETENTION`).
+Image ghim theo digest trong `docker-compose.yml` (`prom/prometheus:v3.17.0`, `prom/alertmanager:v0.35.1`). Số đo giữ 15 ngày (chốt 2026-12-17, đổi bằng `PROMETHEUS_RETENTION`).
 
 **Monitoring dùng được với cách chạy nào, hôm nay:**
 
@@ -159,12 +159,14 @@ Prometheus chạy cùng máy nên không báo được khi chính máy đó ch�
 
 Các service `server`, `prometheus`, `alertmanager` trong `docker-compose.yml` dùng driver `json-file`, tối đa 5 file × 50 MB mỗi container (giả định). Service `db` để mặc định, vì đổi cấu hình log làm `make db-up` tạo lại container database trên máy dev; ở production nên đặt giới hạn log cho database theo cách nó được chạy. Server chạy ngoài Docker thì xoay vòng log theo cách chạy nó (journald, logrotate): chưa làm.
 
-### Còn chờ người dùng chốt
+### Còn chờ người dùng chốt (lúc deploy)
 
-1. Cách đọc bất biến 8 cho Prometheus và Alertmanager (PLAN.md mục 16.1, dòng "Monitoring").
-2. Kênh nhận cảnh báo.
-3. Có dùng dịch vụ uptime bên ngoài gọi `/healthz` không, dịch vụ nào; dead man's switch nào nhận `Watchdog`.
-4. Thời gian giữ số đo (đang để 15 ngày, giả định) và giữ log (log có `user_id` và IP).
+Đã chốt 2026-12-17 (PLAN.md mục 16, dòng "Monitoring"): Prometheus và Alertmanager chạy cạnh server trong profile `monitoring`, không tính là service của backend theo bất biến 8; giữ số đo 15 ngày. Còn lại, theo PLAN.md mục 16.1 dòng "Monitoring khi deploy":
+
+1. Kênh nhận cảnh báo.
+2. Có dùng dịch vụ uptime bên ngoài gọi `/healthz` không, dịch vụ nào; dead man's switch nào nhận `Watchdog`.
+3. Thời gian giữ log (log có `user_id` và IP).
+4. Server chạy bằng compose hay systemd ở production.
 
 ## Phát hành
 
@@ -216,6 +218,6 @@ Server có thể cần thêm biến tùy bản (khóa dev, cờ dev); nếu nó 
 ## Chưa làm
 
 - Dựng trên máy thật có TLS và tên miền; khối `ufj-tls.conf.example` chưa chạy.
-- Monitoring: kênh nhận cảnh báo, dịch vụ uptime bên ngoài và dead man's switch cho `Watchdog`, thời gian giữ số đo và log (chờ người dùng, mục "Monitoring"). Cấu hình Prometheus cho server chạy thẳng trên máy (không qua compose): chưa có. Đã kiểm trên máy dev ngày 2026-12-16: promtool/amtool, và `prometheus.yml`, `alerts.yml`, `alertmanager.yml.example` thật trong hai container mạng host (tên `server`, `alertmanager` trỏ về 127.0.0.1) với server chạy từ mã nguồn: scrape được, tắt server thì `ServerDown` tới Alertmanager, bật lại thì `ServerRestarted`; các cảnh báo khác chỉ qua series tổng hợp. Chưa chạy chính profile `monitoring` cùng server trong compose (đường mạng `server:9464`, quyền volume cho user `nobody`), chưa chạy trên máy thật, chưa ngưỡng cảnh báo nào được đo.
+- Monitoring: kênh nhận cảnh báo, dịch vụ uptime bên ngoài và dead man's switch cho `Watchdog`, thời gian giữ log và cách chạy server ở production (chốt lúc deploy, PLAN.md mục 16.1 dòng "Monitoring khi deploy"). Cấu hình Prometheus cho server chạy thẳng trên máy (không qua compose): chưa có. Đã kiểm trên máy dev ngày 2026-12-16: promtool/amtool, và `prometheus.yml`, `alerts.yml`, `alertmanager.yml.example` thật trong hai container mạng host (tên `server`, `alertmanager` trỏ về 127.0.0.1) với server chạy từ mã nguồn: scrape được, tắt server thì `ServerDown` tới Alertmanager, bật lại thì `ServerRestarted`; các cảnh báo khác chỉ qua series tổng hợp. Chưa chạy chính profile `monitoring` cùng server trong compose (đường mạng `server:9464`, quyền volume cho user `nobody`), chưa chạy trên máy thật, chưa ngưỡng cảnh báo nào được đo.
 - Sao lưu PostgreSQL, quyền tài khoản database.
 - CD, CDN.

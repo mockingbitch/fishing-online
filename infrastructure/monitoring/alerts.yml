@@ -294,7 +294,7 @@ groups:
       # Alertmanager. It must be routed to an external dead man's switch that
       # alerts when it STOPS arriving (Prometheus, Alertmanager or the
       # machine is dead). The service is not chosen yet (PLAN.md 16.1, row
-      # "Monitoring: Prometheus, Alertmanager và bất biến 8"); until then its
+      # "Monitoring khi deploy"); until then its
       # route in alertmanager.yml.example goes to an empty receiver.
       - alert: Watchdog
         expr: vector(1)

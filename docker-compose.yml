@@ -92,7 +92,7 @@ services:
 
   # Operations tools, outside the request path: the server does not call them
   # and plays the same without them (docs/design/phase-7-monitoring.md 2.7;
-  # PLAN.md 16.1, row "Monitoring: Prometheus, Alertmanager và bất biến 8").
+  # PLAN.md 16, row "Monitoring", decided 2026-12-17).
   # Scrapes the "server" service of the profile "full". UIs on loopback only:
   # reach them over an SSH tunnel.
   prometheus:
@@ -103,9 +103,8 @@ services:
     command:
       - --config.file=/etc/ufj-monitoring/prometheus.yml
       - --storage.tsdb.path=/prometheus
-      # Keep metrics 15 days. Assumed: the user has not chosen the retention
-      # (PLAN.md 16.1, row "Monitoring").
-      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d} # assumed
+      # Keep metrics 15 days (PLAN.md 16, row "Monitoring", decided 2026-12-17).
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-15d}
       # Links in alerts point here; through the SSH tunnel of the deployment
       # doc this is the local end.
       - --web.external-url=http://127.0.0.1:${PROMETHEUS_PORT:-9090}/

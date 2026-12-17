@@ -1,7 +1,7 @@
 # Alertmanager for the game server (docs/design/phase-7-monitoring.md 2.7).
 #
 # The channel that receives alerts has NOT been chosen yet (PLAN.md 16.1, row
-# "Monitoring: Prometheus, Alertmanager và bất biến 8"). As shipped, the
+# "Monitoring khi deploy"; chosen at deploy time). As shipped, the
 # receiver "default" is empty: Alertmanager runs, groups and shows alerts in
 # its UI, and sends them nowhere.
 #
@@ -31,8 +31,8 @@ route:
     # Watchdog (alerts.yml) always fires. It belongs to an external dead
     # man's switch that alerts when the heartbeat STOPS (Prometheus,
     # Alertmanager or the machine died), never to people. The service is
-    # not chosen yet (PLAN.md 16.1, row "Monitoring: Prometheus,
-    # Alertmanager và bất biến 8"): until then "deadman" is empty and the
+    # not chosen yet (PLAN.md 16.1, row "Monitoring khi deploy"): until
+    # then "deadman" is empty and the
     # heartbeat goes nowhere, so a dead monitoring stack is NOT detected.
     - matchers: [alertname="Watchdog"]
       receiver: deadman
