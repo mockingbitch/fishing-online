@@ -18,6 +18,8 @@ Kết quả buổi này cũng là điều kiện để cá lóc vào hồ thật
 
 ## 0. Việc phải chốt trước buổi thử
 
+**Đã chốt 2026-12-17** (người dùng: "làm theo đề xuất, dùng phương án 5 người"): các điểm của mục này được chốt trong `docs/playtests/2026-12-17-release-playtest-pack.md`, mục 0.
+
 Các điểm dưới đây là đề xuất của người soạn. Người dùng chốt trước buổi, để không chỉnh theo kết quả.
 
 1. Ngưỡng ở mục 8.

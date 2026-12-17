@@ -15,6 +15,8 @@ Nguồn: `docs/content/species/snakehead.md` v2, mục 8 (P-L1…P-L6) và mục
 
 ## 0. Việc phải chốt trước buổi thử
 
+**Đã chốt 2026-12-17** (người dùng: "làm theo đề xuất, dùng phương án 5 người"): thứ tự bỏ phần và cách chạy buổi này trong gói gộp được chốt ở `docs/playtests/2026-12-17-release-playtest-pack.md`, mục 0.
+
 **Đã chốt 2026-12-11 (điều phối).** Các điểm dưới đây chỉ đổi cách chạy buổi thử, không đổi mục tiêu nào trong `snakehead.md`:
 
 - **P-L2:** theo phương án (a), kéo dài tới khi đủ 10 cú cá lóc, trần 30 phút. Ghi thời gian thật.

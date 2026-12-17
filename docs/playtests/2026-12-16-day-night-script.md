@@ -2,6 +2,8 @@
 
 Trạng thái: **đã soạn, chưa chạy.** File này không chứa kết quả. Kết quả ghi vào `docs/playtests/2026-12-16-day-night-results/` và báo cáo `2026-12-16-day-night-report.md`, chỉ sau khi có người chơi thật.
 
+**Đã chốt 2026-12-17** (người dùng: "làm theo đề xuất, dùng phương án 5 người"): người chơi, cách đọc Q5 và Q4 còn nợ được chốt ở `docs/playtests/2026-12-17-release-playtest-pack.md`, mục 0. File này không có mục 0, nên dòng này đặt ở đầu.
+
 Vì sao cần buổi riêng:
 - Kịch bản ba loài (`2026-12-09-three-species-script.md`) ghim giờ bằng fixture `long-day-clear`, nên không kiểm tiêu chí ngày/đêm.
 - `docs/content/world/day-night-weather.md` mục 11 có năm tiêu chí chưa ai kiểm.
