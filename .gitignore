@@ -15,6 +15,11 @@ assets/_review/
 
 # Go binary built in place by `go build` in services/server
 services/server/server
+# ...and by `go build` inside a command's own directory
+services/server/cmd/server/server
+services/server/cmd/ptmark/ptmark
+services/server/cmd/ptreport/ptreport
+services/server/cmd/wsprobe/wsprobe
 
 # Fixture game data written by make server-short-day / server-fixture
 .cache/
