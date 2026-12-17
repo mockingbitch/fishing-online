@@ -16,7 +16,7 @@ Nợ từ Phase 4: cổng chưa qua vì chưa có hai người thật chơi cùn
 
 Nợ từ Phase 2–3: cổng chưa qua vì chưa có playtest nội bộ cho cảm giác fight và sự khác biệt giữa ba loài (kịch bản: `docs/playtests/2026-12-03-fight-fish-ai-script.md`). Người dùng cho đi tiếp sang Phase 4 khi khoản này còn nợ.
 
-Nợ từ Phase −1: cổng Phase −1 chưa qua vì chưa có playtest với người thật. Ngày 2026-12-02 người dùng yêu cầu đi tiếp sang các phase sau trong khi playtest còn nợ. Kết quả playtest vẫn phải có trước khi cân bằng mô hình fight ở Phase 2.
+Nợ từ Phase −1: cổng Phase −1 chưa qua vì chưa có playtest với người thật. Ngày 2026-12-02 người dùng yêu cầu đi tiếp sang các phase sau trong khi playtest còn nợ. Kết quả playtest vẫn phải có trước khi cân bằng mô hình fight ở Phase 2. Bằng chứng sẽ lấy từ phần A, B, C của buổi ba loài trên game thật với người ngoài đội, không chạy prototype riêng (người dùng chốt 2026-12-17; các playtest còn nợ gộp vào `docs/playtests/2026-12-17-release-playtest-pack.md`, phương án 5 người, PLAN.md mục 16 dòng "Gói playtest trước phát hành").
 
 Chỉ skill `/phase-gate` được đổi dòng này, và chỉ sau khi người dùng xác nhận.
 
