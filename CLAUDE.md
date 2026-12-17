@@ -12,7 +12,7 @@ Nợ từ Phase 6: chưa có playtest nào (ngày/đêm, câu đáy P1–P6, gó
 
 Nợ từ Phase 5: sổ cá chưa được thấy cập nhật trên trình duyệt với server thật (máy quá tải, bot không giật kịp; mới kiểm qua wsprobe và server giả), âm thanh chưa ai nghe, chưa playtest. Tiến trình chỉ giữ chân khoảng 1–1,5 giờ (mô phỏng); economy, nâng cấp thiết bị, hộp lưỡi, bảng xếp hạng đã dời.
 
-Nợ từ Phase 4: cổng chưa qua vì chưa có hai người thật chơi cùng hồ đối chiếu PLAN.md mục 3.3, chưa đo FPS trên GPU thật, và script `two-players.mjs` còn nợ một lần chạy với bản sửa cuối cùng một lần `--one-browser` (máy quá tải). Người dùng cho đi tiếp sang Phase 5 khi các khoản này còn nợ.
+Nợ từ Phase 4: cổng chưa qua vì chưa có hai người thật chơi cùng hồ đối chiếu PLAN.md mục 3.3, chưa đo FPS trên GPU thật, (script `two-players.mjs` đã chạy lại 2026-12-17 trên bản hiện tại: `--one-browser` 20 ĐẠT / 0 KHÔNG ĐẠT, các mục mất mạng và ẩn tab chưa kiểm được vì FPS khoảng 1; hai Chrome riêng 34 ĐẠT / 0 KHÔNG ĐẠT, chỉ còn FPS của B, đo trên SwiftShader nên không tính). Người dùng cho đi tiếp sang Phase 5 khi các khoản này còn nợ.
 
 Nợ từ Phase 2–3: cổng chưa qua vì chưa có playtest nội bộ cho cảm giác fight và sự khác biệt giữa ba loài (kịch bản: `docs/playtests/2026-12-03-fight-fish-ai-script.md`). Người dùng cho đi tiếp sang Phase 4 khi khoản này còn nợ.
 
