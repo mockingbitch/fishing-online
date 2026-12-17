@@ -117,11 +117,16 @@ Image ghim theo digest trong `docker-compose.yml` (`prom/prometheus:v3.17.0`, `p
 
 | Cách chạy server | Prometheus của profile `monitoring` scrape được? | Ghi chú |
 |---|---|---|
-| Service `server` của compose (profile `full`) cùng profile `monitoring` | Theo cấu hình thì được: `server:9464` qua mạng bridge của compose | **Chưa từng chạy** trên máy nào: profile `full` publish cổng 8080, máy dev đang có container khác giữ cổng đó. Quyền ghi volume của Prometheus và Alertmanager với user `nobody` cũng chưa kiểm |
+| Service `server` của compose (profile `full`) cùng profile `monitoring` | **Được**, đã chạy 2026-12-17: target `http://server:9464/metrics` `up`, 20 luật `ok`, Alertmanager nhận cảnh báo | Chạy trên máy dev với tên project riêng và cổng riêng (`docker compose -p ufjmon --env-file <file> --profile full --profile monitoring up -d --build`, file env đặt `SERVER_PORT`, `POSTGRES_PORT`, `PROMETHEUS_PORT`, `ALERTMANAGER_PORT`, `AUTH_TOKEN_KEY`, `WS_ALLOWED_ORIGINS`). Prometheus ghi TSDB vào volume với user `nobody`, không có lỗi trong log |
 | Binary chạy thẳng trên máy (systemd, `make server`) | **Không.** `prometheus.yml` trỏ `server:9464`, và container không tới được `127.0.0.1` của máy | Chưa có cấu hình. Cần một trong hai: chạy Prometheus bằng `network_mode: host` và đổi target thành `127.0.0.1:9464`, hoặc cho server nghe ở địa chỉ gateway của mạng Docker và chặn cổng đó bằng firewall. Cả hai chưa viết, chưa kiểm |
 | Server ở máy khác với Prometheus | Không có cấu hình | Ngoài thiết kế: cổng metrics không có xác thực, không được đi qua mạng ngoài |
 
-Lần chạy thật duy nhất (bước 6, 2026-12-16): Prometheus và Alertmanager trong hai container mạng host, tên `server` và `alertmanager` trỏ về 127.0.0.1, server chạy từ mã nguồn; chỉ `ServerDown` và `ServerRestarted` đã tới Alertmanager. Các cảnh báo khác mới được kiểm bằng series tổng hợp (`alerts.test.yml`).
+Các lần chạy thật:
+
+- Bước 6 (2026-12-16): Prometheus và Alertmanager trong hai container mạng host, tên `server` và `alertmanager` trỏ về 127.0.0.1, server chạy từ mã nguồn; `ServerDown` và `ServerRestarted` tới Alertmanager.
+- Compose `full` + `monitoring` (2026-12-17, commit `f697c9c`, project `ufjmon` để không đụng database dev): `Watchdog` tới receiver `deadman`. Dừng container database của project đó: `ufj_db_up` về 0, `/readyz` trả 503, `DatabaseDown` tới Alertmanager sau 70 s (`for: 1m` cộng chu kỳ scrape và đánh giá), tự hết khi database chạy lại. Dừng container server: `ServerDown` sau 80 s; chạy lại: `ServerRestarted`. `/metrics` trên cổng game trả 404, cổng 9464 không mở ra máy. `rate(ufj_room_ticks_total[30s])` = 30. Không chạy được tải bằng wsprobe: đăng ký tài khoản thứ sáu bị 429 (giới hạn 5 lần mỗi giờ mỗi địa chỉ, compose không chuyển `AUTH_REGISTER_PER_HOUR`).
+
+Các cảnh báo còn lại (tick, cá, HTTP, lạm dụng, fd) mới được kiểm bằng series tổng hợp (`alerts.test.yml`).
 
 Hai giao diện chỉ nghe ở loopback của máy chủ: Prometheus `127.0.0.1:9090`, Alertmanager `127.0.0.1:9093` (đổi bằng `PROMETHEUS_PORT`, `ALERTMANAGER_PORT`). Không mở chúng qua nginx. Xem từ máy mình qua SSH tunnel:
 
