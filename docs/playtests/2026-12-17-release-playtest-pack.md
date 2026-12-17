@@ -34,7 +34,7 @@ Ghi vào PLAN.md, CLAUDE.md và backlog do phiên điều phối làm, không th
 | 1 | Phase −1 có chạy riêng trên prototype không | **Nhánh (a).** Phần A, B, C của B1, chơi bởi người ngoài đội, là bằng chứng cho ba tiêu chí của Phase −1. Không chạy FEEL trên `prototypes/feel/` | Không có dữ liệu trên prototype. Câu "còn giống cảm giác prototype không" của FIGHT bị bỏ (mục 1.3). Người chơi phải là người ngoài đội (mục 2.1) |
 | 2 | Số người | **Phương án 5 người.** N1–N5 chơi mọi buổi theo thứ tự B1 → B3 → B2 → B4. Không có nhóm ngày/đêm riêng | Xem bảng ngay dưới |
 | 3 | Giờ trong ngày của G1 | **Ban ngày, ghim bằng K1** | Đuôi chờ ban đêm khi đông người, nặng nhất trong bài đo, không được đo (mục 1.3) |
-| 4 | Ngưỡng và cách tính | Ngưỡng 3S mục 8 như đề xuất (`assumed`). Phần chạy trên fixture **không** tính cho ba tiêu chí của PLAN.md mục 3.3; chỉ tính A và B. Q5 của DN đọc theo đề xuất của DN: đa số lần người chơi nói "cá" rơi vào lúc có dấu hiệu thật trên nước. Không có ngưỡng số; vẫn là `assumed` | Xem điểm cần xác nhận ngay dưới |
+| 4 | Ngưỡng và cách tính | Ngưỡng 3S mục 8 như đề xuất (`assumed`). Tiêu chí "cá đầu tiên trong 3 phút" và "muốn câu tiếp" của PLAN.md mục 3.3 chỉ lấy từ A và B (dữ liệu thật); tiêu chí "phân biệt ba loài" lấy từ C (đoán mù trên fixture cân bằng loài ở bến), gắn nhãn "fixture" trong báo cáo. Các phần fixture khác không tính cho mục 3.3. Q5 của DN đọc theo đề xuất của DN: đa số lần người chơi nói "cá" rơi vào lúc có dấu hiệu thật trên nước. Không có ngưỡng số; vẫn là `assumed` | Cách đọc tiêu chí 1 người dùng xác nhận 2026-12-17 (đoạn ngay dưới) |
 | 5 | Thứ tự bỏ phần | Thứ tự giữa các kịch bản (mục 6.2) và thứ tự bỏ phần của CL (mục 3.3) chấp nhận như đề xuất | |
 | 6 | Câu "muốn câu tiếp" ở B3 | Ghi riêng, không gộp vào tiêu chí "đa số muốn câu tiếp" của PLAN.md mục 3.3 | Với phương án 5 người, người trả lời không còn là người mới (đã chơi B1 khoảng 100 phút), nên câu trả lời chỉ để tham khảo |
 
@@ -54,7 +54,7 @@ Ghi vào PLAN.md, CLAUDE.md và backlog do phiên điều phối làm, không th
 | P-L5 đo trên người đã bị hỏi về buổi trong ngày | DN S2 ở B3 hỏi thẳng "lúc trời tối và lúc chiều thì sao" | Ghi lại khi phân tích P-L5 |
 | Mỗi người chơi thêm 62–70 phút | Thời lượng của B3 (DN mục 4) | Mục 6.1 |
 
-**Điểm cần người dùng xác nhận (từ điểm 4).** 3S mục 1 ghi: ba tiêu chí "chỉ tính phần A, B", nhưng tiêu chí 1 (phân biệt ba loài) "đo ở phần C, cùng buổi, nhưng trên fixture cân bằng loài". Phần A và B không có đoán mù: người chơi đọc được tên loài ở dòng kết quả. Nếu đọc điểm 4 theo đúng chữ, tiêu chí 1 không có bằng chứng nào. Điểm 1 lại tính A, B, **C** cho Phase −1. Trong lúc chờ xác nhận, gói giữ cách đọc của chính 3S mục 1: tiêu chí 2 và 3 lấy từ A, B; tiêu chí 1 lấy từ C và **gắn nhãn "fixture"** trong báo cáo. Gói không tự chốt cách đọc nào.
+**Cách đọc tiêu chí 1 (người dùng xác nhận 2026-12-17, "làm theo đề xuất").** Phần A và B không có đoán mù (người chơi đọc được tên loài ở dòng kết quả), nên tiêu chí "phân biệt ba loài" lấy từ phần C, như 3S mục 1, và gắn nhãn "fixture" trong báo cáo. Hai tiêu chí còn lại lấy từ A và B. Cách đọc này cũng áp cho bằng chứng Phase −1 (điểm 1: A, B, C).
 
 ## 1. Nợ playtest và nơi trả
 
