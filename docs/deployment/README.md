@@ -126,7 +126,9 @@ Các lần chạy thật:
 - Bước 6 (2026-12-16): Prometheus và Alertmanager trong hai container mạng host, tên `server` và `alertmanager` trỏ về 127.0.0.1, server chạy từ mã nguồn; `ServerDown` và `ServerRestarted` tới Alertmanager.
 - Compose `full` + `monitoring` (2026-12-17, commit `f697c9c`, project `ufjmon` để không đụng database dev): `Watchdog` tới receiver `deadman`. Dừng container database của project đó: `ufj_db_up` về 0, `/readyz` trả 503, `DatabaseDown` tới Alertmanager sau 70 s (`for: 1m` cộng chu kỳ scrape và đánh giá), tự hết khi database chạy lại. Dừng container server: `ServerDown` sau 80 s; chạy lại: `ServerRestarted`. `/metrics` trên cổng game trả 404, cổng 9464 không mở ra máy. `rate(ufj_room_ticks_total[30s])` = 30. Không chạy được tải bằng wsprobe: đăng ký tài khoản thứ sáu bị 429 (giới hạn 5 lần mỗi giờ mỗi địa chỉ, compose không chuyển `AUTH_REGISTER_PER_HOUR`).
 
-Các cảnh báo còn lại (tick, cá, HTTP, lạm dụng, fd) mới được kiểm bằng series tổng hợp (`alerts.test.yml`).
+- Database chỉ đọc khi có cá lên bờ (2026-12-17): `CatchWritesRetrying` và `DBQueryErrors` tới Alertmanager sau khoảng 5 phút trong khi `DatabaseDown` im lặng; trả quyền ghi thì cá đang chờ được ghi hết và cảnh báo tự hết (`docs/design/phase-7-monitoring.md` mục 6.1).
+
+Các cảnh báo còn lại (tick, HTTP, lạm dụng, fd, `CatchLost`) mới được kiểm bằng series tổng hợp (`alerts.test.yml`).
 
 Hai giao diện chỉ nghe ở loopback của máy chủ: Prometheus `127.0.0.1:9090`, Alertmanager `127.0.0.1:9093` (đổi bằng `PROMETHEUS_PORT`, `ALERTMANAGER_PORT`). Không mở chúng qua nginx. Xem từ máy mình qua SSH tunnel:
 
