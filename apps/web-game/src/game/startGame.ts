@@ -212,9 +212,10 @@ export interface GameDebug {
   /**
    * For pictures (scripts/contrast-shots.mjs): draws this time of day and weather instead of the
    * server's (null gives it back), and with `paused` stops the water's own clocks (ripple drift,
-   * rain rings). Diagnostics only; nothing is sent to the server.
+   * rain rings). `share` (0..1, default 1) draws that weather blended from a clear sky, as halfway through
+   * a weather change (light cloud: overcast at 0.5). Diagnostics only; nothing is sent to the server.
    */
-  skyClock(options: { paused?: boolean; dayFrac?: number | null; weather?: WeatherId | null; rain?: number; holdProbes?: boolean }): void;
+  skyClock(options: { paused?: boolean; dayFrac?: number | null; weather?: WeatherId | null; rain?: number; share?: number; holdProbes?: boolean }): void;
   /** True while no sky probe is being made (with skyClock holdProbes, none will start): the environment stays as it is. */
   skyIdle(): boolean;
   /** Switches the sun's shadows or the post-processing pipeline off and on, to find what differs between two renders of one moment. */
@@ -780,7 +781,8 @@ export function startGame(host: HTMLElement, options: GameOptions = {}): GameHan
             if (settings.weather === null) skyOverride.weather = null;
             else {
               const rain = settings.weather === 'rain' ? Math.min(1, Math.max(0, settings.rain ?? 0.7)) : 0;
-              skyOverride.weather = weatherMix({ kind: settings.weather, intensity: rain, sinceTick: 0, blendTicks: 0, fromKind: settings.weather, fromIntensity: rain }, 0);
+              const share = Number.isFinite(settings.share) ? Math.min(1, Math.max(0, settings.share as number)) : 1;
+              skyOverride.weather = weatherMix({ kind: settings.weather, intensity: rain, sinceTick: 0, blendTicks: 1000, fromKind: share < 1 ? 'clear' : settings.weather, fromIntensity: 0 }, share * 1000);
             }
           }
         },

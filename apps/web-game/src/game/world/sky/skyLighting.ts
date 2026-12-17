@@ -16,7 +16,7 @@ import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { adaptationTarget, adaptStep, environmentIntensityBetweenProbes, horizontalIlluminance, luminance, meanIrradiance, type SceneLights } from './adaptation';
 import { ProbeSchedule } from './probeSchedule';
 import { createSkyState, DECK_ALPHA, DECK_DIMS_LIGHT, PROBE_LAYER, type SkyDome, type SkyState } from './skyDome';
-import { nightWeight, periodWeights, sampleColor, sampleNumber, skyConfig, type PeriodLook, type WeatherLook } from './skyConfig';
+import { cloudNightWeight, nightWeight, periodWeights, sampleColor, sampleNumber, skyConfig, type PeriodLook, type WeatherLook } from './skyConfig';
 import { createWeatherMix, moonDir, noonFrac, sunDir, WEATHER_IDS, type SkyDirection, type WeatherMix } from './worldTime';
 
 /** Periods of the day as game-data defines them; when each starts is the server's data, not the client's. */
@@ -350,6 +350,19 @@ export class SkyLighting {
       cloudRadiance += cover > 0 ? missing : 0;
       fillPart += missing * (1 - cover);
       this.fill.intensity = fillPart / Math.max(fillSkyLum, 1e-6);
+    }
+    // Under cloud the night fill hands its light to the deck from skyConfig.cloudTakeoverFromDeg on, not only
+    // from nightFullDeg (the night weight): the same light (the model's illuminance does not change, so
+    // neither does the adaptation), but it now comes from the deck, which the water mirrors, as an overcast
+    // sky brightens in nautical twilight. Without it the deck stayed black until the sun was 8° down while
+    // the exposure already fell towards the day's, and the lake under cloud at −8° to −10° was darker than
+    // the night next to it (backlog row "Ánh sáng nhảy bậc ...", item b). Nothing moves by day (both weights
+    // 0 from nightFromDeg up) or at night (both 1 below cloudTakeoverFromDeg), nor under a clear sky.
+    const handed = cover > 0 ? fillClear * cover * Math.max(0, night - cloudNightWeight(elevation)) : 0;
+    if (handed > 0) {
+      this.fill.intensity -= handed;
+      fillPart -= handed * fillSkyLum;
+      cloudRadiance += (handed * fillSkyLum) / cover;
     }
     look.cloudRadiance = cloudRadiance;
     // The clear-sky reference of the adaptation has the same floor, so a twilight is not read as bad weather.

@@ -106,8 +106,16 @@ export const skyConfig = {
      * how much of the probe's light the deck brings, so the deck can be kept at its radiance now between
      * two probes (adaptation.ts environmentIntensityBetweenProbes). Measured on SwiftShader 2026-12-16 as
      * the probe's up irradiance over the deck radiance with a fresh probe under full cover at sunrise and
-     * sunset (0.50–0.56, the sky's share included); `assumed` on other GPUs. Below the theoretical 0.83
-     * of a uniform upper hemisphere in Babylon's order-2 harmonics; not yet explained.
+     * sunset (0.50–0.56, the sky's share included; the deck alone 0.505 at −5.2°, so the sky is not counted
+     * twice); `assumed` on other GPUs. Why not ~0.85 (a uniform upper hemisphere in order-2 harmonics, with the
+     * deck's own shading): Babylon's CubeMapToSphericalPolynomialTools swaps +Y and −Y for a render target but
+     * reads the four side faces of this probe upside down, so the harmonics keep only ~11 % of the sky's
+     * up-down gradient (the up face holds 0.554π of the cosine-weighted upper hemisphere, the side faces'
+     * upper halves 0.446π) and the up irradiance is close to the mean over the whole sphere (measured
+     * 2026-12-17: SH y term 0.027 at an overcast noon where the side faces are bright on the rows the tool takes
+     * for the bottom). Recomputing the harmonics with the side faces the right way up gives 0.85 here, but
+     * brightens the lake under cloud by day ×1.13–1.15 (clear ×1.02, night ×1.02–1.04): left for a decision of
+     * its own (docs/content/backlog.md, row "Ánh sáng nhảy bậc ...", item b).
      */
     deckUpShare: 0.5,
     /** Below this cover the deck in the probe fades with the cover (its gain is divided by at least this). */
@@ -304,6 +312,18 @@ export const skyConfig = {
   /** 0 by day, 1 at night: when the glow stick is on and the fish shows as a moonlit streak. */
   nightFromDeg: -1,
   nightFullDeg: -8,
+  /**
+   * Under cloud the night fill hands its light over to the cloud deck between this sun height and
+   * nightFromDeg (SkyLighting; the light adds up to the same, only where it comes from changes). −14° is
+   * where the dawn period starts (day share 0) and the end of nautical twilight, when a real overcast sky
+   * starts to brighten above the moonlit night. `assumed`. Before (handover from nightFullDeg, −8°) the
+   * lake under overcast and rain was darker at −8° to −10° than the night next to it: view Y 0.0134 /
+   * 0.0131 at −9° at dawn against 0.0171 / 0.0168 at −14° (?fake, Low, SwiftShader, fresh probes,
+   * 2026-12-17); the floor of the night (0.016) was crossed. Measured after, same page: overcast 0.0170 at
+   * −12°, 0.0189 at −9°, rising to 0.0308 at −4° at dawn (rain 0.0166 / 0.0184 / 0.0283); clear sky, noon
+   * and night unchanged (docs/content/backlog.md, row "Ánh sáng nhảy bậc ...", item b).
+   */
+  cloudTakeoverFromDeg: -14,
 
   periods: {
     dawn: { visibilityM: 1000, ambience: { birds: 1, cicadas: 0, frogs: 0.25, crickets: 0.2 } },
@@ -392,4 +412,9 @@ export function periodWeights(dayFrac: number, periods: readonly { id: string; s
 /** 0 by day, 1 at night, from the sun's elevation. */
 export function nightWeight(elevationDeg: number): number {
   return smooth((skyConfig.nightFromDeg - elevationDeg) / (skyConfig.nightFromDeg - skyConfig.nightFullDeg));
+}
+
+/** As nightWeight, but full from cloudTakeoverFromDeg: how much of the night fill is left under cloud (never above nightWeight). */
+export function cloudNightWeight(elevationDeg: number): number {
+  return smooth((skyConfig.nightFromDeg - elevationDeg) / (skyConfig.nightFromDeg - skyConfig.cloudTakeoverFromDeg));
 }
