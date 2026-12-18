@@ -14,6 +14,7 @@ import type { HdrFilterHold } from './hdrFilterHold';
 import fishingFile from '@ufj/game-data/fishing';
 import { Color3 } from '@babylonjs/core/Maths/math.color';
 import { adaptationTarget, adaptStep, environmentIntensityBetweenProbes, horizontalIlluminance, luminance, meanIrradiance, type SceneLights } from './adaptation';
+import { environmentLight, readProbeSphericalPolynomial } from './probeHarmonics';
 import { ProbeSchedule } from './probeSchedule';
 import { createSkyState, DECK_ALPHA, DECK_DIMS_LIGHT, PROBE_LAYER, type SkyDome, type SkyState } from './skyDome';
 import { cloudNightWeight, nightWeight, periodWeights, sampleColor, sampleNumber, skyConfig, type PeriodLook, type WeatherLook } from './skyConfig';
@@ -29,7 +30,8 @@ const KOSCHMIEDER = 3.912;
 const PART_DECK = 0;
 const PART_GLOW = 1;
 const PART_NIGHT = 2;
-const PART_UP_SHARES: readonly number[] = [skyConfig.probe.deckUpShare, skyConfig.probe.glowUpShare, skyConfig.probe.nightUpShare];
+/** Mean irradiance of the probe per unit of each part's radiance (skyConfig.probe: why the mean). */
+const PART_SHARES: readonly number[] = [skyConfig.probe.deckMeanShare, skyConfig.probe.glowMeanShare, skyConfig.probe.nightMeanShare];
 /** Radiance as lit (after the overlay's gain and environmentIntensity) per unit of the overlay's colour. */
 const OVERLAY_LIT = skyConfig.probeOverlayScale * skyConfig.environmentIntensity;
 const GLOW_LUMINANCE = luminance(...skyConfig.twilightGlow);
@@ -155,10 +157,10 @@ export class SkyLighting {
    * sky that follow their own curves (PART_*): what a probe rendered now holds.
    */
   private frameRadiance = Number.NaN;
-  private readonly frameParts = new Float64Array(PART_UP_SHARES.length).fill(Number.NaN);
+  private readonly frameParts = new Float64Array(PART_SHARES.length).fill(Number.NaN);
   /** The same for the probe that is the environment (NaN for none or the flat fallback). */
   private envRadiance = Number.NaN;
-  private readonly envParts = new Float64Array(PART_UP_SHARES.length).fill(Number.NaN);
+  private readonly envParts = new Float64Array(PART_SHARES.length).fill(Number.NaN);
   /** environmentIntensity over what the sky's curve alone gives this frame (1: no correction). */
   private correction = 1;
 
@@ -386,7 +388,7 @@ export class SkyLighting {
     const base = skyConfig.environmentIntensity * radiance * (this.usingFallback ? sampleNumber(skyConfig.fallbackLevel, elevation) : 1);
     this.scene.environmentIntensity = this.usingFallback
       ? base
-      : environmentIntensityBetweenProbes(base, radiance, this.envRadiance, this.envParts, this.frameParts, luminance(lights.envUp[0], lights.envUp[1], lights.envUp[2]), PART_UP_SHARES);
+      : environmentIntensityBetweenProbes(base, radiance, this.envRadiance, this.envParts, this.frameParts, luminance(lights.envMean[0], lights.envMean[1], lights.envMean[2]), PART_SHARES);
     // How far the probe in use is from the sky now: far enough, and the next probe comes early (ProbeSchedule).
     this.correction = base > 0 ? this.scene.environmentIntensity / base : 1;
 
@@ -465,8 +467,11 @@ export class SkyLighting {
       probeIdle: !this.refreshing,
       probesPaused: this.probesPaused,
       sunElevationDeg: this.sun.elevationDeg,
-      /** Diffuse light of the environment (spherical harmonics, linear RGB): constant term and the up-down term. */
+      /** The environment's spherical polynomial (linear RGB): its yy and y fields, as Babylon stores them. */
       sh: sh ? { yy: [sh.yy.x, sh.yy.y, sh.yy.z], y: [sh.y.x, sh.y.y, sh.y.z] } : null,
+      /** Diffuse light of the environment as PBR draws it (harmonics, before environmentIntensity, linear RGB): facing up, and the mean over all directions. */
+      envUp: [...this.lights.envUp],
+      envMean: [...this.lights.envMean],
       textures: this.scene.getEngine().getLoadedTexturesCache().length,
       /** Constants.TEXTURETYPE_*: 0 byte (LDR, sky clamped to 1), 1 float, 2 half float. */
       environmentType: env?.textureType ?? null,
@@ -510,8 +515,8 @@ export class SkyLighting {
   }
 
   /**
-   * The environment's diffuse light (its spherical polynomial) on a surface facing up and averaged
-   * over all directions, read once per environment texture. The polynomial of a new probe is read
+   * The environment's diffuse light (its spherical harmonics, as PBR draws them: probeHarmonics.ts
+   * environmentLight) on a surface facing up and averaged over all directions, read once per environment texture. The polynomial of a new probe is read
    * back before it becomes the environment (makeProbe); the fallback's arrives a few frames later.
    */
   private readEnvironmentLight(): void {
@@ -527,8 +532,7 @@ export class SkyLighting {
     const sh = env.sphericalPolynomial;
     if (!sh) return;
     this.envReadFrom = env.uniqueId;
-    lights.envUp = [sh.y.x + sh.yy.x, sh.y.y + sh.yy.y, sh.y.z + sh.yy.z];
-    lights.envMean = [(sh.xx.x + sh.yy.x + sh.zz.x) / 3, (sh.xx.y + sh.yy.y + sh.zz.y) / 3, (sh.xx.z + sh.yy.z + sh.zz.z) / 3];
+    environmentLight(sh, lights.envUp, lights.envMean);
   }
 
 
@@ -587,9 +591,11 @@ export class SkyLighting {
       // Diffuse light (spherical harmonics) is read back from the texture asynchronously. Assigning the
       // environment before it is there lights the scene without it for a few frames and then with it:
       // two renders of the same state differ (seen as noise by scripts/contrast-shots.mjs on High).
-      void texture.sphericalPolynomial;
-      const harmonics = (texture.getInternalTexture() as unknown as { _sphericalPolynomialPromise?: Promise<unknown> } | null)?._sphericalPolynomialPromise;
-      if (harmonics) await harmonics;
+      // Computed here from the faces the right way up, not by Babylon (probeHarmonics.ts: its own reads the
+      // probe's side faces upside down), and set before anything asks the texture for it, so Babylon's own
+      // computation never starts.
+      const harmonics = await readProbeSphericalPolynomial(texture);
+      texture.sphericalPolynomial = harmonics;
       if (this.disposed) {
         probe.dispose();
         return;

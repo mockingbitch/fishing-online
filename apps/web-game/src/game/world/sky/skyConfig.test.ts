@@ -124,17 +124,18 @@ describe('ambience', () => {
 });
 
 describe('fallback light', () => {
-  it('is matched to the probe at noon and at night, not one grey for every hour (measured SH ratios)', () => {
-    // Fallback SH yy (green) 0.1975; probe SH yy measured at the same heights.
-    const fallbackYY = 0.1975;
-    for (const [elevation, probeYY] of [
-      [62, 0.0749],
-      [12.1, 0.0501],
-      [-1.2, 0.1356],
-      [-14.1, 0.3923],
-      [-33.9, 0.4698],
+  it('is matched to the probe at noon and at night, not one grey for every hour (measured up irradiance)', () => {
+    // The fallback's up irradiance (green) 0.1975, the same in every direction; the probe's (harmonics as PBR
+    // draws them, green) measured at the same heights (?fake, Low, clear, fresh probes, 2026-12-17).
+    const fallbackUp = 0.1975;
+    for (const [elevation, probeUp] of [
+      [62, 0.0994],
+      [12.1, 0.0463],
+      [-1.2, 0.0845],
+      [-14.1, 0.6377],
+      [-33.9, 0.7918],
     ] as const) {
-      const ratio = (sampleNumber(skyConfig.fallbackLevel, elevation) * fallbackYY) / probeYY;
+      const ratio = (sampleNumber(skyConfig.fallbackLevel, elevation) * fallbackUp) / probeUp;
       expect(ratio, `${elevation}°`).toBeGreaterThan(0.9);
       expect(ratio, `${elevation}°`).toBeLessThan(1.1);
     }

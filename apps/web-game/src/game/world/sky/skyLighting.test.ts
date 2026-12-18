@@ -109,15 +109,18 @@ describe('SkyLighting light under cloud (design phase-6-readability 2.3, review)
 });
 
 describe('SkyLighting twilight under cloud as seen (backlog row "Ánh sáng nhảy bậc ...", item b, 2026-12-17)', () => {
-  // View brightness of the ?fake page's lake view, linear Y over exposure, fitted on fresh probes before the fix
-  // (Low, SwiftShader, dawn, overcast, rain and half cover, sun −14° to +10°): A per unit of the diffuse light
-  // the scene actually gets (the deck brings only skyConfig.probe.deckUpShare of its radiance to it), B per unit
-  // of the deck's radiance, which the water mirrors. Rough (±40 % over the whole range, under 20 % from −14° to
-  // 0°) but right in the trend from −14° to −7°, where the deck was black and the lake fell from 0.0171 to
-  // 0.0134 (overcast). Checked from the night's end to sunrise; above it the measured lake is far above the
-  // night (overcast 0.025–0.038 at dawn) and the proxy is not good enough to say more.
-  const A = 0.0234;
-  const B = 0.0595;
+  // View brightness of the ?fake page's lake view, linear Y over exposure, fitted on fresh probes (Low, SwiftShader,
+  // dawn, overcast, rain and half cover, sun −14° to +10°; refitted 2026-12-17 after the probe's harmonics were
+  // computed the right way up, before: A 0.0234, B 0.0595 with the deck bringing 0.5): A per unit of the diffuse
+  // light the scene actually gets (the deck brings DECK_UP of its radiance to a surface facing up, measured
+  // 0.89–0.92 from −12° to +10°), B per unit of the deck's radiance, which the water mirrors. Rough (±38 % over
+  // the whole range) but right in the trend from −14° to −7°, where before the cloudTakeoverFromDeg fix the deck
+  // was black and the lake fell from 0.0171 to 0.0134 (overcast). Checked from the night's end to sunrise; above
+  // it the measured lake is far above the night (overcast 0.030–0.037 at dawn) and the proxy is not good enough
+  // to say more.
+  const A = 0.0254;
+  const B = 0.0591;
+  const DECK_UP = 0.9;
 
   it('never lets the lake under cloud get darker in twilight than at the end of the night (−14°), dawn and dusk', () => {
     const readyEngine = new NullEngine();
@@ -139,7 +142,7 @@ describe('SkyLighting twilight under cloud as seen (backlog row "Ánh sáng nh�
       // The settled exposure: the sun-height curve times the adaptation's target.
       const exposure = sampleNumber(skyConfig.exposure, l.sunElevationDeg) * Math.max(1, adaptationTarget(l.illuminanceWeather, l.illuminanceClear, skyConfig.adaptation.share));
       const deck = l.cloudRadiance * Math.min(1, cover / skyConfig.probe.deckMinCover);
-      const diffuse = l.illuminanceWeather - l.cloudRadiance * cover + skyConfig.probe.deckUpShare * deck;
+      const diffuse = l.illuminanceWeather - l.cloudRadiance * cover + DECK_UP * deck;
       return { y: exposure * (A * diffuse + B * deck), elevation: l.sunElevationDeg, deck: l.cloudRadiance };
     };
     const elevationAt = (f: number) => sunDir(f, skyConfig.sun).elevationDeg;

@@ -102,41 +102,45 @@ export const skyConfig = {
     /** After a failed probe the flat fallback lights the lake; a new probe is tried after this many refreshes (2 min). */
     retryAfterRefreshes: 4,
     /**
-     * Up irradiance of the probe (luminance of its spherical polynomial) per unit of cloud-deck radiance:
-     * how much of the probe's light the deck brings, so the deck can be kept at its radiance now between
-     * two probes (adaptation.ts environmentIntensityBetweenProbes). Measured on SwiftShader 2026-12-16 as
-     * the probe's up irradiance over the deck radiance with a fresh probe under full cover at sunrise and
-     * sunset (0.50–0.56, the sky's share included; the deck alone 0.505 at −5.2°, so the sky is not counted
-     * twice); `assumed` on other GPUs. Why not ~0.85 (a uniform upper hemisphere in order-2 harmonics, with the
-     * deck's own shading): Babylon's CubeMapToSphericalPolynomialTools swaps +Y and −Y for a render target but
-     * reads the four side faces of this probe upside down, so the harmonics keep only ~11 % of the sky's
-     * up-down gradient (the up face holds 0.554π of the cosine-weighted upper hemisphere, the side faces'
-     * upper halves 0.446π) and the up irradiance is close to the mean over the whole sphere (measured
-     * 2026-12-17: SH y term 0.027 at an overcast noon where the side faces are bright on the rows the tool takes
-     * for the bottom). Recomputing the harmonics with the side faces the right way up gives 0.85 here, but
-     * brightens the lake under cloud by day ×1.13–1.15 (clear ×1.02, night ×1.02–1.04): left for a decision of
-     * its own (docs/content/backlog.md, row "Ánh sáng nhảy bậc ...", item b).
+     * Mean irradiance of the probe over all directions (luminance of its constant harmonic, probeHarmonics.ts
+     * environmentLight) per unit of cloud-deck radiance: how much of the probe's light the deck brings, so the deck
+     * can be kept at its radiance now between two probes (adaptation.ts environmentIntensityBetweenProbes).
+     * Measured on SwiftShader 2026-12-17 (?fake, Low and High alike, fresh probes under full cover, the deck's
+     * emission zeroed in the probe for the difference, so the sky is not counted twice): 0.451–0.463 from −12° to
+     * +10° (the twilight, where the correction matters), 0.470 at 25°, 0.485 at noon; `assumed` on other GPUs. A
+     * uniform sky above the horizon brings half its radiance to the mean over the sphere.
+     *
+     * Why the mean and not the up irradiance: one environmentIntensity cannot keep both right when one part of the
+     * probe's sky changes between two probes, and what the picture shows at sunrise and sunset is mostly the water,
+     * which mirrors the sky near the horizon. Keyed on the up irradiance (measured shares 0.9, 0.0225, 0.5, and a
+     * fourth part for the Preetham sky, which skyRadiance does not follow near the horizon) the lake jumped more
+     * when a probe landed under a clear sky than keyed on the mean (static landings on ?fake, Low, 2026-12-17; the
+     * numbers are in docs/content/backlog.md, row "Ánh sáng nhảy bậc ...", item b). Until 2026-12-17 the shares
+     * were 0.5 / 0.029 / 0.28 of an "up" irradiance that was close to the mean anyway, because Babylon's harmonics
+     * read the probe's side faces upside down. The scene's light model (SkyLook.illuminance, skyRadiance) still
+     * reads the up irradiance; only this correction uses the mean.
      */
-    deckUpShare: 0.5,
+    deckMeanShare: 0.455,
     /** Below this cover the deck in the probe fades with the cover (its gain is divided by at least this). */
     deckMinCover: 0.05,
     /**
      * The same for the twilight glow on the horizon (per unit of its peak radiance as lit: twilightGlow ×
      * twilight × probeOverlayScale × environmentIntensity) and for the night sky with the moon (per unit of
-     * nightHorizon × night, as lit). Measured on SwiftShader 2026-12-16 as the difference in the probe's up
-     * irradiance with and without that part (clear sky, fresh probes from −13° to +19°): glow 0.0291 at every
-     * sun height, night 0.275–0.281 (the moon's share moves a little with it). They follow from the shapes the
-     * overlay shader draws, not from the GPU, but are `assumed` on other GPUs. The stars bring at most about 1 %
-     * of the probe's up irradiance (−8°) and are left to the sky's curve.
+     * nightHorizon × night, as lit). Measured on SwiftShader 2026-12-17 (?fake, clear sky, fresh probes, the part
+     * zeroed in the probe for the difference): glow 0.0390 (Low) and 0.0392 (High) at every sun height from −11°
+     * to +2°, night 0.301–0.308 (Low) and 0.302–0.304 (High) from −34° to −2° (the moon's share moves a little with it).
+     * They follow from the shapes the overlay shader draws, not from the GPU, but are `assumed` on other GPUs. The
+     * stars bring at most about 1 % of the probe's light (−8°) and are left to the sky's curve.
      */
-    glowUpShare: 0.029,
-    nightUpShare: 0.28,
+    glowMeanShare: 0.039,
+    nightMeanShare: 0.30,
     /**
      * A probe is made early, before the day has moved jumpDayFrac, once environmentIntensity has to be
      * corrected by more than this factor either way between probes (environmentIntensityBetweenProbes):
      * the light still adds up, but the sky the water mirrors is the old one (the twilight glow coming in at
-     * sunset is mirrored by the water and not by the up irradiance the correction keeps; at the start of
-     * sunrise under cloud the water mirrors a night sky ~30 % brighter and bluer than the grey deck). Never
+     * sunset is mirrored by the water far more than it adds to the mean irradiance the correction keeps; at
+     * the start of sunrise under cloud the water mirrors a night sky ~30 % brighter and bluer than the grey
+     * deck). Never
      * sooner than earlyMinS after the last probe started, so at worst one probe in that many seconds (a probe
      * blocks the main thread ~1–2 s on SwiftShader). Both `assumed`. Measured 2026-12-16 (?fake, SwiftShader,
      * clock at the real day's speed through 0.13 of the day around sunrise and around sunset, clear and
@@ -147,24 +151,27 @@ export const skyConfig = {
     earlyMinS: 6,
   },
   /**
-   * The flat fallback cube (probe failed) is one grey; its brightness is matched to what a
-   * real probe gives at each sun height, as environmentIntensity × diffuse SH (yy, green),
-   * measured in-game on SwiftShader 2026-12-03 (probe SH yy over the fallback's). `assumed`
-   * beyond those points; the probe stays the reference.
+   * The flat fallback cube (probe failed) is one grey; its brightness is matched to what a real probe
+   * gives at each sun height on a surface facing up, as environmentIntensity × up irradiance of the
+   * harmonics (green), so the scene's light model (SkyLook.illuminance, skyRadiance, the adaptation) does
+   * not jump when a probe fails. Measured on SwiftShader 2026-12-17 (?fake, clear sky, fresh probes, mean of
+   * Low and High, which differ by up to 4 % at night): probe's up irradiance (green) / the fallback's (0.1975).
+   * `assumed` beyond those points and on other GPUs; the probe stays the reference. Until 2026-12-17 the match
+   * was on the polynomial's yy (2.38 at night to 0.379 at noon); yy did not change with the harmonics fix (it is
+   * even in y), but a surface facing up now gets 1.6× that at night and 1.3× at noon.
    */
   fallbackColor: [0.42, 0.48, 0.55] as RGB,
   fallbackLevel: [
-    // Probe SH yy (green) at that sun height / fallback SH yy 0.1975, from scratchpad spike/fallback.mjs.
-    { elevationDeg: -33.9, value: 2.379 },
-    { elevationDeg: -22.3, value: 2.413 },
-    { elevationDeg: -14.1, value: 1.986 },
-    { elevationDeg: -9.6, value: 2.005 },
-    { elevationDeg: -4.8, value: 1.528 },
-    { elevationDeg: -1.2, value: 0.687 },
-    { elevationDeg: 3.5, value: 0.212 },
-    { elevationDeg: 12.1, value: 0.254 },
-    { elevationDeg: 23.7, value: 0.286 },
-    { elevationDeg: 62, value: 0.379 },
+    { elevationDeg: -33.9, value: 3.93 },
+    { elevationDeg: -22.3, value: 3.87 },
+    { elevationDeg: -14.1, value: 3.19 },
+    { elevationDeg: -9.6, value: 2.88 },
+    { elevationDeg: -4.8, value: 1.51 },
+    { elevationDeg: -1.2, value: 0.43 },
+    { elevationDeg: 3.5, value: 0.174 },
+    { elevationDeg: 12.1, value: 0.234 },
+    { elevationDeg: 23.7, value: 0.301 },
+    { elevationDeg: 62, value: 0.503 },
   ] as ElevationKey<number>[],
   dome: {
     /** Display sky; inside the far plane of both cameras (3000 m). */

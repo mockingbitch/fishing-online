@@ -110,7 +110,7 @@ describe('environmentIntensityBetweenProbes (cloud deck kept at its radiance bet
   });
 
   it('has its probe numbers in range', () => {
-    for (const share of [skyConfig.probe.deckUpShare, skyConfig.probe.glowUpShare, skyConfig.probe.nightUpShare]) {
+    for (const share of [skyConfig.probe.deckMeanShare, skyConfig.probe.glowMeanShare, skyConfig.probe.nightMeanShare]) {
       expect(share).toBeGreaterThan(0);
       expect(share).toBeLessThanOrEqual(1);
     }
@@ -123,14 +123,15 @@ describe('environmentIntensityBetweenProbes (cloud deck kept at its radiance bet
 
 describe('environmentIntensityBetweenProbes (clear sky at sunrise and sunset: twilight glow and night sky)', () => {
   const config = 0.85;
-  const shares = [skyConfig.probe.deckUpShare, skyConfig.probe.glowUpShare, skyConfig.probe.nightUpShare];
-  // Measured 2026-12-16 (?fake, SwiftShader, clear sky, fresh probes): lit up irradiance of the probe
-  // (environmentIntensity × its up luminance), skyConfig.skyRadiance, and the glow and night radiance (as lit).
+  const shares = [skyConfig.probe.deckMeanShare, skyConfig.probe.glowMeanShare, skyConfig.probe.nightMeanShare];
+  // Measured 2026-12-17 (?fake, SwiftShader, Low, clear sky, fresh probes at dawn, harmonics computed the right
+  // way up): lit mean irradiance of the probe (environmentIntensity × the luminance of its constant harmonic, what
+  // SkyLighting keeps between probes), skyConfig.skyRadiance, and the glow and night radiance (as lit).
   const at = {
-    minus6: { up: 0.02033, radiance: 0.066, parts: [0, 0.31885, 0.03481] },
-    minus3_6: { up: 0.01778, radiance: 0.0852, parts: [0, 0.4263, 0.01336] },
-    minus1_1: { up: 0.01594, radiance: 0.1343, parts: [0, 0.43156, 0.00005] },
-    plus1_9: { up: 0.01021, radiance: 0.236, parts: [0, 0.08282, 0] },
+    minus6: { up: 0.02446, radiance: 0.066, parts: [0, 0.31967, 0.03471] },
+    minus3_6: { up: 0.02244, radiance: 0.0852, parts: [0, 0.42606, 0.01348] },
+    minus1_1: { up: 0.02033, radiance: 0.1343, parts: [0, 0.43156, 0.00003] },
+    plus1_9: { up: 0.01107, radiance: 0.236, parts: [0, 0.07996, 0] },
   };
   // What a probe made at `then` lights at `now`: its up irradiance in probe units times environmentIntensity.
   const litStale = (then: typeof at.minus6, now: typeof at.minus6) => {
@@ -139,17 +140,17 @@ describe('environmentIntensityBetweenProbes (clear sky at sunrise and sunset: tw
     return { corrected: env * probeUp, skyCurveOnly: config * now.radiance * probeUp };
   };
 
-  it('takes the glow away as the sun rises (a probe from −1.1° seen at +1.9°: the lake was 2.7 times too bright)', () => {
+  it('takes the glow away as the sun rises (a probe from −1.1° seen at +1.9°: the lake was 3.2 times too bright)', () => {
     const { corrected, skyCurveOnly } = litStale(at.minus1_1, at.plus1_9);
-    expect(at.plus1_9.up / skyCurveOnly).toBeLessThan(0.4);
+    expect(at.plus1_9.up / skyCurveOnly).toBeLessThan(0.35);
     // What is left is the Preetham sky, which the sky's curve follows less closely (×1.2 measured without the glow).
     expect(at.plus1_9.up / corrected).toBeGreaterThan(0.8);
     expect(at.plus1_9.up / corrected).toBeLessThan(1.3);
   });
 
-  it('takes the night sky away before sunrise (a probe from −6° seen at −3.6°)', () => {
+  it('takes the night sky away before sunrise (a probe from −6° seen at −3.6°: 1.4 times too bright)', () => {
     const { corrected, skyCurveOnly } = litStale(at.minus6, at.minus3_6);
-    expect(at.minus3_6.up / skyCurveOnly).toBeLessThan(0.7);
+    expect(at.minus3_6.up / skyCurveOnly).toBeLessThan(0.75);
     expect(at.minus3_6.up / corrected).toBeCloseTo(1, 1);
   });
 

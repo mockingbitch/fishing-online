@@ -3,8 +3,8 @@
  * phase-6-readability.md sections 2.2 and 2.3). Pure, so it can be tested without a GPU.
  *
  * Units are Babylon's: a light of intensity 1 lights a white surface facing it to 1. The
- * environment's diffuse light is its spherical polynomial (as PBR uses it) times
- * scene.environmentIntensity.
+ * environment's diffuse light is its spherical harmonics as PBR draws them (probeHarmonics.ts
+ * environmentLight) times scene.environmentIntensity.
  */
 
 type RGB = readonly [number, number, number];
@@ -91,7 +91,7 @@ export function adaptStep(current: number, target: number, frameSeconds: number,
  * changed it at once (measured 2026-12-16 on SwiftShader, view brightness at a landing: under cloud
  * ×0.5 to ×2.3 from the deck; under a clear sky ×0.68 to ×2.0, the glow, which the water mirrors).
  * For each part the difference between its radiance now and as the probe drew it (scaled by `base`) is
- * added to the probe's up irradiance.
+ * added to the probe's light (SkyLighting passes its mean irradiance: skyConfig.probe says why).
  *
  * Allocation-free: the parts are parallel arrays of the same length.
  *
@@ -100,8 +100,8 @@ export function adaptStep(current: number, target: number, frameSeconds: number,
  * @param radianceThen the sky's brightness when the probe was rendered
  * @param partsThen radiance of each part in the probe when it was rendered (as lit: after environmentIntensity)
  * @param partsNow radiance of each part now
- * @param probeUp luminance of the probe's up irradiance (its spherical polynomial), before environmentIntensity
- * @param upShares up irradiance of the probe per unit of each part's radiance (skyConfig.probe)
+ * @param probeLight luminance of the probe's light (SkyLighting: its mean irradiance, the constant harmonic), before environmentIntensity
+ * @param shares the same light per unit of each part's radiance (skyConfig.probe)
  */
 export function environmentIntensityBetweenProbes(
   base: number,
@@ -109,18 +109,18 @@ export function environmentIntensityBetweenProbes(
   radianceThen: number,
   partsThen: ArrayLike<number>,
   partsNow: ArrayLike<number>,
-  probeUp: number,
-  upShares: ArrayLike<number>,
+  probeLight: number,
+  shares: ArrayLike<number>,
 ): number {
-  if (!(probeUp > 0) || !(radianceThen > 0) || !Number.isFinite(radianceNow)) return base;
+  if (!(probeLight > 0) || !(radianceThen > 0) || !Number.isFinite(radianceNow)) return base;
   const scale = radianceNow / radianceThen;
   let missing = 0;
-  for (let i = 0; i < upShares.length; i++) {
+  for (let i = 0; i < shares.length; i++) {
     const then = partsThen[i] as number;
     const now = partsNow[i] as number;
     if (!Number.isFinite(then) || !Number.isFinite(now)) return base;
-    missing += (upShares[i] as number) * (now - then * scale);
+    missing += (shares[i] as number) * (now - then * scale);
   }
-  const corrected = base + missing / probeUp;
+  const corrected = base + missing / probeLight;
   return Number.isFinite(corrected) ? Math.max(0, corrected) : base;
 }

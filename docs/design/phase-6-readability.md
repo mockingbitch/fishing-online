@@ -165,6 +165,25 @@ Kết quả sau cả hai bản sửa (SwiftShader, 1280×720). Mỗi tập giữ
   - Cách sửa có thể: tăng `shadowMaxAlpha` (0,5) hoặc làm bóng đậm sớm hơn khi cá tới gần. Cả hai là thay đổi độ rõ của bóng cá ở mọi buổi. **Người dùng chốt 2026-12-09: chấp nhận như hiện tại, ghi là giới hạn đã biết, để playtest quyết bóng cá có cần đậm hơn không.**
 - **Phần chưa đo lại:** các đối tượng khác (phao, cắn, dấu hiệu) không đo lại; hai bản sửa chỉ đổi lớp bóng cá.
 
+### Đo lại sau bản sửa SH của probe (2026-12-18; SwiftShader, 1280×720)
+
+Bản sửa: ánh sáng khuếch tán của probe trời nay do game tự tính (`probeHarmonics.ts`), vì công cụ của Babylon đọc bốn mặt bên của probe ngược chiều dọc (`phase-6-day-night-weather.md`, mục `skyLighting.ts`; số đo ở `docs/content/backlog.md`, dòng "Ánh sáng nhảy bậc ...", mục (b)). Hồ dưới mây ban ngày sáng thêm ×1,13–1,15, chạng vạng dưới mây ×1,04–1,20, trời quang và đêm ×1,00–1,04. Hệ số hiệu chuẩn mới (đo trên SwiftShader, `assumed` trên GPU khác): `skyConfig.probe.deckMeanShare` 0,455, `glowMeanShare` 0,039, `nightMeanShare` 0,30 (thay `deckUpShare` 0,5, `glowUpShare` 0,029, `nightUpShare` 0,28), `fallbackLevel` 3,93 lúc đêm tới 0,503 lúc trưa (trước 2,379 tới 0,379); `cloudTakeoverFromDeg` giữ −14.
+
+Lượt đo: 24 điều kiện calib × Low và High, đối tượng mặc định cộng `tipbite` (float, bite, dimples, bubbles, swirl, shadow, tipbite; 264 dòng mỗi preset, 59 dòng không gate), trang `?fake`, probe mới. "Trước" là bản HEAD (004fcc8) chạy song song trên cùng máy, "sau" là cây làm việc.
+
+| Lượt | Low: đạt / hỏng / chưa kiểm chứng | High: đạt / hỏng / chưa kiểm chứng | Sát sàn (Low / High) |
+|---|---|---|---|
+| Trước | 205 / 0 / 0 | 205 / 0 / 0 | 0 / 0 |
+| Sau | 205 / 0 / 0 | 205 / 0 / 0 | 8 / 0 |
+
+- Không có dòng nào đổi kết luận. So với lượt hiệu chuẩn 2026-12-08 (158 / 1 Low, 156 / 3 High, dòng hỏng là bóng cá) thì nay không còn dòng hỏng, nhưng bộ đối tượng khác (thêm `tipbite`, bóng cá đã sửa 2026-12-09) nên không so từng dòng.
+- **Dòng đổi quá ±20 % do ánh sáng** (cùng lượt, trước → sau): bọt khí lúc bình minh và hoàng hôn dưới mây Low ×1,62–2,05 (41–58 → 84–96 px), High ×1,30–1,47 (62–77 → 91–100); xoáy hoàng hôn dưới mây Low ×1,81–1,87 (119–124 → 223–224); bóng cá dưới mây và mưa Low ×1,40–1,48 (lúc chuyển buổi), High ×1,39–1,61 (bình minh, chiều sang hoàng hôn), hoàng hôn quang Low ×1,23. Mọi dòng này đều tăng: nước dưới mây sáng hơn nên dấu hiệu và lưng cá tối nổi rõ hơn.
+- **Gợn lăn tăn (dimples) đổi theo lượt, không theo bản sửa.** Low sau thấp hơn trước ×0,67–0,82 ở **mọi** điều kiện, kể cả trời quang ban đêm, nơi ánh sáng chỉ đổi ×1,03; High thì ngược lại, ×1,22–1,64 ở mọi điều kiện. Nguyên nhân: `signField` rải các vòng gợn bằng `Math.random`, mà contrast-shots phát một dấu hiệu cho mỗi lượt rồi chụp mọi điều kiện, nên số vòng trong ROI khác nhau giữa các lượt (ảnh cắt đêm quang: lượt trước có hai cụm vòng, lượt sau một cụm). Lặp riêng gợn: ở Low mỗi bên lặp ra gần như cũ (trước 70–76 px lúc đêm, sau 56–57), ở High chính bản trước đã lệch giữa hai lượt (đêm quang 61 → 83 px); trung bình hai lượt ở High, sau / trước là ×0,94–1,10 ở mọi điều kiện. Trừ hệ số chung của lượt (×0,78 ở Low), phần do ánh sáng ở bình minh, hoàng hôn và ban ngày dưới mây nằm trong khoảng ×0,85–1,04.
+- **Sát sàn sau sửa (Low):** 8 dòng gợn dưới âm u và mưa ban ngày và chạng vạng, 26–38 px (lặp lại: 38–47 px; cùng lượt trước sửa 41–57). Đều đạt; phần lớn do lượt rải ít vòng hơn. Chuyển sang playtest như các dòng sát sàn khác.
+- **`tipbite/first` ở lượt 2026-12-17 (máy tải nặng, load ~75) cho 0 px ở cả 24 điều kiện trong bản trước sửa.** Đó là lỗi đo: script lấy ROI ngọn cần sau một khoảng chờ cố định (3,5 s và 2,5 s) khi camera chờ câu đáy mới chuyển được 0,85 (blend), nên ROI lệch khỏi ngọn cần lúc chụp. Lượt 2026-12-18 blend 0,987–0,994 và mọi dòng `tipbite` đều đạt ở cả hai bản. Script chưa sửa (nên chờ blend ≥ 0,99 thay vì chờ cố định); ghi là rủi ro khi chạy trên máy bận.
+- Lỗi console: chỉ có `/readyz` 502 vì Vite trỏ vào cổng không có server (trang `?fake` không cần server).
+- **Chưa làm:** tập giữ lại (`--seed`) sau bản sửa; đo trên GPU thật.
+
 ### Kiểm bằng mắt
 
 Chụp một tấm ảnh ghép buổi × thời tiết ở Low và High để người dùng duyệt độ chân thực.
